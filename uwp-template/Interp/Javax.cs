@@ -124,17 +124,12 @@ namespace MicroEmu.Interp
             { "javax/microedition/lcdui/game/GameCanvas.GAME_B", 64 },
             { "javax/microedition/lcdui/game/GameCanvas.GAME_C", 128 },
             { "javax/microedition/lcdui/game/GameCanvas.GAME_D", 256 },
-            { "javax/microedition/lcdui/AlertType.ALARM", Alert.ALARM },
-            { "javax/microedition/lcdui/AlertType.CONFIRMATION", Alert.CONFIRMATION },
-            { "javax/microedition/lcdui/AlertType.ERROR", Alert.ERROR },
-            { "javax/microedition/lcdui/AlertType.INFO", Alert.INFO },
-            { "javax/microedition/lcdui/AlertType.WARNING", Alert.WARNING },
+            { "javax/microedition/lcdui/AlertType.ALARM", AlertType.ALARM },
+            { "javax/microedition/lcdui/AlertType.CONFIRMATION", AlertType.CONFIRMATION },
+            { "javax/microedition/lcdui/AlertType.ERROR", AlertType.ERROR },
+            { "javax/microedition/lcdui/AlertType.INFO", AlertType.INFO },
+            { "javax/microedition/lcdui/AlertType.WARNING", AlertType.WARNING },
             { "javax/microedition/lcdui/Alert.FOREVER", Alert.FOREVER },
-            { "javax/microedition/lcdui/Alert.ALARM", Alert.ALARM },
-            { "javax/microedition/lcdui/Alert.CONFIRMATION", Alert.CONFIRMATION },
-            { "javax/microedition/lcdui/Alert.ERROR", Alert.ERROR },
-            { "javax/microedition/lcdui/Alert.INFO", Alert.INFO },
-            { "javax/microedition/lcdui/Alert.WARNING", Alert.WARNING },
             { "javax/microedition/lcdui/List.IMPLICIT", List.IMPLICIT },
             { "javax/microedition/lcdui/List.EXCLUSIVE", List.EXCLUSIVE },
             { "javax/microedition/lcdui/List.MULTIPLE", List.MULTIPLE },
@@ -226,7 +221,7 @@ namespace MicroEmu.Interp
                     if (desc == "(Ljava/lang/String;I)V")
                         return new List((string)a[0], (int)a[1]);
                     if (desc == "(Ljava/lang/String;I[Ljava/lang/String;[Ljavax/microedition/lcdui/Image;)V")
-                        return new List((string)a[0], (int)a[1], (string[])a[2]);
+                        return new List((string)a[0], (int)a[1], (string[])a[2], null);
                     break;
                 case "javax/microedition/lcdui/TextBox":
                     if (desc == "(Ljava/lang/String;Ljava/lang/String;II)V")
@@ -248,17 +243,12 @@ namespace MicroEmu.Interp
             throw new NotSupportedException("LCDUI class not supported yet: " + cls + desc);
         }
 
-        private static int ToAlertType(object raw)
+        private static AlertType ToAlertType(object raw)
         {
-            if (raw == null) return Alert.INFO;
-            if (raw is int) return (int)raw;
-            var jo = raw as JObject;
-            if (jo != null)
-            {
-                object val;
-                if (jo.Fields.TryGetValue("type", out val) && val is int) return (int)val;
-            }
-            return Convert.ToInt32(raw);
+            if (raw == null) return AlertType.INFO;
+            var at = raw as AlertType;
+            if (at == null) throw new ArgumentException("not an AlertType");
+            return at;
         }
 
         private static Item[] ToItemArray(object raw)
@@ -537,11 +527,11 @@ namespace MicroEmu.Interp
             switch (name + desc)
             {
                 case "size()I": return list.Size();
-                case "append(Ljava/lang/String;Ljavax/microedition/lcdui/Image;)I": return list.Append((string)a[0]);
-                case "insert(ILjava/lang/String;Ljavax/microedition/lcdui/Image;)V": list.Insert((int)a[0], (string)a[1]); return null;
+                case "append(Ljava/lang/String;Ljavax/microedition/lcdui/Image;)I": return list.Append((string)a[0], a[1] as MicroEmu.Lcdui.Image);
+                case "insert(ILjava/lang/String;Ljavax/microedition/lcdui/Image;)V": list.Insert((int)a[0], (string)a[1], a[2] as MicroEmu.Lcdui.Image); return null;
                 case "delete(I)V": list.Delete((int)a[0]); return null;
                 case "deleteAll()V": list.DeleteAll(); return null;
-                case "set(ILjava/lang/String;Ljavax/microedition/lcdui/Image;)V": list.Set((int)a[0], (string)a[1]); return null;
+                case "set(ILjava/lang/String;Ljavax/microedition/lcdui/Image;)V": list.Set((int)a[0], (string)a[1], a[2] as MicroEmu.Lcdui.Image); return null;
                 case "getString(I)Ljava/lang/String;": return list.GetString((int)a[0]);
                 case "isSelected(I)Z": return list.IsSelected((int)a[0]) ? 1 : 0;
                 case "setSelectedIndex(IZ)V": list.SetSelectedIndex((int)a[0], (int)a[1] != 0); return null;
@@ -567,8 +557,7 @@ namespace MicroEmu.Interp
                 case "size()I": return tb.Size();
                 case "getString()Ljava/lang/String;": return tb.GetString();
                 case "setString(Ljava/lang/String;)V": tb.SetString((string)a[0]); return null;
-                case "insert(Ljava/lang/String;I)V": tb.InsertVoid((string)a[0], (int)a[1]); return null;
-                case "insert(Ljava/lang/String;I)I": return tb.Insert((string)a[0], (int)a[1]);
+                case "insert(Ljava/lang/String;I)V": tb.Insert((string)a[0], (int)a[1]); return null;
                 case "delete(II)V": tb.Delete((int)a[0], (int)a[1]); return null;
                 case "getMaxSize()I": return tb.GetMaxSize();
                 case "setMaxSize(I)I": tb.SetMaxSize((int)a[0]); return tb.GetMaxSize();
@@ -590,8 +579,6 @@ namespace MicroEmu.Interp
                 case "setString(Ljava/lang/String;)V": alert.SetString((string)a[0]); return null;
                 case "getType()Ljavax/microedition/lcdui/AlertType;": return alert.GetType();
                 case "setType(Ljavax/microedition/lcdui/AlertType;)V": alert.SetType(ToAlertType(a[0])); return null;
-                case "getType()I": return alert.GetType();
-                case "setType(I)V": alert.SetType((int)a[0]); return null;
                 case "getTimeout()I": return alert.GetTimeout();
                 case "setTimeout(I)V": alert.SetTimeout((int)a[0]); return null;
                 case "getDefaultTimeout()I": return alert.GetDefaultTimeout();
