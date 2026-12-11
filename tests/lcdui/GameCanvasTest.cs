@@ -34,9 +34,9 @@ class GT
         C(game.GetKeyStates() == 0, "no keys down initially");
         d.KeyPressed(GameAction.CODE_UP);
         d.KeyPressed(GameAction.CODE_LEFT);
-        C(game.GetKeyStates() == 5, "UP|LEFT key state bits");
+        C(game.GetKeyStates() == ((1 << Canvas.UP) | (1 << Canvas.LEFT)), "UP|LEFT key state bits");
         d.KeyReleased(GameAction.CODE_UP);
-        C(game.GetKeyStates() == 4, "releasing UP clears only its bit");
+        C(game.GetKeyStates() == (1 << Canvas.LEFT), "releasing UP clears only its bit");
 
         Console.WriteLine(fails == 0 ? "ALL PASS" : fails + " FAILED");
     }

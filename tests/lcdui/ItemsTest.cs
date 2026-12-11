@@ -38,8 +38,7 @@ class IT
         C(tf.GetString() == "abc" && tf.GetMaxSize() == 5, "text field initial value and max size");
         tf.Insert("de", 3);
         C(tf.GetString() == "abcde", "text field insert");
-        tf.Insert("zz", 0);
-        C(tf.GetString().Length <= 5, "text field respects max size");
+        C(Throws<ArgumentException>(() => tf.Insert("zz", 0)) && tf.GetString() == "abcde", "text field rejects insert past max size");
 
         // Spacer: label is not allowed
         var sp = new Spacer(10, 4);

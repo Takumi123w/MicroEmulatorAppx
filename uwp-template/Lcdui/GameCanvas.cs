@@ -30,6 +30,9 @@ namespace MicroEmu.Lcdui
             _buffer = Image.CreateImage(ScreenWidth, ScreenHeight);
             _front = Image.CreateImage(ScreenWidth, ScreenHeight);
             _graphics = _buffer.GetGraphics();
+            // Both buffers start white, the same background the display clears to.
+            for (int i = 0; i < _buffer.Pixels.Length; i++) _buffer.Pixels[i] = unchecked((int)0xFFFFFFFF);
+            for (int i = 0; i < _front.Pixels.Length; i++) _front.Pixels[i] = unchecked((int)0xFFFFFFFF);
         }
 
         internal bool SuppressKeyEvents { get { return _suppressKeyEvents; } }
