@@ -41,8 +41,6 @@
     <Compile Include="MainPage.xaml.cs">
       <DependentUpon>MainPage.xaml</DependentUpon>
     </Compile>
-    <Compile Include="MetroAudio.cs" />
-    <Compile Include="MetroHaptics.cs" />
     <Compile Include="Lcdui\GameAction.cs" />
     <Compile Include="Lcdui\Graphics.cs" />
     <Compile Include="Lcdui\Command.cs" />
@@ -50,6 +48,8 @@
     <Compile Include="Lcdui\Canvas.cs" />
     <Compile Include="Lcdui\Display.cs" />
     <Compile Include="Lcdui\Font.cs" />
+    <Compile Include="Lcdui\DemoScreen.cs" />
+    <Compile Include="Jar\JarReader.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
   </ItemGroup>
   <ItemGroup>
