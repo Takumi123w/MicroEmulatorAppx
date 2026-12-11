@@ -1,6 +1,6 @@
 package javax.microedition.lcdui;
 public class List extends Displayable {
-    public static final int IMPLICIT = 2, EXCLUSIVE = 1, MULTIPLE = 3;
+    public static final int IMPLICIT = 3, EXCLUSIVE = 1, MULTIPLE = 2;
     public List(String title, int listType) {}
     public List(String title, int listType, String[] stringElements, Image[] imageElements) {}
     public native int size();

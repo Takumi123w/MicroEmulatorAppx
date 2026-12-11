@@ -7,9 +7,9 @@ namespace MicroEmu.Lcdui
 {
     public class List : Displayable
     {
-        public const int IMPLICIT = 2;
+        public const int IMPLICIT = 3;
         public const int EXCLUSIVE = 1;
-        public const int MULTIPLE = 3;
+        public const int MULTIPLE = 2;
 
         private const int RowPadding = 4;
 

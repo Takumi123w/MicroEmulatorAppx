@@ -19,7 +19,8 @@ fail=0
 compile_lib() {
   "$DOTNET_BIN" "$CSC" -nologo -nostdlib -noconfig -nullable:disable -langversion:7.3 \
     -target:library -out:"$BUILD/microemu.dll" $REFS \
-    "$ROOT"/uwp-template/Interp/*.cs "$ROOT"/uwp-template/Lcdui/*.cs "$ROOT"/uwp-template/Jar/*.cs || exit 1
+    "$ROOT"/uwp-template/Interp/*.cs "$ROOT"/uwp-template/Lcdui/*.cs "$ROOT"/uwp-template/Jar/*.cs \
+    "$ROOT"/uwp-template/Io/*.cs "$ROOT"/uwp-template/Media/*.cs || exit 1
 }
 compile_test() {
   local file="$1" name
@@ -45,9 +46,9 @@ compile_lib
 if command -v javac >/dev/null && command -v python3 >/dev/null; then
   JC="$BUILD/java"
   mkdir -p "$JC/classes" "$JC/midp" "$JC/game" "$JC/rms" "$JC/fixtures/interp" "$JC/fixtures/midlet/game" "$JC/fixtures/midlet/rms"
-  javac -source 8 -target 8 -nowarn -d "$JC/classes" "$ROOT"/tests/interp/*.java 2>/dev/null
-  javac -source 8 -target 8 -nowarn -d "$JC/midp" $(find "$ROOT/tests/midlet/midp/src" -name '*.java') 2>/dev/null
-  javac -source 8 -target 8 -nowarn -cp "$JC/midp" -d "$JC/game" "$ROOT"/tests/midlet/game/*.java 2>/dev/null
+  javac -source 8 -target 8 -nowarn -d "$JC/classes" "$ROOT"/tests/interp/*.java
+  javac -source 8 -target 8 -nowarn -d "$JC/midp" $(find "$ROOT/tests/midlet/midp/src" -name "*.java")
+  javac -source 8 -target 8 -nowarn -cp "$JC/midp" -d "$JC/game" "$ROOT"/tests/midlet/game/*.java
   python3 - "$JC" <<'PY'
 import glob, os, sys, zipfile
 b = sys.argv[1]
