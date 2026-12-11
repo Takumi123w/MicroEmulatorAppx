@@ -5,6 +5,8 @@ using System;
 using System.Collections.Generic;
 using System.Text;
 using System.Threading;
+using MicroEmu.Io;
+using MicroEmu.Media;
 
 namespace MicroEmu.Interp
 {
@@ -200,6 +202,8 @@ namespace MicroEmu.Interp
                     if (name == "interrupted" && desc == "()Z") { result = 0; return true; }
                     return false;
                 case "javax/microedition/rms/RecordStore": return RmsCall(name, desc, a, out result);
+                case "javax/microedition/media/Manager": return MediaManagerCall(name, desc, a, out result);
+                case "javax/microedition/io/Connector": return ConnectorCall(name, desc, a, out result);
                 default: return false;
             }
         }
@@ -359,6 +363,47 @@ namespace MicroEmu.Interp
             }
         }
 
+        private static bool MediaManagerCall(string name, string desc, object[] a, out object result)
+        {
+            result = null;
+            switch (name + desc)
+            {
+                case "playTone(III)V":
+                    Manager.PlayTone(I(a[0]), I(a[1]), I(a[2]));
+                    return true;
+                case "createPlayer(Ljava/lang/String;)Ljavax/microedition/media/Player;":
+                    result = Manager.CreatePlayer((string)a[0]);
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        private static bool ConnectorCall(string name, string desc, object[] a, out object result)
+        {
+            result = null;
+            switch (name + desc)
+            {
+                case "open(Ljava/lang/String;)Ljavax/microedition/io/Connection;":
+                    result = Connector.Open((string)a[0]);
+                    return true;
+                case "open(Ljava/lang/String;I)Ljavax/microedition/io/Connection;":
+                    result = Connector.Open((string)a[0], I(a[1]));
+                    return true;
+                case "open(Ljava/lang/String;IZ)Ljavax/microedition/io/Connection;":
+                    result = Connector.Open((string)a[0], I(a[1]), Z(a[2]));
+                    return true;
+                case "openInputStream(Ljava/lang/String;)Ljava/io/InputStream;":
+                    result = Connector.OpenInputStream((string)a[0]);
+                    return true;
+                case "openOutputStream(Ljava/lang/String;)Ljava/io/OutputStream;":
+                    result = Connector.OpenOutputStream((string)a[0]);
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
         private static bool StringStaticCall(string name, string desc, object[] a, out object result)
         {
             result = null;
@@ -412,6 +457,12 @@ namespace MicroEmu.Interp
             }
             var rs = recv as JRecordStore;
             if (rs != null) return RecordStoreCall(rs, name, desc, a, out result);
+            var player = recv as Player;
+            if (player != null) return PlayerCall(player, name, desc, a, out result);
+            var conn = recv as IConnection;
+            if (conn != null) return ConnectionCall(conn, name, desc, a, out result);
+            var stream = recv as System.IO.Stream;
+            if (stream != null) return StreamCall(stream, name, desc, a, out result);
             var jt = recv as JThrowable;
             if (jt != null)
             {
@@ -524,6 +575,66 @@ namespace MicroEmu.Interp
                 case "size()I": result = h.Entries.Count; return true;
                 case "isEmpty()Z": result = Bool(h.Entries.Count == 0); return true;
                 case "clear()V": h.Entries.Clear(); return true;
+                default: return false;
+            }
+        }
+
+        private static bool PlayerCall(Player p, string name, string desc, object[] a, out object result)
+        {
+            result = null;
+            switch (name + desc)
+            {
+                case "realize()V": p.Realize(); return true;
+                case "prefetch()V": p.Prefetch(); return true;
+                case "start()V": p.Start(); return true;
+                case "stop()V": p.Stop(); return true;
+                case "close()V": p.Close(); return true;
+                case "getState()I": result = p.State; return true;
+                case "setLoopCount(I)V": p.SetLoopCount(I(a[0])); return true;
+                case "setMediaTime(J)J": result = p.SetMediaTime(J(a[0])); return true;
+                case "getMediaTime()J": result = p.GetMediaTime(); return true;
+                case "getDuration()J": result = p.GetDuration(); return true;
+                case "getContentType()Ljava/lang/String;": result = p.ContentType; return true;
+                default: return false;
+            }
+        }
+
+        private static bool ConnectionCall(IConnection conn, string name, string desc, object[] a, out object result)
+        {
+            result = null;
+            switch (name + desc)
+            {
+                case "close()V": conn.Close(); return true;
+                case "openInputStream()Ljava/io/InputStream;":
+                {
+                    var inp = conn as IInputConnection;
+                    if (inp == null) return false;
+                    result = inp.OpenInputStream();
+                    return true;
+                }
+                case "openOutputStream()Ljava/io/OutputStream;":
+                {
+                    var outp = conn as IOutputConnection;
+                    if (outp == null) return false;
+                    result = outp.OpenOutputStream();
+                    return true;
+                }
+                default: return false;
+            }
+        }
+
+        private static bool StreamCall(System.IO.Stream s, string name, string desc, object[] a, out object result)
+        {
+            result = null;
+            switch (name + desc)
+            {
+                case "read()I": result = s.ReadByte(); return true;
+                case "read([B)I": result = s.Read((byte[])a[0], 0, ((byte[])a[0]).Length); return true;
+                case "read([BII)I": result = s.Read((byte[])a[0], I(a[1]), I(a[2])); return true;
+                case "write(I)V": s.WriteByte(unchecked((byte)I(a[0]))); return true;
+                case "write([B)V": s.Write((byte[])a[0], 0, ((byte[])a[0]).Length); return true;
+                case "write([BII)V": s.Write((byte[])a[0], I(a[1]), I(a[2])); return true;
+                case "close()V": s.Close(); return true;
                 default: return false;
             }
         }

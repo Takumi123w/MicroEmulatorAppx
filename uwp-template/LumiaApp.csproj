@@ -68,6 +68,8 @@
     <Compile Include="Interp\Javax.cs" />
     <Compile Include="Interp\Libraries.cs" />
     <Compile Include="Interp\Rms.cs" />
+    <Compile Include="Media\MediaPlayer.cs" />
+    <Compile Include="Io\Connector.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
   </ItemGroup>
   <ItemGroup>

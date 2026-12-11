@@ -8,6 +8,7 @@ using Windows.UI.Xaml.Controls;
 using Windows.UI.Xaml.Input;
 using Windows.UI.Xaml.Media.Imaging;
 using MicroEmu.Interp;
+using MicroEmu.Io;
 using MicroEmu.Jar;
 using MicroEmu.Lcdui;
 using Windows.System;
@@ -191,7 +192,9 @@ namespace LumiaApp
             try
             {
                 var table = JarClassLoader.Load(new MemoryStream(_jarData));
-                Javax.StartMidlet(table, _jarInfo.Midlets[0].ClassName, JarClassLoader.ResourceLoader(_jarData));
+                var resourceLoader = JarClassLoader.ResourceLoader(_jarData);
+                Connector.ResourceResolver = resourceLoader;
+                Javax.StartMidlet(table, _jarInfo.Midlets[0].ClassName, resourceLoader);
                 RenderScreen();
                 TxtJarInfo.Text += "\nRunning " + _jarInfo.Midlets[0].Name + ". Use the arrow keys, Enter and number keys.";
             }
