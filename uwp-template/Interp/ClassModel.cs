@@ -1,0 +1,292 @@
+// Port of interp/Model.java (class model and class-file parser), part 1 of the interpreter port.
+// Plain C#, no UWP types, so it can be tested on any .NET host.
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+
+namespace MicroEmu.Interp
+{
+    public sealed class JClass
+    {
+        public readonly string Name;
+        public string SuperName;
+        public JClass Super;
+        public readonly List<string> Interfaces = new List<string>();
+        public object[] Cp;
+        public int[] Tags;
+        public readonly List<string[]> InstFields = new List<string[]>();   // {name, desc}
+        public readonly Dictionary<string, object> Statics = new Dictionary<string, object>();
+        public readonly List<JMethod> Methods = new List<JMethod>();
+        public bool Initialized;
+
+        public JClass(string name) { Name = name; }
+    }
+
+    public sealed class JMethod
+    {
+        public JClass Owner;
+        public string Name, Desc;
+        public bool IsStatic;
+        public bool IsSynchronized;
+        public int MaxLocals, MaxStack;
+        public byte[] Code;
+        public int[][] Handlers = new int[0][];   // {start, end, handler, catchTypeCpIdx}
+        public string[] Params;
+        public string Ret;
+    }
+
+    public sealed class ClassFormatException : Exception
+    {
+        public ClassFormatException(string message) : base(message) { }
+    }
+
+    public static class ClassParser
+    {
+        public static JClass Parse(byte[] bytes)
+        {
+            var d = new BigEndianReader(bytes);
+            if (d.ReadInt() != unchecked((int)0xCAFEBABE)) throw new ClassFormatException("not a class file");
+            d.ReadU2(); // minor
+            d.ReadU2(); // major
+            int n = d.ReadU2();
+            var cp = new object[n];
+            var tags = new int[n];
+            for (int i = 1; i < n; i++)
+            {
+                int tag = d.ReadU1();
+                tags[i] = tag;
+                switch (tag)
+                {
+                    case 1: cp[i] = d.ReadModifiedUtf8(); break;
+                    case 3: cp[i] = d.ReadInt(); break;
+                    case 4: cp[i] = d.ReadFloat(); break;
+                    case 5: cp[i] = d.ReadLong(); i++; break;
+                    case 6: cp[i] = d.ReadDouble(); i++; break;
+                    case 7:
+                    case 8: cp[i] = d.ReadU2(); break;
+                    case 9:
+                    case 10:
+                    case 11:
+                    case 12: cp[i] = new int[] { d.ReadU2(), d.ReadU2() }; break;
+                    case 15: d.ReadU1(); d.ReadU2(); break;
+                    case 16: d.ReadU2(); break;
+                    case 17:
+                    case 18: d.ReadU2(); d.ReadU2(); break;
+                    default: throw new ClassFormatException("bad constant tag " + tag);
+                }
+            }
+            d.ReadU2(); // access flags
+            string name = ClassName(cp, d.ReadU2());
+            var c = new JClass(name) { Cp = cp, Tags = tags };
+            int sup = d.ReadU2();
+            c.SuperName = sup == 0 ? null : ClassName(cp, sup);
+            int ni = d.ReadU2();
+            for (int k = 0; k < ni; k++) c.Interfaces.Add(ClassName(cp, d.ReadU2()));
+
+            int nf = d.ReadU2();
+            for (int k = 0; k < nf; k++)
+            {
+                int acc = d.ReadU2();
+                string fname = (string)cp[d.ReadU2()];
+                string fdesc = (string)cp[d.ReadU2()];
+                object cv = null;
+                int na = d.ReadU2();
+                for (int a = 0; a < na; a++)
+                {
+                    string an = (string)cp[d.ReadU2()];
+                    int len = d.ReadInt();
+                    byte[] ab = d.ReadBytes(len);
+                    if (an == "ConstantValue")
+                    {
+                        cv = Constant(cp, tags, (ab[0] << 8) | ab[1]);
+                    }
+                }
+                if ((acc & 0x0008) != 0)
+                {
+                    c.Statics[fname] = cv ?? DefaultValue(fdesc);
+                }
+                else
+                {
+                    c.InstFields.Add(new string[] { fname, fdesc });
+                }
+            }
+
+            int nm = d.ReadU2();
+            for (int k = 0; k < nm; k++)
+            {
+                int acc = d.ReadU2();
+                var m = new JMethod { Owner = c };
+                m.Name = (string)cp[d.ReadU2()];
+                m.Desc = (string)cp[d.ReadU2()];
+                m.IsStatic = (acc & 0x0008) != 0;
+                m.IsSynchronized = (acc & 0x0020) != 0;
+                m.Params = ParamDescs(m.Desc);
+                m.Ret = m.Desc.Substring(m.Desc.IndexOf(')') + 1);
+                int na = d.ReadU2();
+                for (int a = 0; a < na; a++)
+                {
+                    string an = (string)cp[d.ReadU2()];
+                    int len = d.ReadInt();
+                    byte[] ab = d.ReadBytes(len);
+                    if (an == "Code") ReadCode(m, ab);
+                }
+                c.Methods.Add(m);
+            }
+            return c;
+        }
+
+        private static void ReadCode(JMethod m, byte[] ab)
+        {
+            var cd = new BigEndianReader(ab);
+            m.MaxStack = cd.ReadU2();
+            m.MaxLocals = cd.ReadU2();
+            m.Code = cd.ReadBytes(cd.ReadInt());
+            int ne = cd.ReadU2();
+            m.Handlers = new int[ne][];
+            for (int i = 0; i < ne; i++)
+            {
+                m.Handlers[i] = new int[4];
+                for (int k = 0; k < 4; k++) m.Handlers[i][k] = cd.ReadU2();
+            }
+        }
+
+        public static string ClassName(object[] cp, int idx)
+        {
+            return (string)cp[(int)cp[idx]];
+        }
+
+        // Constant values for ConstantValue attributes and ldc. Class constants (tag 7) are
+        // resolved by the runtime, so they are returned as their internal name here.
+        public static object Constant(object[] cp, int[] tags, int idx)
+        {
+            switch (tags[idx])
+            {
+                case 3: case 4: case 5: case 6: return cp[idx];
+                case 8: return cp[(int)cp[idx]];
+                case 7: return ClassName(cp, idx);
+                default: throw new ClassFormatException("bad ldc constant tag " + tags[idx]);
+            }
+        }
+
+        public static object DefaultValue(string d)
+        {
+            switch (d[0])
+            {
+                case 'J': return 0L;
+                case 'F': return 0f;
+                case 'D': return 0d;
+                case 'L':
+                case '[': return null;
+                default: return 0;
+            }
+        }
+
+        private static readonly Dictionary<string, string[]> ParamCache = new Dictionary<string, string[]>();
+
+        // Parameter descriptors of a method descriptor, e.g. "(I[Ljava/lang/String;)V" -> {"I", "[Ljava/lang/String;"}.
+        public static string[] ParamDescs(string desc)
+        {
+            lock (ParamCache)
+            {
+                string[] cached;
+                if (ParamCache.TryGetValue(desc, out cached)) return cached;
+                var outList = new List<string>();
+                int i = 1;
+                while (desc[i] != ')')
+                {
+                    int start = i;
+                    while (desc[i] == '[') i++;
+                    if (desc[i] == 'L') i = desc.IndexOf(';', i) + 1; else i++;
+                    outList.Add(desc.Substring(start, i - start));
+                }
+                cached = outList.ToArray();
+                ParamCache[desc] = cached;
+                return cached;
+            }
+        }
+
+        public static bool IsWideDesc(string d) { return d == "J" || d == "D"; }
+    }
+
+    // Big-endian reader over a byte array (class files are big-endian), with Java's modified UTF-8.
+    internal sealed class BigEndianReader
+    {
+        private readonly byte[] _b;
+        private int _pos;
+
+        public BigEndianReader(byte[] b) { _b = b; }
+
+        public int ReadU1()
+        {
+            return _b[_pos++];
+        }
+
+        public int ReadU2()
+        {
+            int v = (_b[_pos] << 8) | _b[_pos + 1];
+            _pos += 2;
+            return v;
+        }
+
+        public int ReadInt()
+        {
+            int v = (_b[_pos] << 24) | (_b[_pos + 1] << 16) | (_b[_pos + 2] << 8) | _b[_pos + 3];
+            _pos += 4;
+            return v;
+        }
+
+        public long ReadLong()
+        {
+            long hi = (uint)ReadInt();
+            long lo = (uint)ReadInt();
+            return (hi << 32) | lo;
+        }
+
+        public float ReadFloat()
+        {
+            return BitConverter.Int32BitsToSingle(ReadInt());
+        }
+
+        public double ReadDouble()
+        {
+            return BitConverter.Int64BitsToDouble(ReadLong());
+        }
+
+        public byte[] ReadBytes(int n)
+        {
+            var r = new byte[n];
+            Buffer.BlockCopy(_b, _pos, r, 0, n);
+            _pos += n;
+            return r;
+        }
+
+        // Java's DataInput.readUTF: 2-byte length, then modified UTF-8 (NUL as C0 80, supplementary as surrogate pairs).
+        public string ReadModifiedUtf8()
+        {
+            int len = ReadU2();
+            var sb = new StringBuilder(len);
+            int end = _pos + len;
+            while (_pos < end)
+            {
+                int c = _b[_pos] & 0xFF;
+                if (c < 0x80)
+                {
+                    sb.Append((char)c);
+                    _pos++;
+                }
+                else if ((c & 0xE0) == 0xC0)
+                {
+                    sb.Append((char)(((c & 0x1F) << 6) | (_b[_pos + 1] & 0x3F)));
+                    _pos += 2;
+                }
+                else
+                {
+                    sb.Append((char)(((c & 0x0F) << 12) | ((_b[_pos + 1] & 0x3F) << 6) | (_b[_pos + 2] & 0x3F)));
+                    _pos += 3;
+                }
+            }
+            return sb.ToString();
+        }
+    }
+}

@@ -50,6 +50,8 @@
     <Compile Include="Lcdui\Font.cs" />
     <Compile Include="Lcdui\DemoScreen.cs" />
     <Compile Include="Jar\JarReader.cs" />
+    <Compile Include="Interp\ClassModel.cs" />
+    <Compile Include="Interp\JarClassLoader.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
   </ItemGroup>
   <ItemGroup>
