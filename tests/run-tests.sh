@@ -61,6 +61,7 @@ jar(b + '/fixtures/interp/library.jar', [b + '/classes/LibraryProg.class'])
 jar(b + '/fixtures/midlet/game/demo.jar', glob.glob(b + '/game/Demo*.class') + glob.glob(b + '/game/Scene*.class'),
     'Manifest-Version: 1.0\r\nMIDlet-Name: Demo\r\nMIDlet-1: Demo,,Demo\r\nMIDlet-Version: 1.0\r\n')
 jar(b + '/fixtures/midlet/game/game.jar', glob.glob(b + '/game/GameDemo*.class'))
+jar(b + '/fixtures/midlet/game/widgets.jar', glob.glob(b + '/game/WidgetsVmDemo*.class'))
 jar(b + '/fixtures/midlet/rms/rms.jar', [b + '/game/RmsDemo.class'])
 manifest = ('Manifest-Version: 1.0\r\nMIDlet-Name: Sample Game\r\nMIDlet-Vendor: Test Vendor\r\n'
             'MIDlet-Version: 1.2.0\r\nMIDlet-1: Main Game,,com.test.Main\r\n'
@@ -88,7 +89,7 @@ if [ -f "$BUILD/fixtures/interp/hello.jar" ]; then
   if diff -q "$BUILD/expected-lib.txt" "$BUILD/actual-lib.txt" >/dev/null; then echo "PASS  interp LibraryTest matches java"; else echo "FAIL  interp LibraryTest differs: $(cat "$BUILD/actual-lib.txt")"; fail=$((fail+1)); fi
 fi
 if [ -f "$BUILD/fixtures/midlet/game/demo.jar" ]; then
-  for t in MidletBridgeTest GameCanvasBridgeTest RmsTest; do
+  for t in MidletBridgeTest GameCanvasBridgeTest WidgetsVmBridgeTest RmsTest; do
     run_test "$BUILD/fixtures/midlet" "midlet/$t.cs"
   done
 fi

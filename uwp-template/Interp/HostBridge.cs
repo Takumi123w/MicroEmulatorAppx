@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Text;
+using MicroEmu.Lcdui;
 
 namespace MicroEmu.Interp
 {
@@ -88,6 +89,8 @@ namespace MicroEmu.Interp
         // `new` of a library class, then its <init> (called once the Uninit placeholder is replaced).
         public static object NewLibrary(Vm vm, string cls, string desc, object[] args)
         {
+            if (cls.StartsWith("javax/microedition/lcdui/", StringComparison.Ordinal))
+                return Javax.NewLcdui(vm, cls, desc, args);
             object lib = Libraries.New(vm, cls, desc, args);
             if (lib != null) return lib;
             if (cls == "java/lang/Object") return new object();
@@ -231,6 +234,14 @@ namespace MicroEmu.Interp
             if (jt != null) return LibraryIsA(jt.ClassName, cn);
             if (o is JGraphics) return cn == "javax/microedition/lcdui/Graphics";
             if (o is MicroEmu.Lcdui.Image) return cn == "javax/microedition/lcdui/Image";
+            if (o is Command) return cn == "javax/microedition/lcdui/Command";
+            if (o is StringItem) return cn == "javax/microedition/lcdui/StringItem" || cn == "javax/microedition/lcdui/Item";
+            if (o is Item) return cn == "javax/microedition/lcdui/Item";
+            if (o is Form) return cn == "javax/microedition/lcdui/Form" || cn == "javax/microedition/lcdui/Screen" || cn == "javax/microedition/lcdui/Displayable";
+            if (o is MicroEmu.Lcdui.List) return cn == "javax/microedition/lcdui/List" || cn == "javax/microedition/lcdui/Choice" || cn == "javax/microedition/lcdui/Screen" || cn == "javax/microedition/lcdui/Displayable";
+            if (o is TextBox) return cn == "javax/microedition/lcdui/TextBox" || cn == "javax/microedition/lcdui/Screen" || cn == "javax/microedition/lcdui/Displayable";
+            if (o is Alert) return cn == "javax/microedition/lcdui/Alert" || cn == "javax/microedition/lcdui/Screen" || cn == "javax/microedition/lcdui/Displayable";
+            if (o is Displayable) return cn == "javax/microedition/lcdui/Displayable";
             if (o is JRecordStore) return cn == "javax/microedition/rms/RecordStore";
             if (o is JVector) return cn == "java/util/Vector" || cn == "java/util/List" || cn == "java/util/Collection";
             if (o is JRandom) return cn == "java/util/Random";

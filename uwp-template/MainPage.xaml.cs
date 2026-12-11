@@ -17,6 +17,7 @@ namespace LumiaApp
     public sealed partial class MainPage : Page
     {
         private WriteableBitmap _bitmap;
+        private DispatcherTimer _tickTimer;
 
         private byte[] _jarData;
         private JarInfo _jarInfo;
@@ -64,6 +65,25 @@ namespace LumiaApp
             Javax.LcduiDisplay.FrameReady += CopyFrameToBitmap;
             Javax.LcduiDisplay.SetCurrent(new MicroEmu.Lcdui.DemoScreen());
             RenderScreen();
+
+            _tickTimer = new DispatcherTimer();
+            _tickTimer.Interval = TimeSpan.FromMilliseconds(50);
+            _tickTimer.Tick += TickTimer_Tick;
+            _tickTimer.Start();
+        }
+
+        private void TickTimer_Tick(object sender, object e)
+        {
+            try
+            {
+                Javax.LcduiDisplay.Tick(50);
+                RenderScreen();
+            }
+            catch (Exception ex)
+            {
+                _tickTimer.Stop();
+                TxtJarInfo.Text += "\nThe MIDlet stopped: " + ex.Message;
+            }
         }
 
         // Paints the lcdui screen into the bitmap.

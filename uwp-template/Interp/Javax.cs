@@ -60,6 +60,33 @@ namespace MicroEmu.Interp
         // The one lcdui display the session shows; the app paints its bitmap from this.
         public static readonly MicroEmu.Lcdui.Display LcduiDisplay = new MicroEmu.Lcdui.Display();
 
+        private sealed class InterpretedCommandListener : ICommandListener
+        {
+            private readonly Vm _vm;
+            private readonly JObject _listenerObj;
+            private readonly object _commandRef;
+            private readonly object _displayableRef;
+
+            public InterpretedCommandListener(Vm vm, JObject listenerObj, object commandRef, object displayableRef)
+            {
+                _vm = vm;
+                _listenerObj = listenerObj;
+                _commandRef = commandRef;
+                _displayableRef = displayableRef;
+            }
+
+            public void CommandAction(Command command, Displayable displayable)
+            {
+                _vm.InvokeVirtualInternal(
+                    185,
+                    _listenerObj,
+                    "javax/microedition/lcdui/CommandListener",
+                    "commandAction",
+                    "(Ljavax/microedition/lcdui/Command;Ljavax/microedition/lcdui/Displayable;)V",
+                    new object[] { _commandRef ?? command, _displayableRef ?? displayable });
+            }
+        }
+
         private static readonly Dictionary<string, object> Constants = new Dictionary<string, object>
         {
             { "javax/microedition/lcdui/Graphics.SOLID", 0 },
@@ -97,6 +124,30 @@ namespace MicroEmu.Interp
             { "javax/microedition/lcdui/game/GameCanvas.GAME_B", 64 },
             { "javax/microedition/lcdui/game/GameCanvas.GAME_C", 128 },
             { "javax/microedition/lcdui/game/GameCanvas.GAME_D", 256 },
+            { "javax/microedition/lcdui/Alert.FOREVER", Alert.FOREVER },
+            { "javax/microedition/lcdui/Alert.ALARM", Alert.ALARM },
+            { "javax/microedition/lcdui/Alert.CONFIRMATION", Alert.CONFIRMATION },
+            { "javax/microedition/lcdui/Alert.ERROR", Alert.ERROR },
+            { "javax/microedition/lcdui/Alert.INFO", Alert.INFO },
+            { "javax/microedition/lcdui/Alert.WARNING", Alert.WARNING },
+            { "javax/microedition/lcdui/List.IMPLICIT", List.IMPLICIT },
+            { "javax/microedition/lcdui/List.EXCLUSIVE", List.EXCLUSIVE },
+            { "javax/microedition/lcdui/List.MULTIPLE", List.MULTIPLE },
+            { "javax/microedition/lcdui/TextField.ANY", TextBox.ANY },
+            { "javax/microedition/lcdui/TextField.EMAILADDR", TextBox.EMAILADDR },
+            { "javax/microedition/lcdui/TextField.NUMERIC", TextBox.NUMERIC },
+            { "javax/microedition/lcdui/TextField.PHONENUMBER", TextBox.PHONENUMBER },
+            { "javax/microedition/lcdui/TextField.URL", TextBox.URL },
+            { "javax/microedition/lcdui/TextField.DECIMAL", TextBox.DECIMAL },
+            { "javax/microedition/lcdui/TextField.PASSWORD", TextBox.PASSWORD },
+            { "javax/microedition/lcdui/Command.SCREEN", Command.SCREEN },
+            { "javax/microedition/lcdui/Command.BACK", Command.BACK },
+            { "javax/microedition/lcdui/Command.CANCEL", Command.CANCEL },
+            { "javax/microedition/lcdui/Command.OK", Command.OK },
+            { "javax/microedition/lcdui/Command.HELP", Command.HELP },
+            { "javax/microedition/lcdui/Command.STOP", Command.STOP },
+            { "javax/microedition/lcdui/Command.EXIT", Command.EXIT },
+            { "javax/microedition/lcdui/Command.ITEM", Command.ITEM },
         };
 
         public static object GetStatic(string owner, string name)
@@ -109,7 +160,8 @@ namespace MicroEmu.Interp
         public static bool IsHost(object o)
         {
             return o is JGraphics || o is JDisplay || o is InterpCanvas || o is MidletState
-                   || o is MicroEmu.Lcdui.Image;
+                   || o is MicroEmu.Lcdui.Image || o is MicroEmu.Lcdui.Displayable
+                   || o is MicroEmu.Lcdui.Item || o is MicroEmu.Lcdui.Command;
         }
 
         public static object InvokeStatic(Vm vm, string owner, string name, string desc, object[] args)
@@ -135,6 +187,60 @@ namespace MicroEmu.Interp
                 }
             }
             throw new MissingMethodException(owner + "." + name + desc + " is not supported yet");
+        }
+
+        public static object NewLcdui(Vm vm, string cls, string desc, object[] a)
+        {
+            switch (cls)
+            {
+                case "javax/microedition/lcdui/Command":
+                    if (desc == "(Ljava/lang/String;II)V")
+                        return new Command((string)a[0], (int)a[1], (int)a[2]);
+                    if (desc == "(Ljava/lang/String;Ljava/lang/String;II)V")
+                        return new Command((string)a[0], (string)a[1], (int)a[2], (int)a[3]);
+                    break;
+                case "javax/microedition/lcdui/Form":
+                    if (desc == "(Ljava/lang/String;)V")
+                        return new Form((string)a[0]);
+                    if (desc == "(Ljava/lang/String;[Ljavax/microedition/lcdui/Item;)V")
+                        return new Form((string)a[0], ToItemArray(a[1]));
+                    break;
+                case "javax/microedition/lcdui/StringItem":
+                    if (desc == "(Ljava/lang/String;Ljava/lang/String;)V")
+                        return new StringItem((string)a[0], (string)a[1]);
+                    break;
+                case "javax/microedition/lcdui/List":
+                    if (desc == "(Ljava/lang/String;I)V")
+                        return new List((string)a[0], (int)a[1]);
+                    if (desc == "(Ljava/lang/String;I[Ljava/lang/String;[Ljavax/microedition/lcdui/Image;)V")
+                        return new List((string)a[0], (int)a[1], (string[])a[2]);
+                    break;
+                case "javax/microedition/lcdui/TextBox":
+                    if (desc == "(Ljava/lang/String;Ljava/lang/String;II)V")
+                        return new TextBox((string)a[0], (string)a[1], (int)a[2], (int)a[3]);
+                    break;
+                case "javax/microedition/lcdui/Alert":
+                    if (desc == "(Ljava/lang/String;)V")
+                        return new Alert((string)a[0]);
+                    if (desc == "(Ljava/lang/String;Ljava/lang/String;Ljavax/microedition/lcdui/Image;Ljavax/microedition/lcdui/AlertType;)V")
+                    {
+                        var al = new Alert((string)a[0]);
+                        al.SetString((string)a[1]);
+                        return al;
+                    }
+                    break;
+            }
+            throw new NotSupportedException("LCDUI class not supported yet: " + cls + desc);
+        }
+
+        private static Item[] ToItemArray(object raw)
+        {
+            if (raw == null) return null;
+            var arr = raw as object[];
+            if (arr == null) return raw as Item[];
+            var items = new Item[arr.Length];
+            for (int i = 0; i < arr.Length; i++) items[i] = (Item)arr[i];
+            return items;
         }
 
         public static object InvokeOnHost(Vm vm, object host, string owner, string name, string desc, object[] a)
@@ -163,6 +269,27 @@ namespace MicroEmu.Interp
             if (m != null) return MidletCall(m, name, desc, a);
 
             if (host is JDisplay) return DisplayCall(name, desc, a);
+
+            var cmd = host as Command;
+            if (cmd != null) return CommandCall(cmd, name, desc);
+
+            var si = host as StringItem;
+            if (si != null) return StringItemCall(si, name, desc, a);
+
+            var form = host as Form;
+            if (form != null) return FormCall(vm, form, name, desc, a);
+
+            var list = host as List;
+            if (list != null) return ListCall(vm, list, name, desc, a);
+
+            var tb = host as TextBox;
+            if (tb != null) return TextBoxCall(vm, tb, name, desc, a);
+
+            var alert = host as Alert;
+            if (alert != null) return AlertCall(vm, alert, name, desc, a);
+
+            var disp = host as Displayable;
+            if (disp != null) return DisplayableCall(vm, disp, name, desc, a);
 
             throw new MissingMethodException(owner + "." + name + desc);
         }
@@ -250,16 +377,235 @@ namespace MicroEmu.Interp
             {
                 case "setCurrent(Ljavax/microedition/lcdui/Displayable;)V":
                 {
-                    InterpCanvas target = null;
-                    var jo = a[0] as JObject;
-                    if (jo != null) target = jo.Host as InterpCanvas;
-                    else if (a[0] is InterpCanvas) target = (InterpCanvas)a[0];
-                    if (a[0] != null && target == null) throw new NotSupportedException("only Canvas screens are supported yet");
+                    Displayable target = ExtractDisplayable(a[0]);
+                    if (a[0] != null && target == null)
+                        throw new NotSupportedException("unsupported Displayable: " + DescribeTarget(a[0]));
                     LcduiDisplay.SetCurrent(target);
                     return null;
                 }
+                case "setCurrent(Ljavax/microedition/lcdui/Alert;Ljavax/microedition/lcdui/Displayable;)V":
+                {
+                    Alert alert = ExtractDisplayable(a[0]) as Alert;
+                    Displayable next = ExtractDisplayable(a[1]);
+                    if (a[0] != null && alert == null)
+                        throw new NotSupportedException("unsupported Alert: " + DescribeTarget(a[0]));
+                    if (a[1] != null && next == null)
+                        throw new NotSupportedException("unsupported next Displayable: " + DescribeTarget(a[1]));
+                    LcduiDisplay.SetCurrent(alert, next);
+                    return null;
+                }
+                case "getCurrent()Ljavax/microedition/lcdui/Displayable;":
+                {
+                    var cur = LcduiDisplay.Current;
+                    var ic = cur as InterpCanvas;
+                    return ic != null ? (object)ic.Self : cur;
+                }
             }
             throw new MissingMethodException("Display." + name + desc + " is not supported yet");
+        }
+
+        private static Displayable ExtractDisplayable(object raw)
+        {
+            if (raw == null) return null;
+            var d = raw as Displayable;
+            if (d != null) return d;
+            var jo = raw as JObject;
+            if (jo != null) return jo.Host as Displayable;
+            return null;
+        }
+
+        private static string DescribeTarget(object raw)
+        {
+            if (raw == null) return "null";
+            var jo = raw as JObject;
+            if (jo != null) return jo.Cls.Name;
+            return raw.GetType().FullName;
+        }
+
+        private static object CommandCall(Command cmd, string name, string desc)
+        {
+            switch (name + desc)
+            {
+                case "getLabel()Ljava/lang/String;": return cmd.Label;
+                case "getLongLabel()Ljava/lang/String;": return cmd.LongLabel;
+                case "getCommandType()I": return cmd.CommandType;
+                case "getPriority()I": return cmd.Priority;
+            }
+            throw new MissingMethodException("Command." + name + desc + " is not supported yet");
+        }
+
+        private static object StringItemCall(StringItem si, string name, string desc, object[] a)
+        {
+            switch (name + desc)
+            {
+                case "getText()Ljava/lang/String;": return si.GetText();
+                case "setText(Ljava/lang/String;)V": si.SetText((string)a[0]); return null;
+                case "getLabel()Ljava/lang/String;": return si.GetLabel();
+                case "setLabel(Ljava/lang/String;)V": si.SetLabel((string)a[0]); return null;
+            }
+            throw new MissingMethodException("StringItem." + name + desc + " is not supported yet");
+        }
+
+        private static object DisplayableCall(Vm vm, Displayable d, string name, string desc, object[] a)
+        {
+            switch (name + desc)
+            {
+                case "getTitle()Ljava/lang/String;": return d.Title;
+                case "setTitle(Ljava/lang/String;)V": d.Title = (string)a[0]; return null;
+                case "getWidth()I": return d.Width;
+                case "getHeight()I": return d.Height;
+                case "isShown()Z": return LcduiDisplay.IsShown(d) ? 1 : 0;
+                case "addCommand(Ljavax/microedition/lcdui/Command;)V":
+                    d.AddCommand((Command)a[0]); return null;
+                case "removeCommand(Ljavax/microedition/lcdui/Command;)V":
+                    d.RemoveCommand((Command)a[0]); return null;
+                case "setCommandListener(Ljavax/microedition/lcdui/CommandListener;)V":
+                {
+                    var listenerObj = a[0] as JObject;
+                    if (listenerObj == null)
+                    {
+                        d.SetCommandListener(a[0] as ICommandListener);
+                        return null;
+                    }
+                    var ic = d as InterpCanvas;
+                    object dispRef = ic != null ? (object)ic.Self : d;
+                    d.SetCommandListener(new InterpretedCommandListener(vm, listenerObj, null, dispRef));
+                    return null;
+                }
+                case "setTicker(Ljavax/microedition/lcdui/Ticker;)V":
+                {
+                    var ticker = a[0] as Ticker;
+                    if (ticker == null && a[0] is string) ticker = new Ticker((string)a[0]);
+                    d.Ticker = ticker;
+                    return null;
+                }
+                case "getTicker()Ljavax/microedition/lcdui/Ticker;":
+                    return d.Ticker;
+            }
+            return null;
+        }
+
+        private static object FormCall(Vm vm, Form form, string name, string desc, object[] a)
+        {
+            switch (name + desc)
+            {
+                case "size()I": return form.Size();
+                case "append(Ljavax/microedition/lcdui/Item;)I": return form.Append((Item)a[0]);
+                case "append(Ljava/lang/String;)I": return form.Append((string)a[0]);
+                case "insert(ILjavax/microedition/lcdui/Item;)V": form.Insert((int)a[0], (Item)a[1]); return null;
+                case "delete(I)V": form.Delete((int)a[0]); return null;
+                case "deleteAll()V": form.DeleteAll(); return null;
+                case "get(I)Ljavax/microedition/lcdui/Item;": return form.Get((int)a[0]);
+                case "set(ILjavax/microedition/lcdui/Item;)V": form.Set((int)a[0], (Item)a[1]); return null;
+            }
+            object baseResult = DisplayableCall(vm, form, name, desc, a);
+            if (baseResult != null || name == "setTitle" || name == "addCommand" || name == "removeCommand" || name == "setCommandListener" || name == "setTicker")
+                return baseResult;
+            throw new MissingMethodException("Form." + name + desc + " is not supported yet");
+        }
+
+        private static object ListCall(Vm vm, List list, string name, string desc, object[] a)
+        {
+            switch (name + desc)
+            {
+                case "size()I": return list.Size();
+                case "append(Ljava/lang/String;Ljavax/microedition/lcdui/Image;)I": return list.Append((string)a[0]);
+                case "insert(ILjava/lang/String;Ljavax/microedition/lcdui/Image;)V": list.Insert((int)a[0], (string)a[1]); return null;
+                case "delete(I)V": list.Delete((int)a[0]); return null;
+                case "deleteAll()V": list.DeleteAll(); return null;
+                case "set(ILjava/lang/String;Ljavax/microedition/lcdui/Image;)V": list.Set((int)a[0], (string)a[1]); return null;
+                case "getString(I)Ljava/lang/String;": return list.GetString((int)a[0]);
+                case "isSelected(I)Z": return list.IsSelected((int)a[0]) ? 1 : 0;
+                case "setSelectedIndex(IZ)V": list.SetSelectedIndex((int)a[0], (int)a[1] != 0); return null;
+                case "getSelectedIndex()I": return list.GetSelectedIndex();
+                case "getSelectedFlags([Z)I":
+                {
+                    bool[] flags = ToBoolArray(a[0]);
+                    int count = list.GetSelectedFlags(flags);
+                    CopyBoolArrayBack(a[0], flags);
+                    return count;
+                }
+            }
+            object baseResult = DisplayableCall(vm, list, name, desc, a);
+            if (baseResult != null || name == "setTitle" || name == "addCommand" || name == "removeCommand" || name == "setCommandListener" || name == "setTicker")
+                return baseResult;
+            throw new MissingMethodException("List." + name + desc + " is not supported yet");
+        }
+
+        private static object TextBoxCall(Vm vm, TextBox tb, string name, string desc, object[] a)
+        {
+            switch (name + desc)
+            {
+                case "size()I": return tb.Size();
+                case "getString()Ljava/lang/String;": return tb.GetString();
+                case "setString(Ljava/lang/String;)V": tb.SetString((string)a[0]); return null;
+                case "insert(Ljava/lang/String;I)V": tb.Insert((string)a[0], (int)a[1]); return null;
+                case "delete(II)V": tb.Delete((int)a[0], (int)a[1]); return null;
+                case "getMaxSize()I": return tb.GetMaxSize();
+                case "setMaxSize(I)I": tb.SetMaxSize((int)a[0]); return tb.GetMaxSize();
+                case "setMaxSize(I)V": tb.SetMaxSize((int)a[0]); return null;
+                case "getConstraints()I": return tb.GetConstraints();
+                case "setConstraints(I)V": tb.SetConstraints((int)a[0]); return null;
+            }
+            object baseResult = DisplayableCall(vm, tb, name, desc, a);
+            if (baseResult != null || name == "setTitle" || name == "addCommand" || name == "removeCommand" || name == "setCommandListener" || name == "setTicker")
+                return baseResult;
+            throw new MissingMethodException("TextBox." + name + desc + " is not supported yet");
+        }
+
+        private static object AlertCall(Vm vm, Alert alert, string name, string desc, object[] a)
+        {
+            switch (name + desc)
+            {
+                case "getString()Ljava/lang/String;": return alert.GetString();
+                case "setString(Ljava/lang/String;)V": alert.SetString((string)a[0]); return null;
+                case "getType()Ljavax/microedition/lcdui/AlertType;": return alert.GetType();
+                case "setType(Ljavax/microedition/lcdui/AlertType;)V": alert.SetType((int)a[0]); return null;
+                case "getTimeout()I": return alert.GetTimeout();
+                case "setTimeout(I)V": alert.SetTimeout((int)a[0]); return null;
+                case "getDefaultTimeout()I": return alert.GetDefaultTimeout();
+            }
+            object baseResult = DisplayableCall(vm, alert, name, desc, a);
+            if (baseResult != null || name == "setTitle" || name == "addCommand" || name == "removeCommand" || name == "setCommandListener" || name == "setTicker")
+                return baseResult;
+            throw new MissingMethodException("Alert." + name + desc + " is not supported yet");
+        }
+
+        private static bool[] ToBoolArray(object raw)
+        {
+            var ba = raw as bool[];
+            if (ba != null) return ba;
+            var ia = raw as int[];
+            if (ia != null)
+            {
+                var res = new bool[ia.Length];
+                for (int i = 0; i < ia.Length; i++) res[i] = ia[i] != 0;
+                return res;
+            }
+            var oa = raw as object[];
+            if (oa != null)
+            {
+                var res = new bool[oa.Length];
+                for (int i = 0; i < oa.Length; i++) res[i] = oa[i] != null && Convert.ToInt32(oa[i]) != 0;
+                return res;
+            }
+            return null;
+        }
+
+        private static void CopyBoolArrayBack(object raw, bool[] flags)
+        {
+            if (flags == null) return;
+            var ia = raw as int[];
+            if (ia != null)
+            {
+                for (int i = 0; i < flags.Length; i++) ia[i] = flags[i] ? 1 : 0;
+                return;
+            }
+            var oa = raw as object[];
+            if (oa != null)
+            {
+                for (int i = 0; i < flags.Length; i++) oa[i] = flags[i] ? 1 : 0;
+            }
         }
 
         // Runs a MIDlet from a manifest class name (dotted), as the app does for MIDlet-1. Returns the VM.
