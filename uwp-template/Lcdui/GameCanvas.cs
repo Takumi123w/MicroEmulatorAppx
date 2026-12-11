@@ -56,13 +56,14 @@ namespace MicroEmu.Lcdui
             FlushGraphics(0, 0, ScreenWidth, ScreenHeight);
         }
 
-        // Latched key states: keys pressed since the last call, plus keys still held.
+        // Key states: keys pressed since the last call, plus keys still held.
         public int GetKeyStates()
         {
             lock (this)
             {
-                int ret = _latchedKeyState;
-                _latchedKeyState = _actualKeyState;
+                // Keys pressed since the last call (even if already released) plus keys still down.
+                int ret = _latchedKeyState | _actualKeyState;
+                _latchedKeyState = 0;
                 return ret;
             }
         }

@@ -61,7 +61,7 @@ class IT
 
         // Layers: LayerManager counts layers and removes them
         var lm = new LayerManager();
-        lm.Append(new TiledLayer(2, 2, null, 4, 4));
+        lm.Append(new TiledLayer(2, 2, Image.CreateImage(16, 16), 4, 4));
         C(lm.GetSize() == 1, "layer manager append");
 
         if (fails == 0) Console.WriteLine("ITEMS TESTS PASS");
