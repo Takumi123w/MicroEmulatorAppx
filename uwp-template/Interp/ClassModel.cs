@@ -243,14 +243,19 @@ namespace MicroEmu.Interp
             return (hi << 32) | lo;
         }
 
+        // BitConverter.Int32BitsToSingle is not in the UWP (.NET Native) subset, so go through bytes.
         public float ReadFloat()
         {
-            return BitConverter.Int32BitsToSingle(ReadInt());
+            byte[] b = BitConverter.GetBytes(ReadInt());
+            if (BitConverter.IsLittleEndian == false) Array.Reverse(b);
+            return BitConverter.ToSingle(b, 0);
         }
 
         public double ReadDouble()
         {
-            return BitConverter.Int64BitsToDouble(ReadLong());
+            byte[] b = BitConverter.GetBytes(ReadLong());
+            if (BitConverter.IsLittleEndian == false) Array.Reverse(b);
+            return BitConverter.ToDouble(b, 0);
         }
 
         public byte[] ReadBytes(int n)
