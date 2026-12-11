@@ -1,0 +1,193 @@
+// The library classes that interpreted code can use: a small hand-written subset of java.lang
+// (Object, String, StringBuilder, System.arraycopy, Throwable family). Port of the host side of Interp.java,
+// without reflection: each supported method is written out here. javax.microedition is bridged separately.
+using System;
+using System.Collections.Generic;
+using System.Text;
+
+namespace MicroEmu.Interp
+{
+    // java.lang.StringBuilder: a wrapper so it can be told apart from other host objects.
+    public sealed class JStringBuilder
+    {
+        public readonly StringBuilder Sb = new StringBuilder();
+    }
+
+    public static class HostBridge
+    {
+        private static readonly Dictionary<string, string> ThrowableParent = new Dictionary<string, string>
+        {
+            { "java/lang/Throwable", "java/lang/Object" },
+            { "java/lang/Exception", "java/lang/Throwable" },
+            { "java/lang/Error", "java/lang/Throwable" },
+            { "java/lang/RuntimeException", "java/lang/Exception" },
+            { "java/lang/NullPointerException", "java/lang/RuntimeException" },
+            { "java/lang/ArithmeticException", "java/lang/RuntimeException" },
+            { "java/lang/ClassCastException", "java/lang/RuntimeException" },
+            { "java/lang/IndexOutOfBoundsException", "java/lang/RuntimeException" },
+            { "java/lang/ArrayIndexOutOfBoundsException", "java/lang/IndexOutOfBoundsException" },
+            { "java/lang/NegativeArraySizeException", "java/lang/RuntimeException" },
+            { "java/lang/IllegalArgumentException", "java/lang/RuntimeException" },
+            { "java/lang/IllegalStateException", "java/lang/RuntimeException" },
+            { "java/lang/UnsupportedOperationException", "java/lang/RuntimeException" },
+        };
+
+        public static bool IsThrowableName(string cn)
+        {
+            return cn == "java/lang/Throwable" || ThrowableParent.ContainsKey(cn);
+        }
+
+        // True when throwable class `cn` is `target` or one of its supertypes.
+        public static bool ThrowableIsA(string cn, string target)
+        {
+            for (string k = cn; k != null; )
+            {
+                if (k == target) return true;
+                string parent;
+                if (!ThrowableParent.TryGetValue(k, out parent)) return false;
+                k = parent;
+            }
+            return false;
+        }
+
+        public static object GetStaticField(string owner, string name)
+        {
+            throw new MissingFieldException(owner + "." + name + " is not supported yet");
+        }
+
+        public static object InvokeStatic(Vm vm, string owner, string name, string desc, object[] args)
+        {
+            string key = owner + "." + name + desc;
+            if (key == "java/lang/System.arraycopy(Ljava/lang/Object;ILjava/lang/Object;II)V")
+            {
+                var src = (Array)args[0];
+                var dst = (Array)args[2];
+                if (src == null || dst == null) throw new NullReferenceException("arraycopy");
+                Array.Copy(src, (int)args[1], dst, (int)args[3], (int)args[4]);
+                return null;
+            }
+            throw new MissingMethodException(key + " is not supported yet");
+        }
+
+        // `new` of a library class, then its <init> (called once the Uninit placeholder is replaced).
+        public static object NewLibrary(Vm vm, string cls, string desc, object[] args)
+        {
+            if (cls == "java/lang/Object") return new object();
+            if (cls == "java/lang/StringBuilder")
+            {
+                var sb = new JStringBuilder();
+                if (desc == "(Ljava/lang/String;)V") sb.Sb.Append((string)args[0]);
+                return sb;
+            }
+            if (IsThrowableName(cls))
+            {
+                string msg = desc == "(Ljava/lang/String;)V" ? (string)args[0] : null;
+                return new JThrowable(cls, msg);
+            }
+            throw new NotSupportedException("library class not supported yet: " + cls.Replace('/', '.'));
+        }
+
+        // invokespecial <init> on an interpreted object whose superclass is a library class.
+        public static void InitLibrarySuper(JObject jo, string owner, string desc, object[] args)
+        {
+            if (owner == "java/lang/Object") return;
+            if (IsThrowableName(owner))
+            {
+                jo.Fields["detailMessage"] = desc == "(Ljava/lang/String;)V" ? args[0] : null;
+            }
+        }
+
+        // The library class an interpreted class ultimately extends (e.g. java/lang/RuntimeException), or null.
+        public static string LibrarySuper(JClass c)
+        {
+            var k = c;
+            while (k.Super != null) k = k.Super;
+            return k.SuperName;
+        }
+
+        public static object InvokeVirtualOnObject(Vm vm, JObject jo, string owner, string name, string desc, object[] args)
+        {
+            if (name == "getMessage" && desc == "()Ljava/lang/String;" && IsThrowableName(LibrarySuper(jo.Cls)))
+            {
+                object msg;
+                jo.Fields.TryGetValue("detailMessage", out msg);
+                return msg;
+            }
+            throw new MissingMethodException(owner + "." + name + desc + " on " + jo.Cls.Name);
+        }
+
+        public static object InvokeVirtual(Vm vm, object recv, string owner, string name, string desc, object[] args)
+        {
+            var s = recv as string;
+            if (s != null)
+            {
+                switch (name + desc)
+                {
+                    case "length()I": return s.Length;
+                    case "charAt(I)C": return (int)s[(int)args[0]];
+                    case "equals(Ljava/lang/Object;)Z": return (args[0] is string && (string)args[0] == s) ? 1 : 0;
+                    case "hashCode()I": return s.GetHashCode();
+                    case "toString()Ljava/lang/String;": return s;
+                    case "toCharArray()[C": return s.ToCharArray();
+                }
+                throw new MissingMethodException("String." + name + desc);
+            }
+
+            var sb = recv as JStringBuilder;
+            if (sb != null)
+            {
+                switch (name)
+                {
+                    case "append":
+                        AppendTo(sb, desc, args[0]);
+                        return sb;
+                    case "toString":
+                        return sb.Sb.ToString();
+                    case "length":
+                        return sb.Sb.Length;
+                }
+                throw new MissingMethodException("StringBuilder." + name + desc);
+            }
+
+            var jt = recv as JThrowable;
+            if (jt != null)
+            {
+                if (name == "getMessage") return jt.Message;
+                if (name == "toString") return jt.ClassName.Replace('/', '.') + (jt.Message != null ? ": " + jt.Message : "");
+                throw new MissingMethodException(jt.ClassName + "." + name + desc);
+            }
+
+            if (recv.GetType() == typeof(object) && name == "hashCode") return System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(recv);
+            throw new MissingMethodException(owner + "." + name + desc);
+        }
+
+        private static void AppendTo(JStringBuilder sb, string desc, object v)
+        {
+            switch (desc)
+            {
+                case "(Ljava/lang/String;)Ljava/lang/StringBuilder;":
+                    sb.Sb.Append((string)v ?? "null"); return;
+                case "(I)Ljava/lang/StringBuilder;":
+                    sb.Sb.Append((int)v); return;
+                case "(J)Ljava/lang/StringBuilder;":
+                    sb.Sb.Append((long)v); return;
+                case "(C)Ljava/lang/StringBuilder;":
+                    sb.Sb.Append((char)(int)v); return;
+                case "(Z)Ljava/lang/StringBuilder;":
+                    sb.Sb.Append((int)v != 0 ? "true" : "false"); return;
+                case "(Ljava/lang/Object;)Ljava/lang/StringBuilder;":
+                    sb.Sb.Append(v == null ? "null" : v.ToString()); return;
+            }
+            throw new MissingMethodException("StringBuilder.append" + desc);
+        }
+
+        public static bool IsHostInstance(object o, string cn)
+        {
+            if (o is string) return cn == "java/lang/String" || cn == "java/lang/CharSequence" || cn == "java/lang/Comparable";
+            if (o is JStringBuilder) return cn == "java/lang/StringBuilder" || cn == "java/lang/CharSequence";
+            var jt = o as JThrowable;
+            if (jt != null) return ThrowableIsA(jt.ClassName, cn);
+            return false;
+        }
+    }
+}

@@ -19,6 +19,9 @@ namespace MicroEmu.Interp
         public readonly Dictionary<string, object> Statics = new Dictionary<string, object>();
         public readonly List<JMethod> Methods = new List<JMethod>();
         public bool Initialized;
+        // Interpreter caches: resolved method by name+desc, and subtype answers by class name.
+        public readonly Dictionary<string, JMethod> MethodCache = new Dictionary<string, JMethod>();
+        public readonly Dictionary<string, bool> SubtypeCache = new Dictionary<string, bool>();
 
         public JClass(string name) { Name = name; }
     }
@@ -34,6 +37,8 @@ namespace MicroEmu.Interp
         public int[][] Handlers = new int[0][];   // {start, end, handler, catchTypeCpIdx}
         public string[] Params;
         public string Ret;
+        // Resolved constant-pool references (FieldRef/MemberRef/ClassRef), indexed by cp index.
+        public object[] CpRefs;
     }
 
     public sealed class ClassFormatException : Exception
@@ -131,6 +136,7 @@ namespace MicroEmu.Interp
                     byte[] ab = d.ReadBytes(len);
                     if (an == "Code") ReadCode(m, ab);
                 }
+                m.CpRefs = new object[n];
                 c.Methods.Add(m);
             }
             return c;

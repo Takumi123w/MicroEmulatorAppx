@@ -1,0 +1,287 @@
+// Port of interp/Interp.java (runtime: class init, objects, fields, invocation), part 2 of the interpreter port.
+// Interpreted classes come from the ClassTable. Library classes go through HostBridge.
+using System;
+using System.Collections.Generic;
+
+namespace MicroEmu.Interp
+{
+    public sealed class JObject
+    {
+        public readonly JClass Cls;
+        public readonly Dictionary<string, object> Fields = new Dictionary<string, object>();
+        public JObject(JClass cls) { Cls = cls; }
+    }
+
+    // `new X` of a library class, replaced by the real host object when its <init> runs.
+    public sealed class Uninit
+    {
+        public readonly string Cls;
+        public Uninit(string cls) { Cls = cls; }
+    }
+
+    // A Java exception travelling through interpreted code.
+    public sealed class JavaThrow : Exception
+    {
+        public readonly object Obj;
+        public JavaThrow(object obj) : base(Describe(obj)) { Obj = obj; }
+
+        private static string Describe(object o)
+        {
+            var jt = o as JThrowable;
+            if (jt != null) return jt.ClassName.Replace('/', '.') + (jt.Message != null ? ": " + jt.Message : "");
+            var jo = o as JObject;
+            if (jo != null) return jo.Cls.Name.Replace('/', '.');
+            return o == null ? "null" : o.ToString();
+        }
+    }
+
+    // Library exception objects (NullPointerException, IllegalArgumentException, ...).
+    public sealed class JThrowable
+    {
+        public readonly string ClassName;
+        public string Message;
+        public JThrowable(string className, string message) { ClassName = className; Message = message; }
+    }
+
+    public sealed class Vm
+    {
+        public readonly ClassTable Classes;
+        private static readonly JMethod NoMethod = new JMethod();
+
+        public Vm(ClassTable classes)
+        {
+            Classes = classes;
+        }
+
+        // ---------- entry points ----------
+
+        public object InvokeStatic(string owner, string name, string desc, params object[] args)
+        {
+            return InvokeStaticInternal(owner, name, desc, args);
+        }
+
+        public JObject NewInstance(string className, string desc, params object[] args)
+        {
+            var c = Classes.Get(className);
+            if (c == null) throw new TypeLoadException(className);
+            EnsureInit(c);
+            var o = NewObject(c);
+            InvokeVirtualInternal(183, o, className, "<init>", desc, args);
+            return o;
+        }
+
+        // ---------- class init and objects ----------
+
+        public void EnsureInit(JClass c)
+        {
+            if (c.Initialized) return;
+            c.Initialized = true;
+            if (c.Super != null) EnsureInit(c.Super);
+            var clinit = FindDeclared(c, "<clinit>", "()V");
+            if (clinit != null) Exec.Run(this, clinit, MakeLocals(clinit, null, new object[0]));
+        }
+
+        public JObject NewObject(JClass c)
+        {
+            var o = new JObject(c);
+            for (var k = c; k != null; k = k.Super)
+            {
+                foreach (var f in k.InstFields) o.Fields[f[0]] = ClassParser.DefaultValue(f[1]);
+            }
+            return o;
+        }
+
+        // Replaces every reference to an Uninit placeholder with the constructed host object.
+        public static void ReplaceRef(object[] stack, int sp, object[] locals, object oldRef, object newRef)
+        {
+            for (int i = 0; i < sp; i++) if (ReferenceEquals(stack[i], oldRef)) stack[i] = newRef;
+            for (int i = 0; i < locals.Length; i++) if (ReferenceEquals(locals[i], oldRef)) locals[i] = newRef;
+        }
+
+        // ---------- method lookup ----------
+
+        // Walks superclasses, then interfaces for default methods. Results are cached per class.
+        public JMethod FindMethod(JClass c, string name, string desc)
+        {
+            string key = name + desc;
+            JMethod cached;
+            if (c.MethodCache.TryGetValue(key, out cached)) return cached == NoMethod ? null : cached;
+
+            JMethod found = null;
+            for (var k = c; k != null && found == null; k = k.Super)
+            {
+                foreach (var m in k.Methods)
+                {
+                    if (m.Code != null && m.Name == name && m.Desc == desc) { found = m; break; }
+                }
+            }
+            if (found == null)
+            {
+                for (var k = c; k != null && found == null; k = k.Super)
+                {
+                    foreach (var i in k.Interfaces)
+                    {
+                        var ic = Classes.Get(i);
+                        if (ic == null) continue;
+                        var m = FindMethod(ic, name, desc);
+                        if (m != null && !m.IsStatic) { found = m; break; }
+                    }
+                }
+            }
+            c.MethodCache[key] = found ?? NoMethod;
+            return found;
+        }
+
+        public static JMethod FindDeclared(JClass c, string name, string desc)
+        {
+            foreach (var m in c.Methods)
+            {
+                if (m.Name == name && m.Desc == desc) return m;
+            }
+            return null;
+        }
+
+        public static object[] MakeLocals(JMethod m, object recv, object[] args)
+        {
+            var locals = new object[Math.Max(m.MaxLocals, 1)];
+            int idx = 0;
+            if (!m.IsStatic) locals[idx++] = recv;
+            for (int i = 0; i < args.Length; i++)
+            {
+                locals[idx] = args[i];
+                idx += ClassParser.IsWideDesc(m.Params[i]) ? 2 : 1;
+            }
+            return locals;
+        }
+
+        // ---------- statics and fields ----------
+
+        private static JClass StaticOwner(JClass c, string name)
+        {
+            for (var k = c; k != null; k = k.Super)
+            {
+                if (k.Statics.ContainsKey(name)) return k;
+            }
+            return null;
+        }
+
+        public object GetStatic(string owner, string name)
+        {
+            var c = Classes.Get(owner);
+            if (c == null) return HostBridge.GetStaticField(owner, name);
+            EnsureInit(c);
+            var decl = StaticOwner(c, name);
+            if (decl == null) throw new MissingFieldException(owner + "." + name);
+            return decl.Statics[name];
+        }
+
+        public void PutStatic(string owner, string name, object v)
+        {
+            var c = Classes.Get(owner);
+            if (c == null) throw new MissingFieldException(owner + "." + name);
+            EnsureInit(c);
+            var decl = StaticOwner(c, name);
+            if (decl == null) throw new MissingFieldException(owner + "." + name);
+            decl.Statics[name] = v;
+        }
+
+        public static object GetField(object o, string name)
+        {
+            if (o == null) throw new NullReferenceException(name);
+            var jo = o as JObject;
+            if (jo == null) throw new MissingFieldException(name);
+            object v;
+            return jo.Fields.TryGetValue(name, out v) ? v : null;
+        }
+
+        public static void PutField(object o, string name, object v)
+        {
+            if (o == null) throw new NullReferenceException(name);
+            var jo = o as JObject;
+            if (jo == null) throw new MissingFieldException(name);
+            jo.Fields[name] = v;
+        }
+
+        // ---------- invocation ----------
+
+        public object InvokeStaticInternal(string owner, string name, string desc, object[] args)
+        {
+            var c = Classes.Get(owner);
+            if (c != null)
+            {
+                EnsureInit(c);
+                var m = FindMethod(c, name, desc);
+                if (m == null) throw new MissingMethodException(owner + "." + name + desc);
+                return Exec.Run(this, m, MakeLocals(m, null, args));
+            }
+            return HostBridge.InvokeStatic(this, owner, name, desc, args);
+        }
+
+        public object InvokeVirtualInternal(int op, object recv, string owner, string name, string desc, object[] args)
+        {
+            if (recv == null) throw new NullReferenceException(owner + "." + name);
+            var jo = recv as JObject;
+            if (jo != null)
+            {
+                // invokespecial (op 183) starts the lookup at the named owner, otherwise at the runtime class.
+                var start = op == 183 ? Classes.Get(owner) : jo.Cls;
+                if (start != null)
+                {
+                    var m = FindMethod(start, name, desc);
+                    if (m != null) return Exec.Run(this, m, MakeLocals(m, recv, args));
+                }
+                if (name == "<init>")
+                {
+                    HostBridge.InitLibrarySuper(jo, owner, desc, args);
+                    return null;
+                }
+                return HostBridge.InvokeVirtualOnObject(this, jo, owner, name, desc, args);
+            }
+            return HostBridge.InvokeVirtual(this, recv, owner, name, desc, args);
+        }
+
+        // ---------- type tests ----------
+
+        public bool IsInstance(object o, string cn)
+        {
+            if (cn == "java/lang/Object") return true;
+            var jo = o as JObject;
+            if (jo != null) return IsSubclassName(jo.Cls, cn);
+            return HostBridge.IsHostInstance(o, cn);
+        }
+
+        public bool IsSubclassName(JClass c, string cn)
+        {
+            bool cached;
+            if (c.SubtypeCache.TryGetValue(cn, out cached)) return cached;
+            bool found = false;
+            for (var k = c; k != null && !found; k = k.Super)
+            {
+                if (k.Name == cn) { found = true; break; }
+                foreach (var i in k.Interfaces)
+                {
+                    if (i == cn) { found = true; break; }
+                    var ic = Classes.Get(i);
+                    if (ic != null && IsSubclassName(ic, cn)) { found = true; break; }
+                }
+                // a library superclass at the top of the chain (e.g. RuntimeException)
+                if (!found && k.Super == null && k.SuperName != null && HostBridge.ThrowableIsA(k.SuperName, cn)) found = true;
+            }
+            c.SubtypeCache[cn] = found;
+            return found;
+        }
+
+        // Handler pc for an exception thrown at `at`, or -1.
+        public int FindHandler(JMethod m, int at, object ex)
+        {
+            foreach (var h in m.Handlers)
+            {
+                if (at >= h[0] && at < h[1])
+                {
+                    if (h[3] == 0 || IsInstance(ex, ClassParser.ClassName(m.Owner.Cp, h[3]))) return h[2];
+                }
+            }
+            return -1;
+        }
+    }
+}
