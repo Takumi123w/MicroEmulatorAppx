@@ -1,6 +1,6 @@
 // Software renderer that stands in for javax.microedition.lcdui.Graphics.
 // Draws into a 32-bit ARGB buffer (0xAARRGGBB). Image drawing uses the Image/PNG backend;
-// arcs, round rects and stroke styles are still TODO.
+// arcs and round rects are in; stroke styles (DOTTED) are still TODO.
 using System;
 
 namespace MicroEmu.Lcdui
@@ -308,6 +308,99 @@ namespace MicroEmu.Lcdui
             _buffer[index] = (na << 24) | ((int)r << 16) | ((int)g << 8) | (int)b;
         }
 
-        // TODO: drawArc/fillArc, drawRoundRect/fillRoundRect and stroke styles.
+        // ---- Arcs and round rectangles. MIDP conventions: angles are in degrees, counter-clockwise
+        // from 3 o'clock, and a positive arc angle sweeps counter-clockwise. Round-rect arc sizes are
+        // diameters. Coordinates are relative to the translation, like the other primitives.
+
+        public void DrawArc(int x, int y, int width, int height, int startAngle, int arcAngle)
+        {
+            if (width < 0 || height < 0 || arcAngle == 0) return;
+            StrokeArc(x, y, width, height, startAngle, arcAngle);
+        }
+
+        public void FillArc(int x, int y, int width, int height, int startAngle, int arcAngle)
+        {
+            if (width <= 0 || height <= 0 || arcAngle == 0) return;
+            FillEllipseSector(x, y, width, height, startAngle, arcAngle);
+        }
+
+        public void DrawRoundRect(int x, int y, int width, int height, int arcWidth, int arcHeight)
+        {
+            if (width < 0 || height < 0) return;
+            int aw = Math.Min(Math.Max(arcWidth, 0), width), ah = Math.Min(Math.Max(arcHeight, 0), height);
+            int rx = aw / 2, ry = ah / 2;
+            DrawLine(x + rx, y, x + width - rx, y);
+            DrawLine(x + rx, y + height, x + width - rx, y + height);
+            DrawLine(x, y + ry, x, y + height - ry);
+            DrawLine(x + width, y + ry, x + width, y + height - ry);
+            StrokeArc(x, y, aw, ah, 90, 90);
+            StrokeArc(x + width - aw, y, aw, ah, 0, 90);
+            StrokeArc(x + width - aw, y + height - ah, aw, ah, 270, 90);
+            StrokeArc(x, y + height - ah, aw, ah, 180, 90);
+        }
+
+        public void FillRoundRect(int x, int y, int width, int height, int arcWidth, int arcHeight)
+        {
+            if (width <= 0 || height <= 0) return;
+            int aw = Math.Min(Math.Max(arcWidth, 0), width), ah = Math.Min(Math.Max(arcHeight, 0), height);
+            int rx = aw / 2, ry = ah / 2;
+            FillRect(x + rx, y, width - 2 * rx, height);
+            FillRect(x, y + ry, width, height - 2 * ry);
+            FillEllipseSector(x, y, aw, ah, 90, 90);
+            FillEllipseSector(x + width - aw, y, aw, ah, 0, 90);
+            FillEllipseSector(x + width - aw, y + height - ah, aw, ah, 270, 90);
+            FillEllipseSector(x, y + height - ah, aw, ah, 180, 90);
+        }
+
+        // True when an angle (degrees, counter-clockwise) lies in the sweep from startDeg.
+        private static bool InSweep(double thetaDeg, int startDeg, int arcDeg)
+        {
+            int span = Math.Abs(arcDeg);
+            if (span >= 360) return true;
+            double rel = arcDeg >= 0 ? thetaDeg - startDeg : startDeg - thetaDeg;
+            rel %= 360.0;
+            if (rel < 0) rel += 360.0;
+            return rel <= span;
+        }
+
+        // Fills the pixels whose centers lie inside an ellipse sector, then clips to the clip rect.
+        private void FillEllipseSector(int x, int y, int width, int height, int startDeg, int arcDeg)
+        {
+            double rx = width / 2.0, ry = height / 2.0;
+            double cx = x + rx + _translateX, cy = y + ry + _translateY;
+            int x0 = Math.Max(_clipX, (int)Math.Floor(cx - rx));
+            int x1 = Math.Min(_clipX + _clipW - 1, (int)Math.Ceiling(cx + rx));
+            int y0 = Math.Max(_clipY, (int)Math.Floor(cy - ry));
+            int y1 = Math.Min(_clipY + _clipH - 1, (int)Math.Ceiling(cy + ry));
+            for (int py = y0; py <= y1; py++)
+            {
+                double dy = (cy - (py + 0.5)) / ry; // y grows downward on screen, so flip it
+                for (int px = x0; px <= x1; px++)
+                {
+                    double dx = (px + 0.5 - cx) / rx;
+                    if (dx * dx + dy * dy > 1.0) continue;
+                    if (!InSweep(Math.Atan2(dy, dx) * 180.0 / Math.PI, startDeg, arcDeg)) continue;
+                    _buffer[py * _bufferWidth + px] = _color;
+                }
+            }
+        }
+
+        // Outline of an elliptical arc, drawn by sampling the sweep finely enough for no gaps.
+        private void StrokeArc(int x, int y, int width, int height, int startDeg, int arcDeg)
+        {
+            double rx = width / 2.0, ry = height / 2.0;
+            double cx = x + rx + _translateX, cy = y + ry + _translateY;
+            double span = Math.Min(Math.Abs(arcDeg), 360);
+            double sign = arcDeg >= 0 ? 1.0 : -1.0;
+            double circumference = 2 * Math.PI * Math.Max(rx, ry);
+            int steps = Math.Max(1, (int)Math.Ceiling(circumference * span / 360.0 * 2));
+            for (int i = 0; i <= steps; i++)
+            {
+                double rad = (startDeg + sign * span * i / steps) * Math.PI / 180.0;
+                int px = (int)Math.Floor(cx + rx * Math.Cos(rad));
+                int py = (int)Math.Floor(cy - ry * Math.Sin(rad));
+                Plot(px, py);
+            }
+        }
     }
 }
