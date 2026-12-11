@@ -84,9 +84,10 @@ namespace MicroEmu.Lcdui
 
         internal override bool HandleKey(int keyCode)
         {
-            int ga = GameAction.FromKeyCode(keyCode);
-            if (ga == GameAction.LEFT) _editor.MoveCaret(-1);
-            else if (ga == GameAction.RIGHT) _editor.MoveCaret(1);
+            // Only the arrow keys move the caret. Keypad digits 2/4/6/8 also act as game actions
+            // elsewhere, but in a text box they type.
+            if (keyCode == GameAction.CODE_LEFT) _editor.MoveCaret(-1);
+            else if (keyCode == GameAction.CODE_RIGHT) _editor.MoveCaret(1);
             else if (!_editor.Type(keyCode)) return false;
             Repaint();
             return true;
