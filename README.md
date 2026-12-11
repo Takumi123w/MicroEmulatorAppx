@@ -14,7 +14,7 @@ Goal: run J2ME (MIDlet) games in a Windows Phone / Lumia UWP app, built by GitHu
 ## Status
 
 - [x] Merge builder template and PlayerIDE source into one repo
-- [ ] Port `javax.microedition.lcdui` to C#
+- [~] Port `javax.microedition.lcdui` to C#: `uwp-template/Lcdui/` has GameAction, Graphics (fill, line, rect, drawRGB, clip, translate), Command, Displayable, Canvas, Display. Still missing: drawString/Font, drawImage, arcs, Form/List/TextBox/Item. Smoke test in `tests/lcdui/`.
 - [ ] Port `rms`, `media`, `io`, `m3g`
 - [ ] Port `interp` (bytecode runtime)
 - [ ] Port `org.microemu` device/app layer and replace the maps UI
