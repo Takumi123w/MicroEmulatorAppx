@@ -634,7 +634,7 @@ namespace MicroEmu.Interp
                 case "write(I)V": s.WriteByte(unchecked((byte)I(a[0]))); return true;
                 case "write([B)V": s.Write((byte[])a[0], 0, ((byte[])a[0]).Length); return true;
                 case "write([BII)V": s.Write((byte[])a[0], I(a[1]), I(a[2])); return true;
-                case "close()V": s.Close(); return true;
+                case "close()V": s.Dispose(); return true;
                 default: return false;
             }
         }
