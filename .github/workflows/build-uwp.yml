@@ -5,6 +5,8 @@ on:
     branches: [ "main" ]
     paths:
       - "uwp-template/**"
+      - "tests/**"
+      - ".github/workflows/build-uwp.yml"
   workflow_dispatch:
 
 jobs:
@@ -68,3 +70,13 @@ jobs:
             uwp-template/AppPackages/**/*.appx
             uwp-template/AppPackages/**/*.cer
             uwp-template/LumiaBuilder_TempKey.cer
+
+  test:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run C# port tests
+        run: bash tests/run-tests.sh
