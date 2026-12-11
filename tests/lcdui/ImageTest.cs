@@ -1,0 +1,67 @@
+using System;
+using MicroEmu.Lcdui;
+class IT
+{
+    // 2x2 RGBA PNG: opaque red, half-transparent green / opaque blue, opaque white.
+    const string Png = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFElEQVR4nGP4z8DwHwgbGIA0GAAARNIJeLaHI0sAAAAASUVORK5CYII=";
+    const int Red = unchecked((int)0xFFFF0000);
+    const int Blue = unchecked((int)0xFF0000FF);
+    const int White = unchecked((int)0xFFFFFFFF);
+    static int fails;
+    static void C(bool ok, string n) { Console.WriteLine((ok ? "PASS " : "FAIL ") + n); if (!ok) fails++; }
+    static int Px(int[] b, int x, int y) { return b[y * Displayable.ScreenWidth + x]; }
+    static int[] Screen()
+    {
+        var b = new int[Displayable.ScreenWidth * Displayable.ScreenHeight];
+        for (int i = 0; i < b.Length; i++) b[i] = White;
+        return b;
+    }
+
+    static void Main()
+    {
+        var img = Image.CreateImage(Convert.FromBase64String(Png));
+        C(img.Width == 2 && img.Height == 2, "PNG header decoded");
+        C(img.Pixels[0] == Red, "opaque red decoded");
+        C(img.Pixels[1] == unchecked((int)0x8000FF00), "alpha decoded");
+        C(img.Pixels[2] == Blue && img.Pixels[3] == White, "second row decoded");
+        C(!img.IsMutable, "resource image is immutable");
+
+        var b = Screen();
+        var g = new Graphics(b, Displayable.ScreenWidth, Displayable.ScreenHeight);
+        g.DrawImage(img, 10, 10, Graphics.LEFT | Graphics.TOP);
+        C(Px(b, 10, 10) == Red, "drawImage LEFT|TOP");
+        C(Px(b, 11, 10) == unchecked((int)0xFF7FFF7F), "drawImage alpha blends over white");
+        C(Px(b, 11, 11) == White && Px(b, 9, 10) == White, "nothing outside the image");
+
+        b = Screen();
+        g = new Graphics(b, Displayable.ScreenWidth, Displayable.ScreenHeight);
+        g.DrawImage(img, 10, 10, Graphics.HCENTER | Graphics.VCENTER);
+        C(Px(b, 9, 9) == Red, "drawImage HCENTER|VCENTER");
+
+        b = Screen();
+        g = new Graphics(b, Displayable.ScreenWidth, Displayable.ScreenHeight);
+        g.SetClip(10, 10, 1, 1);
+        g.DrawImage(img, 10, 10, 0);
+        C(Px(b, 10, 10) == Red && Px(b, 11, 10) == White, "drawImage obeys the clip");
+
+        b = Screen();
+        g = new Graphics(b, Displayable.ScreenWidth, Displayable.ScreenHeight);
+        g.DrawRegion(img, 0, 0, 2, 2, 1, 10, 10, 0); // rotate 90 clockwise
+        C(Px(b, 10, 10) == Blue, "drawRegion ROT90 top-left is source bottom-left");
+        C(Px(b, 11, 10) == Red, "drawRegion ROT90 top-right is source top-left");
+
+        var m = Image.CreateImage(4, 4);
+        C(m.IsMutable, "createImage(w,h) is mutable");
+        var mg = m.GetGraphics();
+        mg.SetColor(0x123456);
+        mg.FillRect(0, 0, 2, 2);
+        C(m.Pixels[0] == unchecked((int)0xFF123456), "mutable image graphics writes pixels");
+        var copy = Image.CreateImage(m);
+        mg.SetColor(0xFFFFFF);
+        mg.FillRect(0, 0, 2, 2);
+        C(copy.IsMutable && copy.Pixels[0] == unchecked((int)0xFF123456), "createImage(Image) is an independent mutable copy");
+        C(m.Pixels[0] == White, "original changed after the copy");
+
+        Console.WriteLine(fails == 0 ? "ALL PASS" : fails + " FAILED");
+    }
+}

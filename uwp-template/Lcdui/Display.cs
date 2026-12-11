@@ -61,12 +61,16 @@ namespace MicroEmu.Lcdui
         // Key input, routed to the current Canvas (the host calls these from its key events).
         public void KeyPressed(int keyCode)
         {
+            var g = _current as GameCanvas;
+            if (g != null) g.SetKeyState(keyCode, true);
             var c = _current as Canvas;
             if (c != null) c.DispatchKeyPressed(keyCode);
         }
 
         public void KeyReleased(int keyCode)
         {
+            var g = _current as GameCanvas;
+            if (g != null) g.SetKeyState(keyCode, false);
             var c = _current as Canvas;
             if (c != null) c.DispatchKeyReleased(keyCode);
         }

@@ -39,6 +39,7 @@ namespace MicroEmu.Interp
             { "javax/microedition/lcdui/Displayable", "java/lang/Object" },
             { "javax/microedition/lcdui/Canvas", "javax/microedition/lcdui/Displayable" },
             { "javax/microedition/lcdui/game/GameCanvas", "javax/microedition/lcdui/Canvas" },
+            { "java/lang/Thread", "java/lang/Object" },
         };
 
         public static bool IsThrowableName(string cn)
@@ -62,6 +63,8 @@ namespace MicroEmu.Interp
         public static object GetStaticField(string owner, string name)
         {
             if (owner.StartsWith("javax/", StringComparison.Ordinal)) return Javax.GetStatic(owner, name);
+            object v = Libraries.GetStaticField(owner, name);
+            if (!ReferenceEquals(v, Libraries.Unhandled)) return v;
             throw new MissingFieldException(owner + "." + name + " is not supported yet");
         }
 
@@ -77,12 +80,16 @@ namespace MicroEmu.Interp
                 Array.Copy(src, (int)args[1], dst, (int)args[3], (int)args[4]);
                 return null;
             }
+            object result;
+            if (Libraries.TryInvokeStatic(owner, name, desc, args, out result)) return result;
             throw new MissingMethodException(key + " is not supported yet");
         }
 
         // `new` of a library class, then its <init> (called once the Uninit placeholder is replaced).
         public static object NewLibrary(Vm vm, string cls, string desc, object[] args)
         {
+            object lib = Libraries.New(vm, cls, desc, args);
+            if (lib != null) return lib;
             if (cls == "java/lang/Object") return new object();
             if (cls == "java/lang/StringBuilder")
             {
@@ -112,6 +119,8 @@ namespace MicroEmu.Interp
                 jo.Host = new MidletState();
                 return;
             }
+            Libraries.InitSuper(vm, jo, owner, desc, args);
+            if (jo.Host != null) return;
             if (IsThrowableName(owner))
             {
                 jo.Fields["detailMessage"] = desc == "(Ljava/lang/String;)V" ? args[0] : null;
@@ -128,7 +137,13 @@ namespace MicroEmu.Interp
 
         public static object InvokeVirtualOnObject(Vm vm, JObject jo, string owner, string name, string desc, object[] args)
         {
-            if (jo.Host != null) return Javax.InvokeOnHost(vm, jo.Host, owner, name, desc, args);
+            if (jo.Host != null)
+            {
+                if (Javax.IsHost(jo.Host)) return Javax.InvokeOnHost(vm, jo.Host, owner, name, desc, args);
+                object r;
+                if (Libraries.TryInvokeVirtual(jo.Host, owner, name, desc, args, out r)) return r;
+                throw new MissingMethodException(owner + "." + name + desc + " on host " + jo.Host.GetType().Name);
+            }
             if (name == "getMessage" && desc == "()Ljava/lang/String;" && IsThrowableName(LibrarySuper(jo.Cls)))
             {
                 object msg;
@@ -153,6 +168,8 @@ namespace MicroEmu.Interp
                     case "toString()Ljava/lang/String;": return s;
                     case "toCharArray()[C": return s.ToCharArray();
                 }
+                object sr;
+                if (Libraries.TryString(s, name, desc, args, out sr)) return sr;
                 throw new MissingMethodException("String." + name + desc);
             }
 
@@ -181,6 +198,8 @@ namespace MicroEmu.Interp
             }
 
             if (recv.GetType() == typeof(object) && name == "hashCode") return System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(recv);
+            object result;
+            if (Libraries.TryInvokeVirtual(recv, owner, name, desc, args, out result)) return result;
             throw new MissingMethodException(owner + "." + name + desc);
         }
 
@@ -207,10 +226,24 @@ namespace MicroEmu.Interp
         public static bool IsHostInstance(object o, string cn)
         {
             if (o is string) return cn == "java/lang/String" || cn == "java/lang/CharSequence" || cn == "java/lang/Comparable";
-            if (o is JStringBuilder) return cn == "java/lang/StringBuilder" || cn == "java/lang/CharSequence";
+            if (o is JStringBuilder) return cn == "java/lang/StringBuilder" || cn == "java/lang/CharSequence" || cn == "java/lang/StringBuffer";
             var jt = o as JThrowable;
             if (jt != null) return LibraryIsA(jt.ClassName, cn);
             if (o is JGraphics) return cn == "javax/microedition/lcdui/Graphics";
+            if (o is MicroEmu.Lcdui.Image) return cn == "javax/microedition/lcdui/Image";
+            if (o is JRecordStore) return cn == "javax/microedition/rms/RecordStore";
+            if (o is JVector) return cn == "java/util/Vector" || cn == "java/util/List" || cn == "java/util/Collection";
+            if (o is JRandom) return cn == "java/util/Random";
+            if (o is JHashtable) return cn == "java/util/Hashtable" || cn == "java/util/Map";
+            if (o is JThread) return cn == "java/lang/Thread" || cn == "java/lang/Runnable";
+            if (o is JInteger) return cn == "java/lang/Integer" || cn == "java/lang/Number";
+            if (o is int) return cn == "java/lang/Integer" || cn == "java/lang/Number";
+            if (o is long) return cn == "java/lang/Long" || cn == "java/lang/Number";
+            if (o is double) return cn == "java/lang/Double" || cn == "java/lang/Number";
+            if (o is float) return cn == "java/lang/Float" || cn == "java/lang/Number";
+            if (o is byte[]) return cn == "[B";
+            if (o is int[]) return cn == "[I";
+            if (o is object[]) return cn == "[Ljava/lang/Object;";
             return false;
         }
     }

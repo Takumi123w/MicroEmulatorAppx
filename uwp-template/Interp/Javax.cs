@@ -24,12 +24,12 @@ namespace MicroEmu.Interp
     }
 
     // The Canvas part of an interpreted Canvas object: a real lcdui Canvas whose callbacks run interpreted code.
-    public sealed class InterpCanvas : Canvas
+    public sealed class InterpCanvas : GameCanvas
     {
         private readonly Vm _vm;
         private readonly JObject _self;
 
-        public InterpCanvas(Vm vm, JObject self)
+        public InterpCanvas(Vm vm, JObject self) : base(false)
         {
             _vm = vm;
             _self = self;
@@ -88,6 +88,15 @@ namespace MicroEmu.Interp
             { "javax/microedition/lcdui/Font.STYLE_BOLD", 1 },
             { "javax/microedition/lcdui/Font.FACE_SYSTEM", 0 },
             { "javax/microedition/lcdui/Font.SIZE_MEDIUM", 0 },
+            { "javax/microedition/lcdui/game/GameCanvas.UP", 1 },
+            { "javax/microedition/lcdui/game/GameCanvas.DOWN", 2 },
+            { "javax/microedition/lcdui/game/GameCanvas.LEFT", 4 },
+            { "javax/microedition/lcdui/game/GameCanvas.RIGHT", 8 },
+            { "javax/microedition/lcdui/game/GameCanvas.FIRE", 16 },
+            { "javax/microedition/lcdui/game/GameCanvas.GAME_A", 32 },
+            { "javax/microedition/lcdui/game/GameCanvas.GAME_B", 64 },
+            { "javax/microedition/lcdui/game/GameCanvas.GAME_C", 128 },
+            { "javax/microedition/lcdui/game/GameCanvas.GAME_D", 256 },
         };
 
         public static object GetStatic(string owner, string name)
@@ -99,7 +108,8 @@ namespace MicroEmu.Interp
 
         public static bool IsHost(object o)
         {
-            return o is JGraphics || o is JDisplay || o is InterpCanvas || o is MidletState;
+            return o is JGraphics || o is JDisplay || o is InterpCanvas || o is MidletState
+                   || o is MicroEmu.Lcdui.Image;
         }
 
         public static object InvokeStatic(Vm vm, string owner, string name, string desc, object[] args)
@@ -108,6 +118,22 @@ namespace MicroEmu.Interp
             {
                 return new JDisplay();
             }
+            if (owner == "javax/microedition/lcdui/Image" && name == "createImage")
+            {
+                switch (desc)
+                {
+                    case "([B)Ljavax/microedition/lcdui/Image;":
+                        return MicroEmu.Lcdui.Image.CreateImage((byte[])args[0]);
+                    case "([BII)Ljavax/microedition/lcdui/Image;":
+                        return MicroEmu.Lcdui.Image.CreateImage((byte[])args[0], (int)args[1], (int)args[2]);
+                    case "(Ljava/lang/String;)Ljavax/microedition/lcdui/Image;":
+                        return MicroEmu.Lcdui.Image.CreateImage((string)args[0]);
+                    case "(II)Ljavax/microedition/lcdui/Image;":
+                        return MicroEmu.Lcdui.Image.CreateImage((int)args[0], (int)args[1]);
+                    case "(Ljavax/microedition/lcdui/Image;)Ljavax/microedition/lcdui/Image;":
+                        return MicroEmu.Lcdui.Image.CreateImage((MicroEmu.Lcdui.Image)args[0]);
+                }
+            }
             throw new MissingMethodException(owner + "." + name + desc + " is not supported yet");
         }
 
@@ -115,6 +141,20 @@ namespace MicroEmu.Interp
         {
             var g = host as JGraphics;
             if (g != null) return GraphicsCall(g.G, name, desc, a);
+
+            var image = host as MicroEmu.Lcdui.Image;
+            if (image != null)
+            {
+                switch (name + desc)
+                {
+                    case "getWidth()I": return image.Width;
+                    case "getHeight()I": return image.Height;
+                    case "isMutable()Z": return image.IsMutable ? 1 : 0;
+                    case "getGraphics()Ljavax/microedition/lcdui/Graphics;":
+                        return new JGraphics(image.GetGraphics());
+                }
+                throw new MissingMethodException("Image." + name + desc + " is not supported yet");
+            }
 
             var c = host as InterpCanvas;
             if (c != null) return CanvasCall(c, name, desc, a);
@@ -143,6 +183,17 @@ namespace MicroEmu.Interp
                 case "translate(II)V": g.Translate((int)a[0], (int)a[1]); return null;
                 case "setClip(IIII)V": g.SetClip((int)a[0], (int)a[1], (int)a[2], (int)a[3]); return null;
                 case "clipRect(IIII)V": g.ClipRect((int)a[0], (int)a[1], (int)a[2], (int)a[3]); return null;
+                case "getClipX()I": return g.ClipX;
+                case "getClipY()I": return g.ClipY;
+                case "getClipWidth()I": return g.ClipWidth;
+                case "getClipHeight()I": return g.ClipHeight;
+                case "getFont()Ljavax/microedition/lcdui/Font;": return g.GetFont();
+                case "setFont(Ljavax/microedition/lcdui/Font;)V": g.SetFont((Font)a[0]); return null;
+                case "drawImage(Ljavax/microedition/lcdui/Image;III)V":
+                    g.DrawImage((MicroEmu.Lcdui.Image)a[0], (int)a[1], (int)a[2], (int)a[3]); return null;
+                case "drawRegion(Ljavax/microedition/lcdui/Image;IIIIIIII)V":
+                    g.DrawRegion((MicroEmu.Lcdui.Image)a[0], (int)a[1], (int)a[2], (int)a[3], (int)a[4],
+                                 (int)a[5], (int)a[6], (int)a[7], (int)a[8]); return null;
             }
             throw new MissingMethodException("Graphics." + name + desc + " is not supported yet");
         }
@@ -159,6 +210,10 @@ namespace MicroEmu.Interp
                 case "getGameAction(I)I": return c.GetGameAction((int)a[0]);
                 case "getKeyCode(I)I": return c.GetKeyCode((int)a[0]);
                 case "isDoubleBuffered()Z": return 1;
+                case "getGraphics()Ljavax/microedition/lcdui/Graphics;": return new JGraphics(c.GetGraphics());
+                case "flushGraphics()V": c.FlushGraphics(); return null;
+                case "flushGraphics(IIII)V": c.FlushGraphics((int)a[0], (int)a[1], (int)a[2], (int)a[3]); return null;
+                case "getKeyStates()I": return c.GetKeyStates();
             }
             // The default Canvas callbacks do nothing, so an interpreted subclass that does not override them is fine.
             switch (name)
@@ -215,6 +270,13 @@ namespace MicroEmu.Interp
             var midlet = vm.NewInstance(internalName, "()V");
             vm.InvokeVirtualInternal(182, midlet, "javax/microedition/midlet/MIDlet", "startApp", "()V", new object[0]);
             return vm;
+        }
+
+        // Same, with jar resources wired for Image.createImage(String).
+        public static Vm StartMidlet(ClassTable table, string dottedClassName, Func<string, byte[]> resourceLoader)
+        {
+            MicroEmu.Lcdui.Image.ResourceLoader = resourceLoader;
+            return StartMidlet(table, dottedClassName);
         }
     }
 }

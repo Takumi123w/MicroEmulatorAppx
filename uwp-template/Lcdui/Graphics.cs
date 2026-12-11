@@ -1,6 +1,6 @@
 // Software renderer that stands in for javax.microedition.lcdui.Graphics.
-// Draws into a 32-bit ARGB buffer (0xAARRGGBB). Only the operations the first port needs
-// are implemented; drawString/drawImage/arcs are TODO (they need a font and image backend).
+// Draws into a 32-bit ARGB buffer (0xAARRGGBB). Image drawing uses the Image/PNG backend;
+// arcs, round rects and stroke styles are still TODO.
 using System;
 
 namespace MicroEmu.Lcdui
@@ -234,6 +234,80 @@ namespace MicroEmu.Lcdui
             Font.Renderer.DrawChar(_buffer, _bufferWidth, _bufferHeight, _font, ch, x, y, unchecked((int)0xFF000000) | (_color & 0x00FFFFFF), _clipX, _clipY, _clipW, _clipH);
         }
 
-        // TODO: drawImage, drawArc/fillArc and drawRoundRect need an image backend and are not in this slice.
+        public void DrawImage(Image img, int x, int y, int anchor)
+        {
+            DrawRegion(img, 0, 0, img.Width, img.Height, 0, x, y, anchor);
+        }
+
+        // MIDP drawRegion with the eight Sprite transforms. The table maps a pixel of the
+        // transformed region back to the source region; W/H are the source region's size.
+        public void DrawRegion(Image img, int xs, int ys, int w, int h, int transform,
+                               int xDest, int yDest, int anchor)
+        {
+            if (img == null) throw new ArgumentNullException("img");
+            if (w < 0 || h < 0) throw new ArgumentException("negative region size");
+            if (transform < 0 || transform > 7) throw new ArgumentException("bad transform");
+
+            bool swapped = (transform == 1 || transform == 3 || transform == 5 || transform == 7);
+            int dw = swapped ? h : w;
+            int dh = swapped ? w : h;
+            int left = xDest;
+            int top = yDest;
+            if ((anchor & HCENTER) != 0) left -= dw / 2;
+            else if ((anchor & RIGHT) != 0) left -= dw;
+            if ((anchor & VCENTER) != 0) top -= dh / 2;
+            else if ((anchor & BOTTOM) != 0) top -= dh;
+
+            for (int dy = 0; dy < dh; dy++)
+            {
+                int py = top + dy + _translateY;
+                if (py < _clipY || py >= _clipY + _clipH) continue;
+                for (int dx = 0; dx < dw; dx++)
+                {
+                    int sx, sy;
+                    switch (transform)
+                    {
+                        case 0: sx = dx; sy = dy; break;
+                        case 1: sx = dy; sy = h - 1 - dx; break;
+                        case 2: sx = w - 1 - dx; sy = h - 1 - dy; break;
+                        case 3: sx = w - 1 - dy; sy = dx; break;
+                        case 4: sx = w - 1 - dx; sy = dy; break;
+                        case 5: sx = w - 1 - dy; sy = h - 1 - dx; break;
+                        case 6: sx = dx; sy = h - 1 - dy; break;
+                        default: sx = dy; sy = dx; break;
+                    }
+                    if (sx < 0 || sy < 0 || sx >= w || sy >= h) continue;
+                    int px = left + dx + _translateX;
+                    if (px < _clipX || px >= _clipX + _clipW) continue;
+                    Blend(img.Pixels[(ys + sy) * img.Width + xs + sx], py * _bufferWidth + px);
+                }
+            }
+        }
+
+        // Source-over blending; fully transparent pixels are skipped and opaque ones are copied.
+        private void Blend(int src, int index)
+        {
+            int sa = (src >> 24) & 0xFF;
+            if (sa == 0) return;
+            int dst = _buffer[index];
+            int da = (dst >> 24) & 0xFF;
+            if (da == 0 || sa == 255)
+            {
+                _buffer[index] = unchecked((int)0xFF000000) | (src & 0x00FFFFFF);
+                return;
+            }
+            int na = sa + (da * (255 - sa)) / 255;
+            long sr = (src >> 16) & 0xFF, sg = (src >> 8) & 0xFF, sb = src & 0xFF;
+            long dr = (dst >> 16) & 0xFF, dg = (dst >> 8) & 0xFF, db = dst & 0xFF;
+            long w1 = sr * sa * 255L, w2 = dr * da * (255L - sa);
+            long r = (w1 + w2) / (na * 255L);
+            w1 = sg * sa * 255L; w2 = dg * da * (255L - sa);
+            long g = (w1 + w2) / (na * 255L);
+            w1 = sb * sa * 255L; w2 = db * da * (255L - sa);
+            long b = (w1 + w2) / (na * 255L);
+            _buffer[index] = (na << 24) | ((int)r << 16) | ((int)g << 8) | (int)b;
+        }
+
+        // TODO: drawArc/fillArc, drawRoundRect/fillRoundRect and stroke styles.
     }
 }

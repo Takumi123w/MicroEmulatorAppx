@@ -37,6 +37,28 @@ namespace MicroEmu.Interp
 
     public static class JarClassLoader
     {
+        // Image.createImage(String) resolves resources through this delegate.
+        public static Func<string, byte[]> ResourceLoader(byte[] jarData)
+        {
+            return name =>
+            {
+                if (name == null) return null;
+                string entryName = name.StartsWith("/", StringComparison.Ordinal) ? name.Substring(1) : name;
+                using (var ms = new MemoryStream(jarData))
+                using (var zip = new ZipArchive(ms, ZipArchiveMode.Read, false))
+                {
+                    var entry = zip.GetEntry(entryName);
+                    if (entry == null) return null;
+                    using (var s = entry.Open())
+                    using (var outMs = new MemoryStream())
+                    {
+                        s.CopyTo(outMs);
+                        return outMs.ToArray();
+                    }
+                }
+            };
+        }
+
         public static ClassTable Load(Stream jarStream)
         {
             var table = new ClassTable();

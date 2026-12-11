@@ -1,0 +1,8 @@
+tests/.build/
+tests/**/runtimeconfig.json
+tests/**/*.dll
+uwp-template/bin/
+uwp-template/obj/
+uwp-template/AppPackages/
+uwp-template/*.pfx
+uwp-template/*.cer

@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# Builds the portable part of the C# port and runs all tests. Needs the .NET 8 SDK; javac/JDK
+# fixtures are optional (Java-dependent tests are skipped when javac is unavailable).
+set -uo pipefail
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+BUILD="$ROOT/tests/.build"
+mkdir -p "$BUILD"
+
+DOTNET_BIN=${DOTNET:-$(command -v dotnet || echo "")}
+if [ -z "$DOTNET_BIN" ]; then echo "dotnet SDK not found (set DOTNET=/path/to/dotnet)"; exit 1; fi
+DOTNET_ROOT=$(dirname "$(readlink -f "$DOTNET_BIN")")
+SDK=$(ls -d "$DOTNET_ROOT"/sdk/*/ | sort -V | tail -1)
+CSC="$SDK/Roslyn/bincore/csc.dll"
+REF=$(ls -d "$DOTNET_ROOT"/packs/Microsoft.NETCore.App.Ref/*/ref/net8.0 | sort -V | tail -1)
+REFS=$(ls "$REF"/*.dll | sed 's/^/-r:/' | tr '\n' ' ')
+echo '{"runtimeOptions":{"tfm":"net8.0","framework":{"name":"Microsoft.NETCore.App","version":"8.0.0"}}}' > "$BUILD/test.runtimeconfig.json"
+
+fail=0
+compile_lib() {
+  "$DOTNET_BIN" "$CSC" -nologo -nostdlib -noconfig -nullable:disable -langversion:7.3 \
+    -target:library -out:"$BUILD/microemu.dll" $REFS \
+    "$ROOT"/uwp-template/Interp/*.cs "$ROOT"/uwp-template/Lcdui/*.cs "$ROOT"/uwp-template/Jar/*.cs || exit 1
+}
+compile_test() {
+  local file="$1" name
+  name=$(basename "$file" .cs)
+  "$DOTNET_BIN" "$CSC" -nologo -nostdlib -noconfig -nullable:disable -langversion:7.3 \
+    -out:"$BUILD/$name.dll" $REFS -r:"$BUILD/microemu.dll" "$ROOT/tests/$file" || { fail=$((fail+1)); return 1; }
+}
+run_test() {
+  local dir="$1" file="$2" name out
+  name=$(basename "$file" .cs)
+  compile_test "$file" || return
+  out=$(cd "$dir" && "$DOTNET_BIN" exec --runtimeconfig "$BUILD/test.runtimeconfig.json" "$BUILD/$name.dll" 2>&1)
+  echo "--- $name ---"
+  echo "$out"
+  if echo "$out" | grep -q '^FAIL' || echo "$out" | grep -qi 'Unhandled exception'; then
+    echo "FAILED: $name"; fail=$((fail+1))
+  fi
+}
+
+compile_lib
+
+# Java fixtures (compiled with stub javax.microedition classes, never packed into the jars).
+if command -v javac >/dev/null && command -v python3 >/dev/null; then
+  JC="$BUILD/java"
+  mkdir -p "$JC/classes" "$JC/midp" "$JC/game" "$JC/rms" "$JC/fixtures/interp" "$JC/fixtures/midlet/game" "$JC/fixtures/midlet/rms"
+  javac -source 8 -target 8 -nowarn -d "$JC/classes" "$ROOT"/tests/interp/*.java 2>/dev/null
+  javac -source 8 -target 8 -nowarn -d "$JC/midp" $(find "$ROOT/tests/midlet/midp/src" -name '*.java') 2>/dev/null
+  javac -source 8 -target 8 -nowarn -cp "$JC/midp" -d "$JC/game" "$ROOT"/tests/midlet/game/*.java 2>/dev/null
+  python3 - "$JC" <<'PY'
+import glob, os, sys, zipfile
+b = sys.argv[1]
+def jar(path, files, manifest=None):
+    with zipfile.ZipFile(path, 'w') as z:
+        if manifest: z.writestr('META-INF/MANIFEST.MF', manifest)
+        for f in files: z.write(f, os.path.basename(f))
+jar(b + '/fixtures/interp/hello.jar', [b + '/classes/Hello.class', b + '/classes/Base.class'])
+jar(b + '/fixtures/interp/prog.jar', glob.glob(b + '/classes/Prog*.class'))
+jar(b + '/fixtures/interp/library.jar', [b + '/classes/LibraryProg.class'])
+jar(b + '/fixtures/midlet/game/demo.jar', glob.glob(b + '/game/Demo*.class') + glob.glob(b + '/game/Scene*.class'),
+    'Manifest-Version: 1.0\r\nMIDlet-Name: Demo\r\nMIDlet-1: Demo,,Demo\r\nMIDlet-Version: 1.0\r\n')
+jar(b + '/fixtures/midlet/game/game.jar', glob.glob(b + '/game/GameDemo*.class'))
+jar(b + '/fixtures/midlet/rms/rms.jar', [b + '/game/RmsDemo.class'])
+manifest = ('Manifest-Version: 1.0\r\nMIDlet-Name: Sample Game\r\nMIDlet-Vendor: Test Vendor\r\n'
+            'MIDlet-Version: 1.2.0\r\nMIDlet-1: Main Game,,com.test.Main\r\n'
+            'MIDlet-2: Other,,com.test.Other\r\n')
+jar(b + '/fixtures/lcdui-sample.jar', [b + '/classes/Hello.class'], manifest)
+PY
+  cp "$JC/fixtures/lcdui-sample.jar" "$BUILD/sample.jar"
+else
+  echo "javac not found: skipping Java fixture tests"
+fi
+
+for t in LcduiSmokeTest DemoScreenTest LcduiTextTest JarReaderTest ImageTest GameCanvasTest; do
+  run_test "$BUILD" "lcdui/$t.cs"
+done
+if [ -f "$BUILD/fixtures/interp/hello.jar" ]; then
+  run_test "$BUILD/fixtures/interp" 'interp/ClassParserTest.cs'
+  run_test "$BUILD/fixtures/interp" 'interp/DiffTest.cs'
+  run_test "$BUILD/fixtures/interp" 'interp/LibraryTest.cs'
+  # Differential checks: the C# interpreter must print exactly what java prints.
+  java -cp "$BUILD/java/classes" Prog > "$BUILD/expected.txt" 2>/dev/null
+  (cd "$BUILD/fixtures/interp" && "$DOTNET_BIN" exec --runtimeconfig "$BUILD/test.runtimeconfig.json" "$BUILD/DiffTest.dll") > "$BUILD/actual.txt" 2>/dev/null
+  if diff -q "$BUILD/expected.txt" "$BUILD/actual.txt" >/dev/null; then echo "PASS  interp DiffTest matches java"; else echo "FAIL  interp DiffTest differs"; fail=$((fail+1)); fi
+  java -cp "$BUILD/java/classes" LibraryProg > "$BUILD/expected-lib.txt" 2>/dev/null
+  (cd "$BUILD/fixtures/interp" && "$DOTNET_BIN" exec --runtimeconfig "$BUILD/test.runtimeconfig.json" "$BUILD/LibraryTest.dll") > "$BUILD/actual-lib.txt" 2>/dev/null
+  if diff -q "$BUILD/expected-lib.txt" "$BUILD/actual-lib.txt" >/dev/null; then echo "PASS  interp LibraryTest matches java"; else echo "FAIL  interp LibraryTest differs: $(cat "$BUILD/actual-lib.txt")"; fail=$((fail+1)); fi
+fi
+if [ -f "$BUILD/fixtures/midlet/game/demo.jar" ]; then
+  for t in MidletBridgeTest GameCanvasBridgeTest RmsTest; do
+    run_test "$BUILD/fixtures/midlet" "midlet/$t.cs"
+  done
+fi
+
+echo
+if [ "$fail" -eq 0 ]; then echo "ALL SUITES PASS"; else echo "$fail SUITE(S) FAILED"; fi
+exit "$fail"

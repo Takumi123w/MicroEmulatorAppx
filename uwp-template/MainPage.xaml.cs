@@ -27,6 +27,34 @@ namespace LumiaApp
             this.Loaded += MainPage_Loaded;
             this.KeyDown += Page_KeyDown;
             this.KeyUp += Page_KeyUp;
+            WireRecordStorePersistence();
+        }
+
+        // RecordStores live in the app's local folder so saves survive a restart.
+        private static string RmsFile(string name)
+        {
+            var sb = new System.Text.StringBuilder();
+            foreach (char c in name)
+                sb.Append(char.IsLetterOrDigit(c) ? c : '_');
+            string dir = Path.Combine(ApplicationData.Current.LocalFolder.Path, "rms");
+            return Path.Combine(dir, sb.ToString() + ".dat");
+        }
+
+        private static void WireRecordStorePersistence()
+        {
+            Directory.CreateDirectory(Path.Combine(ApplicationData.Current.LocalFolder.Path, "rms"));
+            Rms.Load = name =>
+            {
+                try { return File.ReadAllBytes(RmsFile(name)); }
+                catch (FileNotFoundException) { return null; }
+                catch (DirectoryNotFoundException) { return null; }
+            };
+            Rms.Save = (name, data) =>
+            {
+                string path = RmsFile(name);
+                if (data == null) { if (File.Exists(path)) File.Delete(path); }
+                else File.WriteAllBytes(path, data);
+            };
         }
 
         private void MainPage_Loaded(object sender, RoutedEventArgs e)
@@ -99,7 +127,7 @@ namespace LumiaApp
             try
             {
                 var table = JarClassLoader.Load(new MemoryStream(_jarData));
-                Javax.StartMidlet(table, _jarInfo.Midlets[0].ClassName);
+                Javax.StartMidlet(table, _jarInfo.Midlets[0].ClassName, JarClassLoader.ResourceLoader(_jarData));
                 RenderScreen();
                 TxtJarInfo.Text += "\nRunning " + _jarInfo.Midlets[0].Name + ". Use the arrow keys, Enter and number keys.";
             }

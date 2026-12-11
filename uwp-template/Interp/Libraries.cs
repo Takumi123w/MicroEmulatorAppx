@@ -1,0 +1,585 @@
+// Hand-written subset of the Java class library used by MIDlets. The Android reference runtime
+// reaches these classes through reflection; UWP has no host JVM, so each supported method is
+// written out here. Unsupported calls throw a descriptive MissingMethodException.
+using System;
+using System.Collections.Generic;
+using System.Text;
+using System.Threading;
+
+namespace MicroEmu.Interp
+{
+    public sealed class JVector
+    {
+        public readonly List<object> Items = new List<object>();
+    }
+
+    public sealed class JRandom
+    {
+        public Random Rnd = new Random();
+    }
+
+    public sealed class JHashtable
+    {
+        public readonly Dictionary<string, object> Entries = new Dictionary<string, object>();
+    }
+
+    public sealed class JInteger
+    {
+        public int Value;
+        public JInteger(int v) { Value = v; }
+    }
+
+    // A thread created by interpreted code. start() runs the target's run() on a background thread;
+    // the VM frames are per-call, so the shared JObject state is all the two threads need.
+    public sealed class JThread
+    {
+        private readonly Vm _vm;
+        private JObject _self;
+        private JObject _target;
+
+        public JThread(Vm vm) { _vm = vm; }
+
+        public void SetSelf(JObject self) { _self = self; }
+        public void SetTarget(object target) { _target = target as JObject; }
+
+        public void Start()
+        {
+            JObject target = _target ?? _self;
+            if (target == null) return;
+            var t = new Thread(() =>
+            {
+                try
+                {
+                    _vm.InvokeVirtualInternal(182, target, target.Cls.Name, "run", "()V", new object[0]);
+                }
+                catch (Exception e)
+                {
+                    System.Diagnostics.Debug.WriteLine("MIDlet thread stopped: " + e.Message);
+                }
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        public static void Sleep(long ms)
+        {
+            if (ms > 0) Thread.Sleep((int)Math.Min(ms, int.MaxValue));
+        }
+    }
+
+    internal static class Libraries
+    {
+        // Returned by TryGetStaticField when the owner/field is not handled here.
+        internal static readonly object Unhandled = new object();
+
+        private static int I(object v) { return v is int ? (int)v : Convert.ToInt32(v); }
+        private static long J(object v) { return v is long ? (long)v : Convert.ToInt64(v); }
+        private static double D(object v) { return Convert.ToDouble(v); }
+        private static bool Z(object v) { return I(v) != 0; }
+        private static char C(object v) { return (char)I(v); }
+        private static int Bool(bool b) { return b ? 1 : 0; }
+
+        private static string Str(object v)
+        {
+            var jo = v as JObject;
+            if (jo != null) return jo.Cls.Name.Replace('/', '.');
+            return v == null ? "null" : v.ToString();
+        }
+
+        public static object GetStaticField(string owner, string name)
+        {
+            switch (owner + "." + name)
+            {
+                case "java/lang/Math.PI": return Math.PI;
+                case "java/lang/Math.E": return Math.E;
+                case "java/lang/Integer.MAX_VALUE": return int.MaxValue;
+                case "java/lang/Integer.MIN_VALUE": return int.MinValue;
+                case "java/lang/Long.MAX_VALUE": return long.MaxValue;
+                case "java/lang/Long.MIN_VALUE": return long.MinValue;
+                case "java/lang/Float.MAX_VALUE": return float.MaxValue;
+                case "java/lang/Float.MIN_VALUE": return float.MinValue;
+                case "java/lang/Double.MAX_VALUE": return double.MaxValue;
+                case "java/lang/Double.MIN_VALUE": return double.MinValue;
+                case "java/lang/Boolean.TRUE": return 1;
+                case "java/lang/Boolean.FALSE": return 0;
+                default: return Unhandled;
+            }
+        }
+
+        // `new` of a library class. Interpreted classes extending a library superclass are handled
+        // by InitLibrarySuper instead; this is for directly constructed library objects.
+        public static object New(Vm vm, string cls, string desc, object[] a)
+        {
+            switch (cls)
+            {
+                case "java/util/Vector":
+                    return new JVector();
+                case "java/util/Random":
+                {
+                    var r = new JRandom();
+                    if (desc == "(J)V") r.Rnd = new Random((int)J(a[0]));
+                    return r;
+                }
+                case "java/util/Hashtable":
+                    return new JHashtable();
+                case "java/lang/StringBuffer":
+                {
+                    var sb = new JStringBuilder();
+                    if (a.Length > 0 && a[0] is string) sb.Sb.Append((string)a[0]);
+                    return sb;
+                }
+                case "java/lang/Integer":
+                    return new JInteger(a.Length > 0 ? I(a[0]) : 0);
+                case "java/lang/Long":
+                    return J(a[0]);
+                case "java/lang/Double":
+                    return D(a[0]);
+                case "java/lang/Float":
+                    return (float)D(a[0]);
+                case "java/lang/Boolean":
+                    return Bool(Z(a[0]));
+                case "java/lang/Thread":
+                {
+                    var t = new JThread(vm);
+                    if (a.Length > 0) t.SetTarget(a[0]);
+                    return t;
+                }
+                case "java/lang/Object":
+                    return new object();
+                case "java/lang/String":
+                    return NewString(a, desc);
+                default:
+                    return null;
+            }
+        }
+
+        private static string NewString(object[] a, string desc)
+        {
+            if (a.Length == 0) return "";
+            var bytes = a[0] as byte[];
+            if (bytes != null)
+                return new UTF8Encoding(false, true).GetString(bytes);
+            var chars = a[0] as char[];
+            if (chars != null) return new string(chars);
+            if (a[0] is string) return (string)a[0];
+            return Str(a[0]);
+        }
+
+        public static void InitSuper(Vm vm, JObject jo, string owner, string desc, object[] a)
+        {
+            if (owner == "java/lang/Thread")
+            {
+                var t = new JThread(vm);
+                t.SetSelf(jo);
+                if (a.Length > 0) t.SetTarget(a[0]);
+                jo.Host = t;
+            }
+        }
+
+        public static bool TryInvokeStatic(string owner, string name, string desc, object[] a, out object result)
+        {
+            result = null;
+            switch (owner)
+            {
+                case "java/lang/Math": return MathCall(name, desc, a, out result);
+                case "java/lang/Integer": return IntegerCall(name, desc, a, out result);
+                case "java/lang/Long": return LongCall(name, desc, a, out result);
+                case "java/lang/Double": return DoubleCall(name, desc, a, out result);
+                case "java/lang/Float": return FloatCall(name, desc, a, out result);
+                case "java/lang/Boolean":
+                    if (name == "valueOf" && desc == "(Z)Ljava/lang/Boolean;") { result = Bool(Z(a[0])); return true; }
+                    if (name == "parseBoolean" && desc == "(Ljava/lang/String;)Z") { result = Bool(a[0] != null && ((string)a[0]).ToLowerInvariant() == "true"); return true; }
+                    if (name == "toString" && desc == "(Z)Ljava/lang/String;") { result = Z(a[0]) ? "true" : "false"; return true; }
+                    return false;
+                case "java/lang/Character": return CharacterCall(name, desc, a, out result);
+                case "java/lang/String": return StringStaticCall(name, desc, a, out result);
+                case "java/lang/System": return SystemCall(name, desc, out result);
+                case "java/lang/Thread":
+                    if (name == "currentThread" && desc == "()Ljava/lang/Thread;") { result = new JThread(null); return true; }
+                    if (name == "sleep" && desc == "(J)V") { JThread.Sleep(J(a[0])); return true; }
+                    if (name == "yield" && desc == "()V") { Thread.Yield(); return true; }
+                    if (name == "interrupted" && desc == "()Z") { result = 0; return true; }
+                    return false;
+                case "javax/microedition/rms/RecordStore": return RmsCall(name, desc, a, out result);
+                default: return false;
+            }
+        }
+
+        private static bool MathCall(string name, string desc, object[] a, out object result)
+        {
+            result = null;
+            string d = desc.Substring(1, desc.IndexOf(')') - 1);
+            switch (name)
+            {
+                case "abs":
+                    switch (d)
+                    {
+                        case "I": result = Math.Abs(I(a[0])); break;
+                        case "J": result = Math.Abs(J(a[0])); break;
+                        case "F": result = Math.Abs((float)a[0]); break;
+                        case "D": result = Math.Abs(D(a[0])); break;
+                        default: return false;
+                    }
+                    return true;
+                case "min":
+                case "max":
+                    switch (d)
+                    {
+                        case "II": result = name == "min" ? Math.Min(I(a[0]), I(a[1])) : Math.Max(I(a[0]), I(a[1])); break;
+                        case "JJ": result = name == "min" ? Math.Min(J(a[0]), J(a[1])) : Math.Max(J(a[0]), J(a[1])); break;
+                        case "FF": result = name == "min" ? Math.Min((float)a[0], (float)a[1]) : Math.Max((float)a[0], (float)a[1]); break;
+                        case "DD": result = name == "min" ? Math.Min(D(a[0]), D(a[1])) : Math.Max(D(a[0]), D(a[1])); break;
+                        default: return false;
+                    }
+                    return true;
+                case "sqrt": result = Math.Sqrt(D(a[0])); return true;
+                case "sin": result = Math.Sin(D(a[0])); return true;
+                case "cos": result = Math.Cos(D(a[0])); return true;
+                case "tan": result = Math.Tan(D(a[0])); return true;
+                case "asin": result = Math.Asin(D(a[0])); return true;
+                case "acos": result = Math.Acos(D(a[0])); return true;
+                case "atan": result = Math.Atan(D(a[0])); return true;
+                case "atan2": result = Math.Atan2(D(a[0]), D(a[1])); return true;
+                case "pow": result = Math.Pow(D(a[0]), D(a[1])); return true;
+                case "log": result = Math.Log(D(a[0])); return true;
+                case "exp": result = Math.Exp(D(a[0])); return true;
+                case "floor": result = Math.Floor(D(a[0])); return true;
+                case "ceil": result = Math.Ceiling(D(a[0])); return true;
+                case "round":
+                    result = d == "F" ? (object)(int)Math.Floor(D(a[0]) + 0.5) : (object)(long)Math.Floor(D(a[0]) + 0.5);
+                    return true;
+                case "random": result = RandomShim.NextDouble(); return true;
+                case "toRadians": result = D(a[0]) * Math.PI / 180.0; return true;
+                case "toDegrees": result = D(a[0]) * 180.0 / Math.PI; return true;
+                default: return false;
+            }
+        }
+
+        private static readonly Random RandomShim = new Random();
+
+        private static bool IntegerCall(string name, string desc, object[] a, out object result)
+        {
+            result = null;
+            switch (name + desc)
+            {
+                case "parseInt(Ljava/lang/String;)I": result = int.Parse((string)a[0]); return true;
+                case "parseInt(Ljava/lang/String;I)I": result = Convert.ToInt32((string)a[0], I(a[1])); return true;
+                case "valueOf(I)Ljava/lang/Integer;": result = new JInteger(I(a[0])); return true;
+                case "toString(I)Ljava/lang/String;": result = I(a[0]).ToString(); return true;
+                case "toString(II)Ljava/lang/String;": result = Convert.ToString(I(a[0]), I(a[1])); return true;
+                case "toBinaryString(I)Ljava/lang/String;": result = Convert.ToString(I(a[0]), 2); return true;
+                case "toHexString(I)Ljava/lang/String;": result = Convert.ToString(I(a[0]), 16); return true;
+                case "toOctalString(I)Ljava/lang/String;": result = Convert.ToString(I(a[0]), 8); return true;
+                default: return false;
+            }
+        }
+
+        private static bool LongCall(string name, string desc, object[] a, out object result)
+        {
+            result = null;
+            switch (name + desc)
+            {
+                case "parseLong(Ljava/lang/String;)J": result = long.Parse((string)a[0]); return true;
+                case "valueOf(J)Ljava/lang/Long;": result = J(a[0]); return true;
+                case "toString(J)Ljava/lang/String;": result = J(a[0]).ToString(); return true;
+                default: return false;
+            }
+        }
+
+        private static bool DoubleCall(string name, string desc, object[] a, out object result)
+        {
+            result = null;
+            switch (name + desc)
+            {
+                case "parseDouble(Ljava/lang/String;)D": result = double.Parse((string)a[0]); return true;
+                case "valueOf(D)Ljava/lang/Double;": result = D(a[0]); return true;
+                case "toString(D)Ljava/lang/String;": result = D(a[0]).ToString(); return true;
+                case "isNaN(D)Z": result = Bool(double.IsNaN(D(a[0]))); return true;
+                default: return false;
+            }
+        }
+
+        private static bool FloatCall(string name, string desc, object[] a, out object result)
+        {
+            result = null;
+            switch (name + desc)
+            {
+                case "parseFloat(Ljava/lang/String;)F": result = float.Parse((string)a[0]); return true;
+                case "valueOf(F)Ljava/lang/Float;": result = (float)D(a[0]); return true;
+                case "toString(F)Ljava/lang/String;": result = ((float)D(a[0])).ToString(); return true;
+                case "isNaN(F)Z": result = Bool(float.IsNaN((float)D(a[0]))); return true;
+                default: return false;
+            }
+        }
+
+        private static bool CharacterCall(string name, string desc, object[] a, out object result)
+        {
+            result = null;
+            char ch = C(a[0]);
+            switch (name)
+            {
+                case "isDigit": result = Bool(ch >= '0' && ch <= '9'); return true;
+                case "isLetter": result = Bool(char.IsLetter(ch)); return true;
+                case "isWhitespace": result = Bool(char.IsWhiteSpace(ch)); return true;
+                case "isUpperCase": result = Bool(char.IsUpper(ch)); return true;
+                case "isLowerCase": result = Bool(char.IsLower(ch)); return true;
+                case "toUpperCase": result = (int)char.ToUpperInvariant(ch); return true;
+                case "toLowerCase": result = (int)char.ToLowerInvariant(ch); return true;
+                case "digit": result = ch >= '0' && ch <= '9' ? ch - '0' : -1; return true;
+                case "forDigit": result = (int)(I(a[0]) < 10 ? '0' + I(a[0]) : 'a' + I(a[0]) - 10); return true;
+                default: return false;
+            }
+        }
+
+        private static bool SystemCall(string name, string desc, out object result)
+        {
+            result = null;
+            switch (name + desc)
+            {
+                case "currentTimeMillis()J": result = DateTime.UtcNow.Ticks / 10000L; return true;
+                case "nanoTime()J": result = DateTime.UtcNow.Ticks * 100L; return true;
+                case "gc()V": return true;
+                case "exit(I)V": return true;
+                case "getProperty(Ljava/lang/String;)Ljava/lang/String;": return true; // null, like an unknown property
+                default: return false;
+            }
+        }
+
+        private static bool RmsCall(string name, string desc, object[] a, out object result)
+        {
+            result = null;
+            switch (name + desc)
+            {
+                case "openRecordStore(Ljava/lang/String;Z)Ljavax/microedition/rms/RecordStore;":
+                    result = Rms.Open((string)a[0], Z(a[1])); return true;
+                case "openRecordStore(Ljava/lang/String;ZZ)Ljavax/microedition/rms/RecordStore;":
+                    result = Rms.Open((string)a[0], Z(a[1])); return true;
+                case "listRecordStores()[Ljava/lang/String;": result = Rms.List(); return true;
+                case "deleteRecordStore(Ljava/lang/String;)V": Rms.Delete((string)a[0]); return true;
+                default: return false;
+            }
+        }
+
+        private static bool StringStaticCall(string name, string desc, object[] a, out object result)
+        {
+            result = null;
+            switch (name + desc)
+            {
+                case "valueOf(Ljava/lang/Object;)Ljava/lang/String;": result = Str(a[0]); return true;
+                case "valueOf(Ljava/lang/String;)Ljava/lang/String;": result = (string)a[0] ?? "null"; return true;
+                case "valueOf([C)Ljava/lang/String;": result = new string((char[])a[0]); return true;
+                case "valueOf(I)Ljava/lang/String;": result = I(a[0]).ToString(); return true;
+                case "valueOf(J)Ljava/lang/String;": result = J(a[0]).ToString(); return true;
+                case "valueOf(C)Ljava/lang/String;": result = C(a[0]).ToString(); return true;
+                case "valueOf(Z)Ljava/lang/String;": result = Z(a[0]) ? "true" : "false"; return true;
+                case "copyValueOf([C)Ljava/lang/String;": result = new string((char[])a[0]); return true;
+                default: return false;
+            }
+        }
+
+        public static bool TryInvokeVirtual(object recv, string owner, string name, string desc, object[] a, out object result)
+        {
+            result = null;
+            var v = recv as JVector;
+            if (v != null) return VectorCall(v, name, desc, a, out result);
+            var r = recv as JRandom;
+            if (r != null) return RandomCall(r, name, desc, a, out result);
+            var h = recv as JHashtable;
+            if (h != null) return HashtableCall(h, name, desc, a, out result);
+            var t = recv as JThread;
+            if (t != null)
+            {
+                switch (name + desc)
+                {
+                    case "start()V": t.Start(); return true;
+                    case "run()V": return true;
+                    case "isAlive()Z": result = 0; return true;
+                    default: return false;
+                }
+            }
+            var i = recv as JInteger;
+            if (i != null)
+            {
+                switch (name + desc)
+                {
+                    case "intValue()I": result = i.Value; return true;
+                    case "toString()Ljava/lang/String;": result = i.Value.ToString(); return true;
+                    case "hashCode()I": result = i.Value; return true;
+                    case "equals(Ljava/lang/Object;)Z":
+                        var oi = a[0] as JInteger;
+                        result = Bool(oi != null && oi.Value == i.Value); return true;
+                    default: return false;
+                }
+            }
+            var rs = recv as JRecordStore;
+            if (rs != null) return RecordStoreCall(rs, name, desc, a, out result);
+            var jt = recv as JThrowable;
+            if (jt != null)
+            {
+                switch (name)
+                {
+                    case "getMessage": result = jt.Message; return true;
+                    case "getLocalizedMessage": result = jt.Message; return true;
+                    case "toString": result = jt.ClassName.Replace('/', '.') + (jt.Message != null ? ": " + jt.Message : ""); return true;
+                    case "printStackTrace":
+                    case "fillInStackTrace": result = recv; return true;
+                    default: return false;
+                }
+            }
+            var sb = recv as JStringBuilder;
+            if (sb != null)
+            {
+                switch (name)
+                {
+                    case "append":
+                        // Vector-like overloads are handled by the existing HostBridge.AppendTo.
+                        return false; // HostBridge keeps ownership of StringBuilder
+                    default: return false;
+                }
+            }
+            return false;
+        }
+
+        private static bool VectorCall(JVector v, string name, string desc, object[] a, out object result)
+        {
+            result = null;
+            switch (name + desc)
+            {
+                case "size()I": result = v.Items.Count; return true;
+                case "isEmpty()Z": result = Bool(v.Items.Count == 0); return true;
+                case "capacity()I": result = v.Items.Count; return true;
+                case "addElement(Ljava/lang/Object;)V": v.Items.Add(a[0]); return true;
+                case "add(Ljava/lang/Object;)Z": v.Items.Add(a[0]); result = 1; return true;
+                case "elementAt(I)Ljava/lang/Object;":
+                case "get(I)Ljava/lang/Object;": result = v.Items[I(a[0])]; return true;
+                case "firstElement()Ljava/lang/Object;": result = v.Items[0]; return true;
+                case "lastElement()Ljava/lang/Object;": result = v.Items[v.Items.Count - 1]; return true;
+                case "set(ILjava/lang/Object;)Ljava/lang/Object;":
+                    result = v.Items[I(a[0])]; v.Items[I(a[0])] = a[1]; return true;
+                case "add(ILjava/lang/Object;)V": v.Items.Insert(I(a[0]), a[1]); return true;
+                case "remove(I)Ljava/lang/Object;":
+                    result = v.Items[I(a[0])]; v.Items.RemoveAt(I(a[0])); return true;
+                case "removeElementAt(I)V": v.Items.RemoveAt(I(a[0])); return true;
+                case "removeAllElements()V":
+                case "clear()V": v.Items.Clear(); return true;
+                case "contains(Ljava/lang/Object;)Z": result = Bool(v.Items.Contains(a[0])); return true;
+                case "indexOf(Ljava/lang/Object;)I": result = v.Items.IndexOf(a[0]); return true;
+                case "lastIndexOf(Ljava/lang/Object;)I": result = v.Items.LastIndexOf(a[0]); return true;
+                case "removeElement(Ljava/lang/Object;)Z": result = Bool(v.Items.Remove(a[0])); return true;
+                case "setSize(I)V":
+                {
+                    int n = I(a[0]);
+                    while (v.Items.Count < n) v.Items.Add(null);
+                    while (v.Items.Count > n) v.Items.RemoveAt(v.Items.Count - 1);
+                    return true;
+                }
+                case "ensureCapacity(I)V": return true;
+                case "clone()Ljava/lang/Object;":
+                    var copy = new JVector(); copy.Items.AddRange(v.Items); result = copy; return true;
+                case "toString()Ljava/lang/String;":
+                {
+                    var sb = new StringBuilder("[");
+                    for (int i = 0; i < v.Items.Count; i++) { if (i > 0) sb.Append(", "); sb.Append(Str(v.Items[i])); }
+                    result = sb.Append(']').ToString(); return true;
+                }
+                default: return false;
+            }
+        }
+
+        private static bool RandomCall(JRandom r, string name, string desc, object[] a, out object result)
+        {
+            result = null;
+            switch (name + desc)
+            {
+                case "nextInt()I": result = r.Rnd.Next(); return true;
+                case "nextInt(I)I": result = r.Rnd.Next(I(a[0])); return true;
+                case "nextLong()J": result = ((long)r.Rnd.Next() << 32) | (uint)r.Rnd.Next(); return true;
+                case "nextDouble()D": result = r.Rnd.NextDouble(); return true;
+                case "nextFloat()F": result = (float)r.Rnd.NextDouble(); return true;
+                case "nextBoolean()Z": result = Bool(r.Rnd.Next(2) == 0); return true;
+                case "setSeed(J)V": r.Rnd = new Random((int)J(a[0])); return true;
+                case "nextBytes([B)V":
+                {
+                    var bytes = (byte[])a[0];
+                    r.Rnd.NextBytes(bytes); return true;
+                }
+                default: return false;
+            }
+        }
+
+        private static bool HashtableCall(JHashtable h, string name, string desc, object[] a, out object result)
+        {
+            result = null;
+            string k = Str(a[0]);
+            switch (name + desc)
+            {
+                case "put(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;":
+                    result = h.Entries.ContainsKey(k) ? h.Entries[k] : null;
+                    h.Entries[k] = a[1]; return true;
+                case "get(Ljava/lang/Object;)Ljava/lang/Object;":
+                    object v; result = h.Entries.TryGetValue(k, out v) ? v : null; return true;
+                case "remove(Ljava/lang/Object;)Ljava/lang/Object;":
+                    result = h.Entries.ContainsKey(k) ? h.Entries[k] : null;
+                    h.Entries.Remove(k); return true;
+                case "containsKey(Ljava/lang/Object;)Z": result = Bool(h.Entries.ContainsKey(k)); return true;
+                case "size()I": result = h.Entries.Count; return true;
+                case "isEmpty()Z": result = Bool(h.Entries.Count == 0); return true;
+                case "clear()V": h.Entries.Clear(); return true;
+                default: return false;
+            }
+        }
+
+        private static bool RecordStoreCall(JRecordStore rs, string name, string desc, object[] a, out object result)
+        {
+            result = null;
+            switch (name + desc)
+            {
+                case "addRecord([BII)I": result = rs.AddRecord((byte[])a[0], I(a[1]), I(a[2])); return true;
+                case "getRecord(I)[B": result = rs.GetRecord(I(a[0])); return true;
+                case "setRecord(I[BII)V": rs.SetRecord(I(a[0]), (byte[])a[1], I(a[2]), I(a[3])); return true;
+                case "deleteRecord(I)V": rs.DeleteRecord(I(a[0])); return true;
+                case "getNumRecords()I": result = rs.GetNumRecords(); return true;
+                case "getRecordSize(I)I": result = rs.GetRecordSize(I(a[0])); return true;
+                case "getNextRecordID()I": result = rs.GetNextRecordID(); return true;
+                case "getSize()I": result = rs.GetSize(); return true;
+                case "getSizeAvailable()I": result = rs.GetSizeAvailable(); return true;
+                case "getName()Ljava/lang/String;": result = rs.Name; return true;
+                case "closeRecordStore()V": rs.CloseRecordStore(); return true;
+                default: return false;
+            }
+        }
+
+        // Extra String instance methods not covered by HostBridge.
+        public static bool TryString(string s, string name, string desc, object[] a, out object result)
+        {
+            result = null;
+            switch (name + desc)
+            {
+                case "equalsIgnoreCase(Ljava/lang/String;)Z": result = Bool(s.Equals((string)a[0], StringComparison.OrdinalIgnoreCase)); return true;
+                case "compareTo(Ljava/lang/String;)I": result = string.CompareOrdinal(s, (string)a[0]); return true;
+                case "compareToIgnoreCase(Ljava/lang/String;)I": result = string.Compare(s, (string)a[0], StringComparison.OrdinalIgnoreCase); return true;
+                case "indexOf(I)I": result = s.IndexOf(C(a[0])); return true;
+                case "indexOf(I,I)I": result = s.IndexOf(C(a[0]), I(a[1])); return true;
+                case "indexOf(Ljava/lang/String;)I": result = s.IndexOf((string)a[0], StringComparison.Ordinal); return true;
+                case "indexOf(Ljava/lang/String;I)I": result = s.IndexOf((string)a[0], I(a[1]), StringComparison.Ordinal); return true;
+                case "lastIndexOf(I)I": result = s.LastIndexOf(C(a[0])); return true;
+                case "lastIndexOf(Ljava/lang/String;)I": result = s.LastIndexOf((string)a[0], StringComparison.Ordinal); return true;
+                case "substring(I)Ljava/lang/String;": result = s.Substring(I(a[0])); return true;
+                case "substring(II)Ljava/lang/String;": result = s.Substring(I(a[0]), I(a[1]) - I(a[0])); return true;
+                case "startsWith(Ljava/lang/String;)Z": result = Bool(s.StartsWith((string)a[0], StringComparison.Ordinal)); return true;
+                case "endsWith(Ljava/lang/String;)Z": result = Bool(s.EndsWith((string)a[0], StringComparison.Ordinal)); return true;
+                case "trim()Ljava/lang/String;": result = s.Trim(); return true;
+                case "toUpperCase()Ljava/lang/String;": result = s.ToUpperInvariant(); return true;
+                case "toLowerCase()Ljava/lang/String;": result = s.ToLowerInvariant(); return true;
+                case "replace(CC)Ljava/lang/String;": result = s.Replace(C(a[0]), C(a[1])); return true;
+                case "concat(Ljava/lang/String;)Ljava/lang/String;": result = s + (string)a[0]; return true;
+                case "contains(Ljava/lang/CharSequence;)Z": result = Bool(s.IndexOf((string)a[0], StringComparison.Ordinal) >= 0); return true;
+                case "isEmpty()Z": result = Bool(s.Length == 0); return true;
+                case "intern()Ljava/lang/String;": result = s; return true;
+                case "getBytes()[B": result = Encoding.UTF8.GetBytes(s); return true;
+                case "getBytes(Ljava/lang/String;)[B": result = Encoding.UTF8.GetBytes(s); return true;
+                default: return false;
+            }
+        }
+    }
+}
