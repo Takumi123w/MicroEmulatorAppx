@@ -46,7 +46,8 @@ namespace MicroEmu.Interp
         {
             JObject target = _target ?? _self;
             if (target == null) return;
-            var t = new Thread(() =>
+            // UWP has no System.Threading.Thread, so the MIDlet thread runs on the thread pool.
+            System.Threading.Tasks.Task.Run(() =>
             {
                 try
                 {
@@ -57,13 +58,11 @@ namespace MicroEmu.Interp
                     System.Diagnostics.Debug.WriteLine("MIDlet thread stopped: " + e.Message);
                 }
             });
-            t.IsBackground = true;
-            t.Start();
         }
 
         public static void Sleep(long ms)
         {
-            if (ms > 0) Thread.Sleep((int)Math.Min(ms, int.MaxValue));
+            if (ms > 0) System.Threading.Tasks.Task.Delay((int)Math.Min(ms, int.MaxValue)).Wait();
         }
     }
 
@@ -197,7 +196,7 @@ namespace MicroEmu.Interp
                 case "java/lang/Thread":
                     if (name == "currentThread" && desc == "()Ljava/lang/Thread;") { result = new JThread(null); return true; }
                     if (name == "sleep" && desc == "(J)V") { JThread.Sleep(J(a[0])); return true; }
-                    if (name == "yield" && desc == "()V") { Thread.Yield(); return true; }
+                    if (name == "yield" && desc == "()V") { return true; }
                     if (name == "interrupted" && desc == "()Z") { result = 0; return true; }
                     return false;
                 case "javax/microedition/rms/RecordStore": return RmsCall(name, desc, a, out result);
