@@ -191,6 +191,14 @@ namespace MicroEmu.Interp
                         return MicroEmu.Lcdui.Image.CreateImage((MicroEmu.Lcdui.Image)args[0]);
                 }
             }
+            if (owner == "javax/microedition/media/Manager" || owner == "javax/microedition/io/Connector")
+            {
+                object libResult;
+                if (Libraries.TryInvokeStatic(owner, name, desc, args, out libResult))
+                {
+                    return libResult;
+                }
+            }
             throw new MissingMethodException(owner + "." + name + desc + " is not supported yet");
         }
 
