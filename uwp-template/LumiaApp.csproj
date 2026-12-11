@@ -49,6 +49,7 @@
     <Compile Include="Lcdui\Displayable.cs" />
     <Compile Include="Lcdui\Canvas.cs" />
     <Compile Include="Lcdui\Display.cs" />
+    <Compile Include="Lcdui\Font.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
   </ItemGroup>
   <ItemGroup>

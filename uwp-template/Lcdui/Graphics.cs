@@ -25,6 +25,7 @@ namespace MicroEmu.Lcdui
         private int _translateX;
         private int _translateY;
         private int _clipX, _clipY, _clipW, _clipH;
+        private Font _font = Font.DefaultFont;
 
         public Graphics(int[] buffer, int width, int height)
         {
@@ -186,7 +187,53 @@ namespace MicroEmu.Lcdui
             }
         }
 
-        // TODO: drawString/drawChar/drawImage/drawArc/fillArc/drawRoundRect need a font and image
-        // backend; they are intentionally absent from this first slice.
+        public Font GetFont() { return _font; }
+
+        public void SetFont(Font font)
+        {
+            if (font == null) throw new ArgumentNullException("font");
+            _font = font;
+        }
+
+        // MIDP anchor: horizontal LEFT/HCENTER/RIGHT, vertical TOP/BASELINE/BOTTOM/VCENTER.
+        // A zero anchor is treated as LEFT|TOP's default for drawString (LEFT|BASELINE per spec).
+        public void DrawString(string str, int x, int y, int anchor)
+        {
+            if (str == null) throw new ArgumentNullException("str");
+            DrawSubstring(str, 0, str.Length, x, y, anchor);
+        }
+
+        public void DrawSubstring(string str, int offset, int len, int x, int y, int anchor)
+        {
+            if (str == null) throw new ArgumentNullException("str");
+            int width = _font.SubstringWidth(str, offset, len);
+            int left = x;
+            if ((anchor & HCENTER) != 0) left = x - width / 2;
+            else if ((anchor & RIGHT) != 0) left = x - width;
+            int top = y;
+            if ((anchor & BASELINE) != 0) top = y - _font.BaselinePosition;
+            else if ((anchor & BOTTOM) != 0) top = y - _font.Height;
+            else if ((anchor & VCENTER) != 0) top = y - _font.Height / 2;
+
+            int dx = left;
+            for (int i = 0; i < len; i++)
+            {
+                char ch = str[offset + i];
+                DrawGlyph(ch, dx + _translateX, top + _translateY);
+                dx += _font.CharWidth(ch);
+            }
+        }
+
+        public void DrawChar(char ch, int x, int y, int anchor)
+        {
+            DrawSubstring(ch.ToString(), 0, 1, x, y, anchor);
+        }
+
+        private void DrawGlyph(char ch, int x, int y)
+        {
+            Font.Renderer.DrawChar(_buffer, _bufferWidth, _bufferHeight, _font, ch, x, y, unchecked((int)0xFF000000) | (_color & 0x00FFFFFF), _clipX, _clipY, _clipW, _clipH);
+        }
+
+        // TODO: drawImage, drawArc/fillArc and drawRoundRect need an image backend and are not in this slice.
     }
 }
