@@ -6,34 +6,47 @@ using Windows.Storage.Pickers;
 using Windows.UI.Xaml;
 using Windows.UI.Xaml.Controls;
 using Windows.UI.Xaml.Media.Imaging;
+using MicroEmu.Interp;
 using MicroEmu.Jar;
+using MicroEmu.Lcdui;
+using Windows.System;
 
 namespace LumiaApp
 {
     public sealed partial class MainPage : Page
     {
-        private readonly MicroEmu.Lcdui.Display _display = new MicroEmu.Lcdui.Display();
         private WriteableBitmap _bitmap;
+
+        private byte[] _jarData;
+        private JarInfo _jarInfo;
 
         public MainPage()
         {
             this.InitializeComponent();
             this.Loaded += MainPage_Loaded;
+            this.KeyDown += Page_KeyDown;
+            this.KeyUp += Page_KeyUp;
         }
 
         private void MainPage_Loaded(object sender, RoutedEventArgs e)
         {
             _bitmap = new WriteableBitmap(MicroEmu.Lcdui.Displayable.ScreenWidth, MicroEmu.Lcdui.Displayable.ScreenHeight);
             ScreenImage.Source = _bitmap;
-            _display.FrameReady += CopyFrameToBitmap;
-            _display.SetCurrent(new MicroEmu.Lcdui.DemoScreen());
-            _display.Render();
+            Javax.LcduiDisplay.FrameReady += CopyFrameToBitmap;
+            Javax.LcduiDisplay.SetCurrent(new MicroEmu.Lcdui.DemoScreen());
+            RenderScreen();
+        }
+
+        // Paints the lcdui screen into the bitmap.
+        private void RenderScreen()
+        {
+            Javax.LcduiDisplay.Render();
         }
 
         // Frame is ARGB ints (0xAARRGGBB). Little-endian bytes are B,G,R,A, which is the bitmap's BGRA order.
         private void CopyFrameToBitmap()
         {
-            int[] frame = _display.Frame;
+            int[] frame = Javax.LcduiDisplay.Frame;
             byte[] bytes = new byte[frame.Length * 4];
             Buffer.BlockCopy(frame, 0, bytes, 0, bytes.Length);
             using (Stream s = _bitmap.PixelBuffer.AsStream())
@@ -67,12 +80,71 @@ namespace LumiaApp
                 {
                     info = JarReader.Read(ms);
                 }
+                _jarData = data;
+                _jarInfo = info;
                 TxtJarInfo.Text = info.Describe(file.Name);
+                StartFirstMidlet();
             }
             catch (Exception ex)
             {
                 TxtJarInfo.Text = "Could not read the jar: " + ex.Message;
             }
+        }
+
+        // Runs MIDlet-1 from the loaded jar and shows its first screen.
+        private void StartFirstMidlet()
+        {
+            if (_jarInfo == null || _jarInfo.Midlets.Count == 0) return;
+            try
+            {
+                var table = JarClassLoader.Load(new MemoryStream(_jarData));
+                Javax.StartMidlet(table, _jarInfo.Midlets[0].ClassName);
+                RenderScreen();
+                TxtJarInfo.Text += "\nRunning " + _jarInfo.Midlets[0].Name + ". Use the arrow keys, Enter and number keys.";
+            }
+            catch (Exception ex)
+            {
+                TxtJarInfo.Text += "\nThe MIDlet stopped: " + ex.Message;
+            }
+        }
+
+        private static int MapKey(VirtualKey key)
+        {
+            switch (key)
+            {
+                case VirtualKey.Up: return GameAction.CODE_UP;
+                case VirtualKey.Down: return GameAction.CODE_DOWN;
+                case VirtualKey.Left: return GameAction.CODE_LEFT;
+                case VirtualKey.Right: return GameAction.CODE_RIGHT;
+                case VirtualKey.Enter: return GameAction.CODE_SELECT;
+            }
+            if (key >= VirtualKey.Number0 && key <= VirtualKey.Number9) return (int)key;
+            return 0;
+        }
+
+        private void Page_KeyDown(object sender, KeyRoutedEventArgs e)
+        {
+            int code = MapKey(e.Key);
+            if (code == 0) return;
+            try
+            {
+                Javax.LcduiDisplay.KeyPressed(code);
+                RenderScreen();
+            }
+            catch (Exception ex)
+            {
+                TxtJarInfo.Text += "\nThe MIDlet stopped: " + ex.Message;
+            }
+            e.Handled = true;
+        }
+
+        private void Page_KeyUp(object sender, KeyRoutedEventArgs e)
+        {
+            int code = MapKey(e.Key);
+            if (code == 0) return;
+            Javax.LcduiDisplay.KeyReleased(code);
+            RenderScreen();
+            e.Handled = true;
         }
     }
 }

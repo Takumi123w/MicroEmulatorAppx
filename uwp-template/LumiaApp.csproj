@@ -55,6 +55,7 @@
     <Compile Include="Interp\Vm.cs" />
     <Compile Include="Interp\Exec.cs" />
     <Compile Include="Interp\HostBridge.cs" />
+    <Compile Include="Interp\Javax.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
   </ItemGroup>
   <ItemGroup>

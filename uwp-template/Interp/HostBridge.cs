@@ -32,31 +32,42 @@ namespace MicroEmu.Interp
             { "java/lang/UnsupportedOperationException", "java/lang/RuntimeException" },
         };
 
+        // javax.microedition superclasses that interpreted code extends or tests against.
+        private static readonly Dictionary<string, string> JavaxParent = new Dictionary<string, string>
+        {
+            { "javax/microedition/midlet/MIDlet", "java/lang/Object" },
+            { "javax/microedition/lcdui/Displayable", "java/lang/Object" },
+            { "javax/microedition/lcdui/Canvas", "javax/microedition/lcdui/Displayable" },
+            { "javax/microedition/lcdui/game/GameCanvas", "javax/microedition/lcdui/Canvas" },
+        };
+
         public static bool IsThrowableName(string cn)
         {
             return cn == "java/lang/Throwable" || ThrowableParent.ContainsKey(cn);
         }
 
-        // True when throwable class `cn` is `target` or one of its supertypes.
-        public static bool ThrowableIsA(string cn, string target)
+        // True when library class `cn` is `target` or one of its supertypes.
+        public static bool LibraryIsA(string cn, string target)
         {
             for (string k = cn; k != null; )
             {
                 if (k == target) return true;
                 string parent;
-                if (!ThrowableParent.TryGetValue(k, out parent)) return false;
-                k = parent;
+                if (ThrowableParent.TryGetValue(k, out parent) || JavaxParent.TryGetValue(k, out parent)) { k = parent; continue; }
+                return false;
             }
             return false;
         }
 
         public static object GetStaticField(string owner, string name)
         {
+            if (owner.StartsWith("javax/", StringComparison.Ordinal)) return Javax.GetStatic(owner, name);
             throw new MissingFieldException(owner + "." + name + " is not supported yet");
         }
 
         public static object InvokeStatic(Vm vm, string owner, string name, string desc, object[] args)
         {
+            if (owner.StartsWith("javax/", StringComparison.Ordinal)) return Javax.InvokeStatic(vm, owner, name, desc, args);
             string key = owner + "." + name + desc;
             if (key == "java/lang/System.arraycopy(Ljava/lang/Object;ILjava/lang/Object;II)V")
             {
@@ -88,9 +99,19 @@ namespace MicroEmu.Interp
         }
 
         // invokespecial <init> on an interpreted object whose superclass is a library class.
-        public static void InitLibrarySuper(JObject jo, string owner, string desc, object[] args)
+        public static void InitLibrarySuper(Vm vm, JObject jo, string owner, string desc, object[] args)
         {
             if (owner == "java/lang/Object") return;
+            if (owner == "javax/microedition/lcdui/Canvas" || owner == "javax/microedition/lcdui/game/GameCanvas")
+            {
+                jo.Host = new InterpCanvas(vm, jo);
+                return;
+            }
+            if (owner == "javax/microedition/midlet/MIDlet")
+            {
+                jo.Host = new MidletState();
+                return;
+            }
             if (IsThrowableName(owner))
             {
                 jo.Fields["detailMessage"] = desc == "(Ljava/lang/String;)V" ? args[0] : null;
@@ -107,6 +128,7 @@ namespace MicroEmu.Interp
 
         public static object InvokeVirtualOnObject(Vm vm, JObject jo, string owner, string name, string desc, object[] args)
         {
+            if (jo.Host != null) return Javax.InvokeOnHost(vm, jo.Host, owner, name, desc, args);
             if (name == "getMessage" && desc == "()Ljava/lang/String;" && IsThrowableName(LibrarySuper(jo.Cls)))
             {
                 object msg;
@@ -118,6 +140,7 @@ namespace MicroEmu.Interp
 
         public static object InvokeVirtual(Vm vm, object recv, string owner, string name, string desc, object[] args)
         {
+            if (Javax.IsHost(recv)) return Javax.InvokeOnHost(vm, recv, owner, name, desc, args);
             var s = recv as string;
             if (s != null)
             {
@@ -186,7 +209,8 @@ namespace MicroEmu.Interp
             if (o is string) return cn == "java/lang/String" || cn == "java/lang/CharSequence" || cn == "java/lang/Comparable";
             if (o is JStringBuilder) return cn == "java/lang/StringBuilder" || cn == "java/lang/CharSequence";
             var jt = o as JThrowable;
-            if (jt != null) return ThrowableIsA(jt.ClassName, cn);
+            if (jt != null) return LibraryIsA(jt.ClassName, cn);
+            if (o is JGraphics) return cn == "javax/microedition/lcdui/Graphics";
             return false;
         }
     }

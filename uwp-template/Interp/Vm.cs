@@ -9,6 +9,8 @@ namespace MicroEmu.Interp
     {
         public readonly JClass Cls;
         public readonly Dictionary<string, object> Fields = new Dictionary<string, object>();
+        // C# delegate for a javax.microedition superclass (e.g. the Canvas or MIDlet part of the object).
+        public object Host;
         public JObject(JClass cls) { Cls = cls; }
     }
 
@@ -232,7 +234,7 @@ namespace MicroEmu.Interp
                 }
                 if (name == "<init>")
                 {
-                    HostBridge.InitLibrarySuper(jo, owner, desc, args);
+                    HostBridge.InitLibrarySuper(this, jo, owner, desc, args);
                     return null;
                 }
                 return HostBridge.InvokeVirtualOnObject(this, jo, owner, name, desc, args);
@@ -265,7 +267,7 @@ namespace MicroEmu.Interp
                     if (ic != null && IsSubclassName(ic, cn)) { found = true; break; }
                 }
                 // a library superclass at the top of the chain (e.g. RuntimeException)
-                if (!found && k.Super == null && k.SuperName != null && HostBridge.ThrowableIsA(k.SuperName, cn)) found = true;
+                if (!found && k.Super == null && k.SuperName != null && HostBridge.LibraryIsA(k.SuperName, cn)) found = true;
             }
             c.SubtypeCache[cn] = found;
             return found;
