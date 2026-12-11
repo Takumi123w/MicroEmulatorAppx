@@ -1,6 +1,6 @@
 // Software renderer that stands in for javax.microedition.lcdui.Graphics.
 // Draws into a 32-bit ARGB buffer (0xAARRGGBB). Image drawing uses the Image/PNG backend;
-// arcs and round rects are in; stroke styles (DOTTED) are still TODO.
+// arcs, round rects, drawRegion and the SOLID/DOTTED stroke styles are in.
 using System;
 
 namespace MicroEmu.Lcdui
@@ -26,6 +26,7 @@ namespace MicroEmu.Lcdui
         private int _translateY;
         private int _clipX, _clipY, _clipW, _clipH;
         private Font _font = Font.DefaultFont;
+        private int _strokeStyle = SOLID;
 
         public Graphics(int[] buffer, int width, int height)
         {
@@ -151,6 +152,16 @@ namespace MicroEmu.Lcdui
             DrawLine(x + width, y, x + width, y + height);
         }
 
+        // MIDP stroke style for draw operations (lines, rects, round rects, arcs). Fill operations
+        // ignore it. DOTTED draws every other pixel along the stroke.
+        public int StrokeStyle { get { return _strokeStyle; } }
+
+        public void SetStrokeStyle(int style)
+        {
+            if (style != SOLID && style != DOTTED) throw new ArgumentException("bad stroke style");
+            _strokeStyle = style;
+        }
+
         // Bresenham line in device space after translation.
         public void DrawLine(int x1, int y1, int x2, int y2)
         {
@@ -159,9 +170,11 @@ namespace MicroEmu.Lcdui
             int dx = Math.Abs(x2 - x1), sx = x1 < x2 ? 1 : -1;
             int dy = -Math.Abs(y2 - y1), sy = y1 < y2 ? 1 : -1;
             int err = dx + dy;
+            int step = 0;
             while (true)
             {
-                Plot(x1, y1);
+                if (_strokeStyle == SOLID || step % 2 == 0) Plot(x1, y1);
+                step++;
                 if (x1 == x2 && y1 == y2) break;
                 int e2 = 2 * err;
                 if (e2 >= dy) { err += dy; x1 += sx; }
@@ -396,6 +409,7 @@ namespace MicroEmu.Lcdui
             int steps = Math.Max(1, (int)Math.Ceiling(circumference * span / 360.0 * 2));
             for (int i = 0; i <= steps; i++)
             {
+                if (_strokeStyle != SOLID && i % 2 != 0) continue;
                 double rad = (startDeg + sign * span * i / steps) * Math.PI / 180.0;
                 int px = (int)Math.Floor(cx + rx * Math.Cos(rad));
                 int py = (int)Math.Floor(cy - ry * Math.Sin(rad));

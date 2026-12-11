@@ -50,6 +50,14 @@ class ST
         g.FillRect(0, 0, 240, 320);
         C(Px(b, 10, 10) == Black && Px(b, 60, 60) == White, "fills respect the clip rectangle");
 
+        b = Screen(); g = new Graphics(b, Displayable.ScreenWidth, Displayable.ScreenHeight); g.SetColor(Black);
+        g.SetStrokeStyle(Graphics.DOTTED);
+        g.DrawLine(0, 0, 9, 0);
+        C(Px(b, 0, 0) == Black && Px(b, 1, 0) == White && Px(b, 2, 0) == Black, "dotted line alternates pixels");
+        g.SetStrokeStyle(Graphics.SOLID);
+        g.DrawLine(0, 5, 9, 5);
+        C(Px(b, 1, 5) == Black, "solid line draws every pixel");
+
         Console.WriteLine(fails == 0 ? "ALL PASS" : fails + " FAILED");
         if (fails != 0) Environment.Exit(1);
     }
