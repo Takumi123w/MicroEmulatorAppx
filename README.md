@@ -19,3 +19,5 @@ Goal: run J2ME (MIDlet) games in a Windows Phone / Lumia UWP app, built by GitHu
 - [~] Port `interp` (bytecode runtime) in `uwp-template/Interp/`: class-file parser, jar loader, opcode loop (all opcodes except invokedynamic), objects, fields, invocation, exceptions. Output matches Java on a differential test (`tests/interp`). Library support is a small java.lang subset (Object, String, StringBuilder, Throwable family, System.arraycopy). Still to port: the javax.microedition bridge to the C# lcdui classes, the rest of java.lang/java.util, real monitors and threads, and invokedynamic.
 - [ ] Port `org.microemu` device/app layer
 - [x] Remove HERE Maps UI and add jar loader + lcdui demo start screen
+
+ONLY ALLOW USE GITHUB ACTION
