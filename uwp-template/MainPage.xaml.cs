@@ -90,6 +90,50 @@ namespace LumiaApp
         private void RenderScreen()
         {
             Javax.LcduiDisplay.Render();
+            RefreshCommandButtons();
+        }
+
+        private void RefreshCommandButtons()
+        {
+            if (CommandButtonsPanel == null) return;
+            CommandButtonsPanel.Children.Clear();
+
+            Displayable cur = Javax.LcduiDisplay.Current;
+            if (cur == null || cur.Commands == null || cur.Commands.Count == 0) return;
+
+            foreach (Command cmd in cur.Commands)
+            {
+                if (cmd == null) continue;
+                var btn = new Button
+                {
+                    Content = string.IsNullOrEmpty(cmd.Label) ? "Command" : cmd.Label,
+                    Margin = new Thickness(0, 0, 6, 4),
+                    Tag = cmd
+                };
+                btn.Click += CommandButton_Click;
+                CommandButtonsPanel.Children.Add(btn);
+            }
+        }
+
+        private void CommandButton_Click(object sender, RoutedEventArgs e)
+        {
+            var btn = sender as Button;
+            var cmd = btn != null ? btn.Tag as Command : null;
+            Displayable cur = Javax.LcduiDisplay.Current;
+            if (cmd == null || cur == null) return;
+
+            try
+            {
+                if (cur.CommandListener != null)
+                {
+                    cur.CommandListener.CommandAction(cmd, cur);
+                }
+                RenderScreen();
+            }
+            catch (Exception ex)
+            {
+                TxtJarInfo.Text += "\nThe MIDlet stopped: " + ex.Message;
+            }
         }
 
         // Frame is ARGB ints (0xAARRGGBB). Little-endian bytes are B,G,R,A, which is the bitmap's BGRA order.
@@ -166,8 +210,12 @@ namespace LumiaApp
                 case VirtualKey.Left: return GameAction.CODE_LEFT;
                 case VirtualKey.Right: return GameAction.CODE_RIGHT;
                 case VirtualKey.Enter: return GameAction.CODE_SELECT;
+                case VirtualKey.Multiply: return GameAction.KEY_STAR;
+                case (VirtualKey)187: return GameAction.KEY_POUND; // '+' / '#' key on standard keyboards
             }
             if (key >= VirtualKey.Number0 && key <= VirtualKey.Number9) return (int)key;
+            if (key >= VirtualKey.NumberPad0 && key <= VirtualKey.NumberPad9)
+                return GameAction.KEY_NUM0 + ((int)key - (int)VirtualKey.NumberPad0);
             return 0;
         }
 

@@ -31,6 +31,10 @@ namespace MicroEmu.Lcdui
                 foreach (string s in stringElements) Append(s);
         }
 
+        public List(string title, int listType, string[] stringElements, Image[] imageElements) : this(title, listType, stringElements)
+        {
+        }
+
         public int GetListType() { return _type; }
 
         public int Size() { return _items.Count; }

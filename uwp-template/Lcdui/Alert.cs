@@ -20,10 +20,19 @@ namespace MicroEmu.Lcdui
         private int _type = INFO;
         private int _timeout = DEFAULT_TIMEOUT;
         private long _elapsed;
+        private Image _image;
 
         internal Displayable Next;
 
         public Alert(string title) : base(title) { }
+
+        public Image GetImage() { return _image; }
+
+        public void SetImage(Image img)
+        {
+            _image = img;
+            Repaint();
+        }
 
         public string GetString() { return _text; }
 
@@ -33,7 +42,7 @@ namespace MicroEmu.Lcdui
             Repaint();
         }
 
-        public int GetType() { return _type; }
+        public new int GetType() { return _type; }
 
         public void SetType(int type)
         {

@@ -42,7 +42,13 @@ namespace MicroEmu.Lcdui
             Repaint();
         }
 
-        public void Insert(string text, int offset)
+        public int Insert(string text, int offset)
+        {
+            InsertVoid(text, offset);
+            return _text.Length;
+        }
+
+        internal void InsertVoid(string text, int offset)
         {
             if (text == null) throw new ArgumentNullException("text");
             if (offset < 0 || offset > _text.Length) throw new ArgumentOutOfRangeException("offset");

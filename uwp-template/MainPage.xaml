@@ -12,6 +12,7 @@
             <Button x:Name="BtnOpenJar" Content="Open .jar" HorizontalAlignment="Stretch" Click="BtnOpenJar_Click"/>
             <TextBlock x:Name="TxtJarInfo" Text="No jar loaded." TextWrapping="Wrap" Foreground="#DDDDDD" Margin="0,12,0,12"/>
             <Image x:Name="ScreenImage" Width="240" Height="320" Stretch="Fill" HorizontalAlignment="Left"/>
+            <StackPanel x:Name="CommandButtonsPanel" Orientation="Horizontal" Margin="0,8,0,0"/>
         </StackPanel>
     </ScrollViewer>
 </Page>
