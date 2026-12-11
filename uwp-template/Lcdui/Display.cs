@@ -1,14 +1,19 @@
 // Port of javax.microedition.lcdui.Display (the current screen, key routing, repaint).
 // Frame output: the host reads Frame (ARGB, ScreenWidth x ScreenHeight) after FrameReady
-// and copies it into a WriteableBitmap.
+// and copies it into a WriteableBitmap. The host calls Tick from its timer to move tickers and
+// time out alerts.
 using System;
 
 namespace MicroEmu.Lcdui
 {
     public class Display
     {
+        // Ticker speed, in pixels per second.
+        private const int TickerPixelsPerSecond = 40;
+
         private Displayable _current;
         private bool _repaintPending;
+        private long _tickerRemainder;
 
         public int[] Frame { get; private set; }
 
@@ -34,11 +39,47 @@ namespace MicroEmu.Lcdui
             RequestRepaint();
         }
 
+        // Shows an alert for its timeout, then shows next (MIDP setCurrent(Alert, Displayable)).
+        public void SetCurrent(Alert alert, Displayable next)
+        {
+            if (alert == null) throw new ArgumentNullException("alert");
+            if (next == null) throw new ArgumentNullException("next");
+            alert.Next = next;
+            alert.ResetTimer();
+            SetCurrent(alert);
+        }
+
         public bool IsShown(Displayable d) { return _current == d; }
 
         internal void RequestRepaint()
         {
             _repaintPending = true;
+        }
+
+        // Advances the ticker of the current screen and times out an alert. The host calls this from
+        // its timer with the milliseconds since the last call.
+        public void Tick(long ms)
+        {
+            if (ms <= 0 || _current == null) return;
+
+            var alert = _current as Alert;
+            if (alert != null && alert.Next != null && alert.Advance(ms))
+            {
+                SetCurrent(alert.Next);
+                return;
+            }
+
+            if (_current.Ticker != null)
+            {
+                _tickerRemainder += ms * TickerPixelsPerSecond;
+                int pixels = (int)(_tickerRemainder / 1000);
+                _tickerRemainder %= 1000;
+                if (pixels > 0)
+                {
+                    _current.Ticker.Advance(pixels);
+                    RequestRepaint();
+                }
+            }
         }
 
         // Paints the current screen into Frame if a repaint was requested.
@@ -59,12 +100,14 @@ namespace MicroEmu.Lcdui
         }
 
         // Key input, routed to the current Canvas (the host calls these from its key events).
+        // Other screens get the key through Displayable.HandleKey.
         public void KeyPressed(int keyCode)
         {
             var g = _current as GameCanvas;
             if (g != null) g.SetKeyState(keyCode, true);
             var c = _current as Canvas;
             if (c != null) c.DispatchKeyPressed(keyCode);
+            else if (_current != null) _current.HandleKey(keyCode);
         }
 
         public void KeyReleased(int keyCode)

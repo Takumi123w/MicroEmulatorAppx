@@ -1,4 +1,4 @@
-// Port of javax.microedition.lcdui.Displayable: size, title, commands and show/hide.
+// Port of javax.microedition.lcdui.Displayable: size, title, commands, ticker and show/hide.
 using System.Collections.Generic;
 
 namespace MicroEmu.Lcdui
@@ -12,8 +12,9 @@ namespace MicroEmu.Lcdui
         // Height of the soft key bar drawn at the bottom when there are commands.
         public const int SoftKeyBarPx = 18;
 
-        private readonly List<Command> _commands = new List<Command>();
+        private readonly System.Collections.Generic.List<Command> _commands = new System.Collections.Generic.List<Command>();
         private ICommandListener _listener;
+        private Ticker _ticker;
 
         internal Display CurrentDisplay;
         protected bool FullScreenMode;
@@ -35,6 +36,17 @@ namespace MicroEmu.Lcdui
         public int Width { get { return ComputeWidth(); } }
 
         public int Height { get { return ComputeHeight(); } }
+
+        public Ticker Ticker
+        {
+            get { return _ticker; }
+            set { _ticker = value; Repaint(); }
+        }
+
+        // Top of the screen content, below the ticker strip when there is a ticker.
+        protected int ContentTop { get { return _ticker != null ? TickerStripHeight : 0; } }
+
+        private static int TickerStripHeight { get { return Font.DefaultFont.Height + 4; } }
 
         private bool SoftKeyBarShown
         {
@@ -83,6 +95,9 @@ namespace MicroEmu.Lcdui
         protected virtual void HideNotify() { }
         protected virtual void SizeChanged(int w, int h) { }
 
+        // Key input for screens that are not Canvases (Form, List, TextBox, Alert).
+        internal virtual void HandleKey(int keyCode) { }
+
         internal void ShowNotifyInternal(Display d)
         {
             CurrentDisplay = d;
@@ -94,6 +109,21 @@ namespace MicroEmu.Lcdui
         {
             HideNotify();
             CurrentDisplay = null;
+        }
+
+        // Draws the ticker strip at the top of the screen, if there is one.
+        protected void PaintTicker(Graphics g)
+        {
+            if (_ticker == null) return;
+            Font font = Font.DefaultFont;
+            g.SetFont(font);
+            g.SetColor(unchecked((int)0xFFE0E0E0));
+            g.FillRect(0, 0, ScreenWidth, TickerStripHeight);
+            g.SetColor(unchecked((int)0xFF000000));
+            string text = _ticker.GetString();
+            int period = _ticker.Period;
+            for (int x = -_ticker.Offset; x < ScreenWidth; x += period)
+                g.DrawString(text, x, 2, Graphics.LEFT | Graphics.TOP);
         }
 
         protected internal abstract void Paint(Graphics g);
