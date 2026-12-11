@@ -30,12 +30,12 @@ class WT
         C(f.Size() == 0, "form deleteAll");
 
         // List: exclusive, multiple, focus navigation through the display
-        var list = new List("list", List.EXCLUSIVE, new[] { "a", "b", "c" });
+        var list = new List("list", List.EXCLUSIVE, new[] { "a", "b", "c" }, null);
         list.SetSelectedIndex(1, true);
         list.SetSelectedIndex(2, true);
         C(!list.IsSelected(1) && list.IsSelected(2) && list.GetSelectedIndex() == 2, "exclusive keeps one selection");
 
-        var multi = new List("multi", List.MULTIPLE, new[] { "a", "b", "c" });
+        var multi = new List("multi", List.MULTIPLE, new[] { "a", "b", "c" }, null);
         multi.SetSelectedIndex(0, true);
         multi.SetSelectedIndex(2, true);
         var flags = new bool[3];
@@ -43,7 +43,7 @@ class WT
         C(Throws<InvalidOperationException>(() => multi.GetSelectedIndex()), "multiple list has no single index");
 
         var d = new Display();
-        var nav = new List("nav", List.EXCLUSIVE, new[] { "a", "b", "c" });
+        var nav = new List("nav", List.EXCLUSIVE, new[] { "a", "b", "c" }, null);
         d.SetCurrent(nav);
         d.KeyPressed(GameAction.ToKeyCode(GameAction.DOWN));
         d.KeyPressed(GameAction.ToKeyCode(GameAction.FIRE));
