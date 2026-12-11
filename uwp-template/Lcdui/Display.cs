@@ -107,10 +107,23 @@ namespace MicroEmu.Lcdui
             int h = Displayable.ScreenHeight;
             for (int i = 0; i < Frame.Length; i++) Frame[i] = unchecked((int)0xFFFFFFFF);
 
-            var content = new Graphics(Frame, w, h);
-            content.Translate(0, _current.ContentTop);
-            content.SetClip(0, 0, _current.Width, _current.Height);
-            _current.Paint(content);
+            int top = _current.ContentTop;
+            var gc = _current as GameCanvas;
+            if (gc != null)
+            {
+                // A GameCanvas shows the last frame it flushed.
+                int[] front = gc.FrontBuffer.Pixels;
+                int rows = Math.Min(_current.Height, h - top);
+                for (int r = 0; r < rows; r++)
+                    Array.Copy(front, r * w, Frame, (top + r) * w, w);
+            }
+            else
+            {
+                var content = new Graphics(Frame, w, h);
+                content.Translate(0, top);
+                content.SetClip(0, 0, _current.Width, _current.Height);
+                _current.Paint(content);
+            }
 
             _current.PaintDecorations(new Graphics(Frame, w, h));
 

@@ -1,70 +1,86 @@
-// Port of javax.microedition.lcdui.game.GameCanvas: an offscreen buffer, explicit flush and
-// latched key states. Interpreted GameCanvas subclasses get an InterpCanvas host that derives
-// from this class, so both Canvas and GameCanvas MIDlets use the same input routing.
+// Port of javax.microedition.lcdui.game.GameCanvas. Drawing goes to an offscreen buffer
+// (getGraphics) and is shown when flushGraphics is called. Key states are one bit per game action
+// (1 << gameAction), latched between calls to getKeyStates.
 using System;
 
 namespace MicroEmu.Lcdui
 {
-    public class GameCanvas : Canvas
+    public abstract class GameCanvas : Canvas
     {
+        public const int UP_PRESSED = 1 << Canvas.UP;
+        public const int DOWN_PRESSED = 1 << Canvas.DOWN;
+        public const int LEFT_PRESSED = 1 << Canvas.LEFT;
+        public const int RIGHT_PRESSED = 1 << Canvas.RIGHT;
+        public const int FIRE_PRESSED = 1 << Canvas.FIRE;
+        public const int GAME_A_PRESSED = 1 << Canvas.GAME_A;
+        public const int GAME_B_PRESSED = 1 << Canvas.GAME_B;
+        public const int GAME_C_PRESSED = 1 << Canvas.GAME_C;
+        public const int GAME_D_PRESSED = 1 << Canvas.GAME_D;
+
         private readonly Image _buffer;
         private readonly Image _front;
         private readonly Graphics _graphics;
-        private int _keyStates;
+        private readonly bool _suppressKeyEvents;
+        private int _latchedKeyState;
+        private int _actualKeyState;
 
-        public GameCanvas(bool suppressCommands) : base()
+        protected GameCanvas(bool suppressKeyEvents) : base()
         {
-            _buffer = Image.CreateImage(Width, Height);
-            _front = Image.CreateImage(Width, Height);
+            _suppressKeyEvents = suppressKeyEvents;
+            _buffer = Image.CreateImage(ScreenWidth, ScreenHeight);
+            _front = Image.CreateImage(ScreenWidth, ScreenHeight);
             _graphics = _buffer.GetGraphics();
         }
 
-        public Graphics GetGraphics() { return _graphics; }
+        internal bool SuppressKeyEvents { get { return _suppressKeyEvents; } }
 
-        public void FlushGraphics()
-        {
-            Buffer.BlockCopy(_buffer.Pixels, 0, _front.Pixels, 0, _front.Pixels.Length * 4);
-            Repaint();
-        }
+        // The image the host shows for this canvas: the last flushed frame.
+        internal Image FrontBuffer { get { return _front; } }
+
+        protected Graphics GetGraphics() { return _graphics; }
 
         public void FlushGraphics(int x, int y, int width, int height)
         {
-            int w = Math.Min(width, Width - x);
-            int h = Math.Min(height, Height - y);
-            for (int row = 0; row < h; row++)
-            {
-                int src = (y + row) * Width + x;
-                Buffer.BlockCopy(_buffer.Pixels, src, _front.Pixels, src, w * 4);
-            }
+            int x0 = Math.Max(0, x), y0 = Math.Max(0, y);
+            int x1 = Math.Min(ScreenWidth, x + width), y1 = Math.Min(ScreenHeight, y + height);
+            for (int row = y0; row < y1; row++)
+                Array.Copy(_buffer.Pixels, row * ScreenWidth + x0, _front.Pixels, row * ScreenWidth + x0, x1 - x0);
             Repaint();
         }
 
-        // One bit per game key (UP..GAME_D), as in MIDP.
-        public int GetKeyStates() { return _keyStates; }
+        public void FlushGraphics()
+        {
+            FlushGraphics(0, 0, ScreenWidth, ScreenHeight);
+        }
+
+        // Latched key states: keys pressed since the last call, plus keys still held.
+        public int GetKeyStates()
+        {
+            lock (this)
+            {
+                int ret = _latchedKeyState;
+                _latchedKeyState = _actualKeyState;
+                return ret;
+            }
+        }
 
         internal void SetKeyState(int keyCode, bool down)
         {
-            int bit;
-            switch (GetGameAction(keyCode))
+            int action = GetGameAction(keyCode);
+            if (action == 0) return;
+            int bit = 1 << action;
+            lock (this)
             {
-                case UP: bit = 1; break;     // GameCanvas.UP..GAME_D are bit flags, not Canvas game actions
-                case DOWN: bit = 2; break;
-                case LEFT: bit = 4; break;
-                case RIGHT: bit = 8; break;
-                case FIRE: bit = 16; break;
-                case GAME_A: bit = 32; break;
-                case GAME_B: bit = 64; break;
-                case GAME_C: bit = 128; break;
-                case GAME_D: bit = 256; break;
-                default: return;
+                if (down)
+                {
+                    _latchedKeyState |= bit;
+                    _actualKeyState |= bit;
+                }
+                else
+                {
+                    _actualKeyState &= ~bit;
+                }
             }
-            if (down) _keyStates |= bit;
-            else _keyStates &= ~bit;
-        }
-
-        protected internal override void Paint(Graphics g)
-        {
-            g.DrawImage(_front, 0, 0, 0);
         }
     }
 }

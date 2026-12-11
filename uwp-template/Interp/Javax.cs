@@ -115,15 +115,25 @@ namespace MicroEmu.Interp
             { "javax/microedition/lcdui/Font.STYLE_BOLD", 1 },
             { "javax/microedition/lcdui/Font.FACE_SYSTEM", 0 },
             { "javax/microedition/lcdui/Font.SIZE_MEDIUM", 0 },
-            { "javax/microedition/lcdui/game/GameCanvas.UP", 1 },
-            { "javax/microedition/lcdui/game/GameCanvas.DOWN", 2 },
-            { "javax/microedition/lcdui/game/GameCanvas.LEFT", 4 },
-            { "javax/microedition/lcdui/game/GameCanvas.RIGHT", 8 },
-            { "javax/microedition/lcdui/game/GameCanvas.FIRE", 16 },
-            { "javax/microedition/lcdui/game/GameCanvas.GAME_A", 32 },
-            { "javax/microedition/lcdui/game/GameCanvas.GAME_B", 64 },
-            { "javax/microedition/lcdui/game/GameCanvas.GAME_C", 128 },
-            { "javax/microedition/lcdui/game/GameCanvas.GAME_D", 256 },
+            { "javax/microedition/lcdui/game/GameCanvas.UP", 1 << Canvas.UP },
+            { "javax/microedition/lcdui/game/GameCanvas.DOWN", 1 << Canvas.DOWN },
+            { "javax/microedition/lcdui/game/GameCanvas.LEFT", 1 << Canvas.LEFT },
+            { "javax/microedition/lcdui/game/GameCanvas.RIGHT", 1 << Canvas.RIGHT },
+            { "javax/microedition/lcdui/game/GameCanvas.FIRE", 1 << Canvas.FIRE },
+            { "javax/microedition/lcdui/game/GameCanvas.GAME_A", 1 << Canvas.GAME_A },
+            { "javax/microedition/lcdui/game/GameCanvas.GAME_B", 1 << Canvas.GAME_B },
+            { "javax/microedition/lcdui/game/GameCanvas.GAME_C", 1 << Canvas.GAME_C },
+            { "javax/microedition/lcdui/game/GameCanvas.GAME_D", 1 << Canvas.GAME_D },
+            { "javax/microedition/lcdui/Gauge.INDEFINITE", Gauge.INDEFINITE },
+            { "javax/microedition/lcdui/Gauge.CONTINUOUS_IDLE", Gauge.CONTINUOUS_IDLE },
+            { "javax/microedition/lcdui/Gauge.INCREMENTAL_IDLE", Gauge.INCREMENTAL_IDLE },
+            { "javax/microedition/lcdui/Gauge.CONTINUOUS_RUNNING", Gauge.CONTINUOUS_RUNNING },
+            { "javax/microedition/lcdui/Gauge.INCREMENTAL_UPDATING", Gauge.INCREMENTAL_UPDATING },
+            { "javax/microedition/lcdui/DateField.DATE", DateField.DATE },
+            { "javax/microedition/lcdui/DateField.TIME", DateField.TIME },
+            { "javax/microedition/lcdui/DateField.DATE_TIME", DateField.DATE_TIME },
+            { "javax/microedition/lcdui/Item.LAYOUT_DEFAULT", Item.LAYOUT_DEFAULT },
+            { "javax/microedition/lcdui/Item.LAYOUT_2", Item.LAYOUT_2 },
             { "javax/microedition/lcdui/AlertType.ALARM", AlertType.ALARM },
             { "javax/microedition/lcdui/AlertType.CONFIRMATION", AlertType.CONFIRMATION },
             { "javax/microedition/lcdui/AlertType.ERROR", AlertType.ERROR },
@@ -226,6 +236,26 @@ namespace MicroEmu.Interp
                 case "javax/microedition/lcdui/TextBox":
                     if (desc == "(Ljava/lang/String;Ljava/lang/String;II)V")
                         return new TextBox((string)a[0], (string)a[1], (int)a[2], (int)a[3]);
+                    break;
+                case "javax/microedition/lcdui/Gauge":
+                    if (desc == "(Ljava/lang/String;ZII)V")
+                        return new Gauge((string)a[0], (int)a[1] != 0, (int)a[2], (int)a[3]);
+                    break;
+                case "javax/microedition/lcdui/Spacer":
+                    if (desc == "(II)V")
+                        return new Spacer((int)a[0], (int)a[1]);
+                    break;
+                case "javax/microedition/lcdui/TextField":
+                    if (desc == "(Ljava/lang/String;Ljava/lang/String;II)V")
+                        return new TextField((string)a[0], (string)a[1], (int)a[2], (int)a[3]);
+                    break;
+                case "javax/microedition/lcdui/ChoiceGroup":
+                    if (desc == "(Ljava/lang/String;I)V")
+                        return new ChoiceGroup((string)a[0], (int)a[1]);
+                    break;
+                case "javax/microedition/lcdui/DateField":
+                    if (desc == "(Ljava/lang/String;I)V")
+                        return new DateField((string)a[0], (int)a[1]);
                     break;
                 case "javax/microedition/lcdui/Alert":
                     if (desc == "(Ljava/lang/String;)V")

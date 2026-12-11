@@ -1,3 +1,5 @@
+using System;
+
 // Port of javax.microedition.lcdui.Canvas: key and pointer events, game actions, paint().
 namespace MicroEmu.Lcdui
 {
@@ -29,6 +31,43 @@ namespace MicroEmu.Lcdui
             FullScreenMode = mode;
             SizeChanged(Width, Height);
             Repaint();
+        }
+
+        public string GetKeyName(int keyCode)
+        {
+            switch (keyCode)
+            {
+                case GameAction.CODE_UP: return "UP";
+                case GameAction.CODE_DOWN: return "DOWN";
+                case GameAction.CODE_LEFT: return "LEFT";
+                case GameAction.CODE_RIGHT: return "RIGHT";
+                case GameAction.CODE_SELECT: return "SELECT";
+                case GameAction.CODE_SOFT1: return "SOFT1";
+                case GameAction.CODE_SOFT2: return "SOFT2";
+                case GameAction.KEY_STAR: return "*";
+                case GameAction.KEY_POUND: return "#";
+            }
+            if (keyCode >= GameAction.KEY_NUM0 && keyCode <= GameAction.KEY_NUM9)
+                return ((char)keyCode).ToString();
+            throw new ArgumentException("no name for key code " + keyCode);
+        }
+
+        // The host supplies a touch screen and key repeat events.
+        public bool HasPointerEvents() { return true; }
+
+        public bool HasPointerMotionEvents() { return true; }
+
+        public bool HasRepeatEvents() { return true; }
+
+        public void Repaint(int x, int y, int width, int height)
+        {
+            Repaint();
+        }
+
+        // Paints any pending repaint now instead of waiting for the host's next frame.
+        public void ServiceRepaints()
+        {
+            if (CurrentDisplay != null) CurrentDisplay.Render();
         }
 
         // Key and pointer callbacks, invoked by Display from the host's input events.

@@ -12,6 +12,7 @@ namespace MicroEmu.Lcdui
 
         public static readonly Command DISMISS_COMMAND = new Command("OK", Command.OK, 0);
 
+        private Gauge _indicator;
         private const int Padding = 6;
 
         private string _text = "";
@@ -52,6 +53,16 @@ namespace MicroEmu.Lcdui
         public void SetType(AlertType type)
         {
             _type = type ?? AlertType.INFO;
+            Repaint();
+        }
+
+        public Gauge GetIndicator() { return _indicator; }
+
+        public void SetIndicator(Gauge indicator)
+        {
+            if (_indicator != null) _indicator.Host = null;
+            _indicator = indicator;
+            if (_indicator != null) _indicator.Host = this;
             Repaint();
         }
 
@@ -119,6 +130,11 @@ namespace MicroEmu.Lcdui
             {
                 g.DrawString(line, Padding, y, Graphics.LEFT | Graphics.TOP);
                 y += body.Height;
+            }
+            if (_indicator != null)
+            {
+                y += Padding;
+                _indicator.PaintAt(g, y, Width - 2 * Padding, false);
             }
         }
     }
