@@ -52,6 +52,13 @@
     <Compile Include="Lcdui\Image.cs" />
     <Compile Include="Lcdui\Png.cs" />
     <Compile Include="Lcdui\GameCanvas.cs" />
+    <Compile Include="Lcdui\TextLayout.cs" />
+    <Compile Include="Lcdui\Ticker.cs" />
+    <Compile Include="Lcdui\Item.cs" />
+    <Compile Include="Lcdui\Form.cs" />
+    <Compile Include="Lcdui\List.cs" />
+    <Compile Include="Lcdui\TextBox.cs" />
+    <Compile Include="Lcdui\Alert.cs" />
     <Compile Include="Jar\JarReader.cs" />
     <Compile Include="Interp\ClassModel.cs" />
     <Compile Include="Interp\JarClassLoader.cs" />
