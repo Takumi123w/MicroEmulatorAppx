@@ -3,6 +3,7 @@ using MicroEmu.Lcdui;
 class TestGame : GameCanvas
 {
     public TestGame() : base(false) { }
+    protected override void Paint(Graphics g) { }
     public void Draw()
     {
         var g = GetGraphics();

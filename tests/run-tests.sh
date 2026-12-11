@@ -19,7 +19,7 @@ fail=0
 compile_lib() {
   "$DOTNET_BIN" "$CSC" -nologo -nostdlib -noconfig -nullable:disable -langversion:7.3 \
     -target:library -out:"$BUILD/microemu.dll" $REFS \
-    "$ROOT"/uwp-template/Interp/*.cs "$ROOT"/uwp-template/Lcdui/*.cs "$ROOT"/uwp-template/Jar/*.cs \
+    "$ROOT"/uwp-template/Interp/*.cs "$ROOT"/uwp-template/Lcdui/*.cs "$ROOT"/uwp-template/Lcdui/Game/*.cs "$ROOT"/uwp-template/Jar/*.cs \
     "$ROOT"/uwp-template/Io/*.cs "$ROOT"/uwp-template/Media/*.cs || exit 1
 }
 compile_test() {
