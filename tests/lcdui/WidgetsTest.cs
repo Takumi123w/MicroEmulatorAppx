@@ -94,7 +94,8 @@ class WT
         C(d.Current == forever, "FOREVER alert does not time out");
         d.KeyPressed(GameAction.ToKeyCode(GameAction.FIRE));
         C(d.Current == next, "FIRE dismisses a FOREVER alert");
-        C(Throws<ArgumentException>(() => alert.SetType(99)), "bad alert type throws");
+        alert.SetType(AlertType.ERROR);
+        C(alert.GetType() == AlertType.ERROR, "alert type is an AlertType object");
         C(Throws<ArgumentException>(() => alert.SetTimeout(0)), "zero timeout throws");
 
         Console.WriteLine(fails == 0 ? "ALL PASS" : fails + " FAILED");

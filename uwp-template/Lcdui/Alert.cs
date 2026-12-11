@@ -1,23 +1,21 @@
 // Port of javax.microedition.lcdui.Alert: a message shown for a while, then the next screen.
-// The display moves on after the timeout (see Display.Tick). A FOREVER alert stays until FIRE is
-// pressed, and then the next screen is shown.
+// The display moves on after the timeout (see Display.Tick). A FOREVER alert stays until the OK
+// command or FIRE is used, and then the next screen is shown.
 using System;
 
 namespace MicroEmu.Lcdui
 {
-    public class Alert : Displayable
+    public class Alert : Screen
     {
         public const int FOREVER = -2;
         public const int DEFAULT_TIMEOUT = 3000;
 
-        public const int ALARM = 1;
-        public const int CONFIRMATION = 2;
-        public const int ERROR = 3;
-        public const int INFO = 4;
-        public const int WARNING = 5;
+        public static readonly Command DISMISS_COMMAND = new Command("OK", Command.OK, 0);
+
+        private const int Padding = 6;
 
         private string _text = "";
-        private int _type = INFO;
+        private AlertType _type = AlertType.INFO;
         private int _timeout = DEFAULT_TIMEOUT;
         private long _elapsed;
         private Image _image;
@@ -25,6 +23,13 @@ namespace MicroEmu.Lcdui
         internal Displayable Next;
 
         public Alert(string title) : base(title) { }
+
+        public Alert(string title, string alertText, Image alertImage, AlertType alertType) : base(title)
+        {
+            if (alertText != null) _text = alertText;
+            _image = alertImage;
+            if (alertType != null) _type = alertType;
+        }
 
         public Image GetImage() { return _image; }
 
@@ -36,27 +41,26 @@ namespace MicroEmu.Lcdui
 
         public string GetString() { return _text; }
 
-        public void SetString(string text)
+        public void SetString(string str)
         {
-            _text = text ?? "";
+            _text = str ?? "";
             Repaint();
         }
 
-        public new int GetType() { return _type; }
+        public new AlertType GetType() { return _type; }
 
-        public void SetType(int type)
+        public void SetType(AlertType type)
         {
-            if (type < ALARM || type > WARNING) throw new ArgumentException("bad alert type");
-            _type = type;
+            _type = type ?? AlertType.INFO;
             Repaint();
         }
 
         public int GetTimeout() { return _timeout; }
 
-        public void SetTimeout(int timeout)
+        public void SetTimeout(int time)
         {
-            if (timeout != FOREVER && timeout <= 0) throw new ArgumentException("timeout must be positive or FOREVER");
-            _timeout = timeout;
+            if (time != FOREVER && time <= 0) throw new ArgumentException("timeout must be positive or FOREVER");
+            _timeout = time;
         }
 
         public int GetDefaultTimeout() { return DEFAULT_TIMEOUT; }
@@ -71,28 +75,49 @@ namespace MicroEmu.Lcdui
             return _elapsed >= _timeout;
         }
 
-        internal override void HandleKey(int keyCode)
+        internal override System.Collections.Generic.List<Command> SoftKeyCommands()
         {
-            if (_timeout != FOREVER || Next == null) return;
-            if (GameAction.FromKeyCode(keyCode) != GameAction.FIRE) return;
-            if (CurrentDisplay != null) CurrentDisplay.SetCurrent(Next);
+            var cmds = base.SoftKeyCommands();
+            if (cmds.Count == 0 && _timeout == FOREVER) cmds.Add(DISMISS_COMMAND);
+            return cmds;
+        }
+
+        internal override void DispatchCommand(Command c)
+        {
+            if (c == DISMISS_COMMAND)
+            {
+                Dismiss();
+                return;
+            }
+            base.DispatchCommand(c);
+        }
+
+        internal override bool HandleKey(int keyCode)
+        {
+            if (_timeout != FOREVER || GameAction.FromKeyCode(keyCode) != GameAction.FIRE) return false;
+            Dismiss();
+            return true;
+        }
+
+        private void Dismiss()
+        {
+            if (Next != null && CurrentDisplay != null) CurrentDisplay.SetCurrent(Next);
         }
 
         protected internal override void Paint(Graphics g)
         {
-            PaintTicker(g);
             Font body = Font.DefaultFont;
-            Font heading = Item.LabelFont;
-            int top = ContentTop + 6;
-            g.SetColor(unchecked((int)0xFF000000));
-            g.DrawRect(2, ContentTop + 2, Width - 5, Height - ContentTop - 4);
-            g.SetFont(heading);
-            g.DrawString(Title ?? "", 6, top, Graphics.LEFT | Graphics.TOP);
-            int y = top + heading.Height + 4;
-            g.SetFont(body);
-            foreach (string line in TextLayout.Wrap(_text, body, Width - 12))
+            int y = Padding;
+            if (_image != null)
             {
-                g.DrawString(line, 6, y, Graphics.LEFT | Graphics.TOP);
+                g.DrawImage(_image, Width / 2, y, Graphics.HCENTER | Graphics.TOP);
+                y += _image.Height + Padding;
+            }
+            g.SetFont(body);
+            g.SetColor(unchecked((int)0xFF000000));
+            foreach (string line in TextLayout.Wrap(_text, body, Width - 2 * Padding))
+            {
+                g.DrawString(line, Padding, y, Graphics.LEFT | Graphics.TOP);
                 y += body.Height;
             }
         }

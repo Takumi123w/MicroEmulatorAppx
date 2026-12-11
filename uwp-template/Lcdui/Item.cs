@@ -1,5 +1,5 @@
 // Port of javax.microedition.lcdui.Item (the base of Form contents) and StringItem.
-// An item is laid out by its owning Form: an optional bold label, then the body.
+// A Form lays items out top to bottom. Each item has an optional bold label, then its body.
 using System;
 
 namespace MicroEmu.Lcdui

@@ -1,8 +1,8 @@
-// Port of javax.microedition.lcdui.Display (the current screen, key routing, repaint).
-// Frame output: the host reads Frame (ARGB, ScreenWidth x ScreenHeight) after FrameReady
-// and copies it into a WriteableBitmap. The host calls Tick from its timer to move tickers and
-// time out alerts.
+// Port of javax.microedition.lcdui.Display: the current screen, key and pointer routing, repaint,
+// callSerially and alerts. Frame output: the host reads Frame (ARGB, ScreenWidth x ScreenHeight)
+// after FrameReady and copies it into a WriteableBitmap. The host calls Tick from its timer.
 using System;
+using System.Collections.Generic;
 
 namespace MicroEmu.Lcdui
 {
@@ -14,6 +14,7 @@ namespace MicroEmu.Lcdui
         private Displayable _current;
         private bool _repaintPending;
         private long _tickerRemainder;
+        private readonly Queue<Action> _serial = new Queue<Action>();
 
         public int[] Frame { get; private set; }
 
@@ -27,15 +28,22 @@ namespace MicroEmu.Lcdui
 
         public Displayable Current { get { return _current; } }
 
+        public bool IsShown(Displayable d) { return _current == d; }
+
+        public bool IsFullScreenMode { get { return _current != null && _current.IsFullScreenMode; } }
+
+        public bool IsColor { get { return true; } }
+
+        public int NumColors { get { return 1 << 24; } }
+
+        public int NumAlphaLevels { get { return 256; } }
+
         public void SetCurrent(Displayable next)
         {
             if (_current == next) return;
             if (_current != null) _current.HideNotifyInternal();
             _current = next;
-            if (next != null)
-            {
-                next.ShowNotifyInternal(this);
-            }
+            if (next != null) next.ShowNotifyInternal(this);
             RequestRepaint();
         }
 
@@ -49,17 +57,23 @@ namespace MicroEmu.Lcdui
             SetCurrent(alert);
         }
 
-        public bool IsShown(Displayable d) { return _current == d; }
+        // Runs action on the display's thread, during the next Tick. Calls are run in order.
+        public void CallSerially(Action action)
+        {
+            if (action == null) throw new ArgumentNullException("action");
+            _serial.Enqueue(action);
+        }
 
         internal void RequestRepaint()
         {
             _repaintPending = true;
         }
 
-        // Advances the ticker of the current screen and times out an alert. The host calls this from
-        // its timer with the milliseconds since the last call.
+        // Runs queued calls, moves tickers and times out alerts. The host calls this from its timer
+        // with the milliseconds since the last call.
         public void Tick(long ms)
         {
+            while (_serial.Count > 0) _serial.Dequeue()();
             if (ms <= 0 || _current == null) return;
 
             var alert = _current as Alert;
@@ -82,7 +96,8 @@ namespace MicroEmu.Lcdui
             }
         }
 
-        // Paints the current screen into Frame if a repaint was requested.
+        // Paints the current screen into Frame if a repaint was requested: the content first, then
+        // the title, ticker, soft keys and command menu on top.
         public void Render()
         {
             if (!_repaintPending || _current == null) return;
@@ -92,28 +107,37 @@ namespace MicroEmu.Lcdui
             int h = Displayable.ScreenHeight;
             for (int i = 0; i < Frame.Length; i++) Frame[i] = unchecked((int)0xFFFFFFFF);
 
-            var g = new Graphics(Frame, w, h);
-            _current.Paint(g);
+            var content = new Graphics(Frame, w, h);
+            content.Translate(0, _current.ContentTop);
+            content.SetClip(0, 0, _current.Width, _current.Height);
+            _current.Paint(content);
+
+            _current.PaintDecorations(new Graphics(Frame, w, h));
 
             var handler = FrameReady;
             if (handler != null) handler();
         }
 
-        // Key input, routed to the current Canvas (the host calls these from its key events).
-        // Other screens get the key through Displayable.HandleKey.
+        // Key input. Soft keys and the command menu are handled first; then the Canvas or screen.
         public void KeyPressed(int keyCode)
         {
-            var g = _current as GameCanvas;
-            if (g != null) g.SetKeyState(keyCode, true);
+            if (_current == null) return;
+            var gc = _current as GameCanvas;
+            if (gc != null) gc.SetKeyState(keyCode, true);
+            if (_current.HandleCommandKey(keyCode))
+            {
+                RequestRepaint();
+                return;
+            }
             var c = _current as Canvas;
             if (c != null) c.DispatchKeyPressed(keyCode);
-            else if (_current != null) _current.HandleKey(keyCode);
+            else _current.HandleKey(keyCode);
         }
 
         public void KeyReleased(int keyCode)
         {
-            var g = _current as GameCanvas;
-            if (g != null) g.SetKeyState(keyCode, false);
+            var gc = _current as GameCanvas;
+            if (gc != null) gc.SetKeyState(keyCode, false);
             var c = _current as Canvas;
             if (c != null) c.DispatchKeyReleased(keyCode);
         }

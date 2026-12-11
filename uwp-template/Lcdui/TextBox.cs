@@ -1,150 +1,126 @@
-// Port of javax.microedition.lcdui.TextBox: a text entry screen with a size limit and input
-// constraints. Keypad digits, * and # are typed at the end of the text. There is no caret,
-// multi-tap or cursor movement yet.
+// Port of javax.microedition.lcdui.TextBox: a text entry screen with a size limit, input
+// constraints, a caret, and keypad entry (see TextEditor). LEFT and RIGHT move the caret.
 using System;
 
 namespace MicroEmu.Lcdui
 {
-    public class TextBox : Displayable
+    public class TextBox : Screen
     {
-        public const int ANY = 0x0000;
-        public const int EMAILADDR = 0x0001;
-        public const int NUMERIC = 0x0002;
-        public const int PHONENUMBER = 0x0003;
-        public const int URL = 0x0004;
-        public const int DECIMAL = 0x0005;
-        public const int PASSWORD = 0x10000;
-        public const int CONSTRAINT_MASK = 0xFFFF;
+        public const int ANY = TextEditor.ANY;
+        public const int EMAILADDR = TextEditor.EMAILADDR;
+        public const int NUMERIC = TextEditor.NUMERIC;
+        public const int PHONENUMBER = TextEditor.PHONENUMBER;
+        public const int URL = TextEditor.URL;
+        public const int DECIMAL = TextEditor.DECIMAL;
+        public const int PASSWORD = TextEditor.PASSWORD;
+        public const int UNEDITABLE = TextEditor.UNEDITABLE;
+        public const int SENSITIVE = TextEditor.SENSITIVE;
+        public const int NON_PREDICTIVE = TextEditor.NON_PREDICTIVE;
+        public const int INITIAL_CAPS_WORD = TextEditor.INITIAL_CAPS_WORD;
+        public const int INITIAL_CAPS_SENTENCE = TextEditor.INITIAL_CAPS_SENTENCE;
+        public const int CONSTRAINT_MASK = TextEditor.CONSTRAINT_MASK;
 
-        private string _text = "";
-        private int _maxSize;
-        private int _constraints;
+        private const int Padding = 4;
+
+        private readonly TextEditor _editor;
 
         public TextBox(string title, string text, int maxSize, int constraints) : base(title)
         {
-            if (maxSize <= 0) throw new ArgumentException("maxSize must be positive");
-            CheckConstraints(constraints);
-            _maxSize = maxSize;
-            _constraints = constraints;
-            SetString(text ?? "");
+            _editor = new TextEditor(text, maxSize, constraints);
         }
 
-        public int Size() { return _text.Length; }
+        public int Size() { return _editor.Text.Length; }
 
-        public string GetString() { return _text; }
+        public string GetString() { return _editor.Text; }
 
         public void SetString(string text)
         {
-            if (text == null) text = "";
-            if (text.Length > _maxSize) throw new ArgumentException("text is longer than the maximum size");
-            ValidateChars(text);
-            _text = text;
+            _editor.SetText(text);
             Repaint();
         }
 
-        public int Insert(string text, int offset)
+        public void Insert(string src, int position)
         {
-            InsertVoid(text, offset);
-            return _text.Length;
+            _editor.Insert(src, position);
+            Repaint();
         }
 
-        internal void InsertVoid(string text, int offset)
+        public void Insert(char[] data, int offset, int length, int position)
         {
-            if (text == null) throw new ArgumentNullException("text");
-            if (offset < 0 || offset > _text.Length) throw new ArgumentOutOfRangeException("offset");
-            if (_text.Length + text.Length > _maxSize) throw new ArgumentException("text would exceed the maximum size");
-            ValidateChars(text);
-            _text = _text.Insert(offset, text);
-            Repaint();
+            if (data == null) throw new ArgumentNullException("data");
+            Insert(new string(data, offset, length), position);
         }
 
         public void Delete(int offset, int length)
         {
-            if (offset < 0 || length < 0 || offset + length > _text.Length)
-                throw new ArgumentOutOfRangeException("offset");
-            _text = _text.Remove(offset, length);
+            _editor.Delete(offset, length);
             Repaint();
         }
 
-        public int GetMaxSize() { return _maxSize; }
+        public int GetMaxSize() { return _editor.MaxSize; }
 
-        // Shortens the text when the new limit is smaller than the current text, as MIDP does.
-        public void SetMaxSize(int maxSize)
+        // Returns the maximum size now in effect (MIDP): the text is truncated if it is longer.
+        public int SetMaxSize(int maxSize)
         {
-            if (maxSize <= 0) throw new ArgumentException("maxSize must be positive");
-            _maxSize = maxSize;
-            if (_text.Length > maxSize) _text = _text.Substring(0, maxSize);
+            _editor.SetMaxSize(maxSize);
             Repaint();
+            return _editor.MaxSize;
         }
 
-        public int GetConstraints() { return _constraints; }
+        public int GetCaretPosition() { return _editor.Caret; }
+
+        public int GetConstraints() { return _editor.Constraints; }
 
         public void SetConstraints(int constraints)
         {
-            CheckConstraints(constraints);
-            int mode = constraints & CONSTRAINT_MASK;
-            foreach (char c in _text)
-                if (!Allowed(mode, c)) throw new ArgumentException("current text does not fit the new constraints");
-            _constraints = constraints;
+            _editor.SetConstraints(constraints);
             Repaint();
         }
 
-        private static void CheckConstraints(int constraints)
+        public void SetInitialInputMode(string characterSubset)
         {
-            int mode = constraints & CONSTRAINT_MASK;
-            if (mode > DECIMAL) throw new ArgumentException("bad constraints");
+            // Input modes are chosen by the host keyboard; the request is accepted and ignored.
         }
 
-        private void ValidateChars(string text)
+        internal override bool HandleKey(int keyCode)
         {
-            int mode = _constraints & CONSTRAINT_MASK;
-            foreach (char c in text)
-                if (!Allowed(mode, c)) throw new ArgumentException("character not allowed: " + c);
-        }
-
-        private static bool Allowed(int mode, char c)
-        {
-            bool digit = c >= '0' && c <= '9';
-            switch (mode)
-            {
-                case NUMERIC: return digit;
-                case DECIMAL: return digit || c == '.' || c == '-';
-                case PHONENUMBER: return digit || c == '+' || c == '*' || c == '#';
-                default: return true;
-            }
-        }
-
-        internal override void HandleKey(int keyCode)
-        {
-            char c;
-            if (keyCode >= GameAction.KEY_NUM0 && keyCode <= GameAction.KEY_NUM9) c = (char)keyCode;
-            else if (keyCode == GameAction.KEY_STAR) c = '*';
-            else if (keyCode == GameAction.KEY_POUND) c = '#';
-            else return;
-            if (_text.Length >= _maxSize) return;
-            if (!Allowed(_constraints & CONSTRAINT_MASK, c)) return;
-            _text += c;
+            int ga = GameAction.FromKeyCode(keyCode);
+            if (ga == GameAction.LEFT) _editor.MoveCaret(-1);
+            else if (ga == GameAction.RIGHT) _editor.MoveCaret(1);
+            else if (!_editor.Type(keyCode)) return false;
             Repaint();
+            return true;
+        }
+
+        internal override void OnTick(long ms)
+        {
+            _editor.Advance(ms);
         }
 
         protected internal override void Paint(Graphics g)
         {
-            PaintTicker(g);
             Font font = Font.DefaultFont;
             g.SetFont(font);
-            bool password = (_constraints & PASSWORD) != 0;
-            string shown = password ? new string('*', _text.Length) : _text;
-            var lines = TextLayout.Wrap(shown, font, Width - 8);
-            int textHeight = Math.Max(1, lines.Count) * font.Height;
-            int top = ContentTop + 4;
+            string shown = _editor.Display;
+            var lines = TextLayout.Wrap(shown, font, Width - 2 * Padding);
+            int boxH = Math.Max(1, lines.Count) * font.Height + 2 * Padding;
             g.SetColor(unchecked((int)0xFF000000));
-            g.DrawRect(2, ContentTop + 2, Width - 5, textHeight + 4);
-            int y = top;
+            g.DrawRect(1, 1, Width - 3, boxH);
+
+            int y = Padding + 1;
             foreach (string line in lines)
             {
-                g.DrawString(line, 4, y, Graphics.LEFT | Graphics.TOP);
+                g.DrawString(line, Padding + 1, y, Graphics.LEFT | Graphics.TOP);
                 y += font.Height;
             }
+
+            // Caret: find the line that holds it by wrapping the text before the caret.
+            var before = TextLayout.Wrap(shown.Substring(0, Math.Min(_editor.Caret, shown.Length)), font, Width - 2 * Padding);
+            int row = Math.Max(0, before.Count - 1);
+            int col = before.Count == 0 ? 0 : font.StringWidth(before[before.Count - 1]);
+            int cx = Padding + 1 + col;
+            int cy = Padding + 1 + row * font.Height;
+            g.FillRect(cx, cy, 1, font.Height);
         }
     }
 }

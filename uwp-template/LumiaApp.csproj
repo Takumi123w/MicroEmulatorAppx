@@ -59,6 +59,10 @@
     <Compile Include="Lcdui\List.cs" />
     <Compile Include="Lcdui\TextBox.cs" />
     <Compile Include="Lcdui\Alert.cs" />
+    <Compile Include="Lcdui\Screen.cs" />
+    <Compile Include="Lcdui\Choice.cs" />
+    <Compile Include="Lcdui\AlertType.cs" />
+    <Compile Include="Lcdui\TextEditor.cs" />
     <Compile Include="Jar\JarReader.cs" />
     <Compile Include="Interp\ClassModel.cs" />
     <Compile Include="Interp\JarClassLoader.cs" />

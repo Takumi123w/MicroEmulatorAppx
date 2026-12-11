@@ -1,13 +1,14 @@
 // Port of javax.microedition.lcdui.Form: a scrollable screen of Items. UP and DOWN scroll it.
 using System;
+using System.Collections.Generic;
 
 namespace MicroEmu.Lcdui
 {
-    public class Form : Displayable
+    public class Form : Screen
     {
         private const int ScrollStep = 16;
 
-        private readonly System.Collections.Generic.List<Item> _items = new System.Collections.Generic.List<Item>();
+        private readonly List<Item> _items = new List<Item>();
         private int _scroll;
 
         public Form(string title) : base(title) { }
@@ -65,8 +66,9 @@ namespace MicroEmu.Lcdui
         public void Set(int index, Item item)
         {
             if (item == null) throw new ArgumentNullException("item");
-            Get(index).Owner = null;
-            if (item.Owner != null) throw new ArgumentException("item already belongs to a Form");
+            Item old = Get(index);
+            if (item.Owner != null && item != old) throw new ArgumentException("item already belongs to a Form");
+            old.Owner = null;
             _items[index] = item;
             item.Owner = this;
             Repaint();
@@ -79,21 +81,20 @@ namespace MicroEmu.Lcdui
             return h;
         }
 
-        internal override void HandleKey(int keyCode)
+        internal override bool HandleKey(int keyCode)
         {
             int ga = GameAction.FromKeyCode(keyCode);
-            int view = Height - ContentTop;
-            int max = Math.Max(0, ContentHeight() - view);
+            int max = Math.Max(0, ContentHeight() - Height);
             if (ga == GameAction.DOWN) _scroll = Math.Min(max, _scroll + ScrollStep);
             else if (ga == GameAction.UP) _scroll = Math.Max(0, _scroll - ScrollStep);
-            else return;
+            else return false;
             Repaint();
+            return true;
         }
 
         protected internal override void Paint(Graphics g)
         {
-            PaintTicker(g);
-            int y = ContentTop - _scroll;
+            int y = -_scroll;
             foreach (Item item in _items) y += item.PaintAt(g, y, Width);
         }
     }
