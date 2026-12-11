@@ -37,7 +37,7 @@ namespace MicroEmu.Lcdui
         // The image the host shows for this canvas: the last flushed frame.
         internal Image FrontBuffer { get { return _front; } }
 
-        protected Graphics GetGraphics() { return _graphics; }
+        protected internal Graphics GetGraphics() { return _graphics; }
 
         public void FlushGraphics(int x, int y, int width, int height)
         {
