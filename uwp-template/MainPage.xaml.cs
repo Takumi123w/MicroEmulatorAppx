@@ -65,16 +65,42 @@ namespace LumiaApp
 
         private void MainPage_Loaded(object sender, RoutedEventArgs e)
         {
-            _bitmap = new WriteableBitmap(MicroEmu.Lcdui.Displayable.ScreenWidth, MicroEmu.Lcdui.Displayable.ScreenHeight);
-            ScreenImage.Source = _bitmap;
-            Javax.LcduiDisplay.FrameReady += CopyFrameToBitmap;
-            Javax.LcduiDisplay.SetCurrent(new MicroEmu.Lcdui.DemoScreen());
-            RenderScreen();
+            ShowLastCrash();
+            try
+            {
+                _bitmap = new WriteableBitmap(MicroEmu.Lcdui.Displayable.ScreenWidth, MicroEmu.Lcdui.Displayable.ScreenHeight);
+                ScreenImage.Source = _bitmap;
+                Javax.LcduiDisplay.FrameReady += CopyFrameToBitmap;
+                Javax.LcduiDisplay.SetCurrent(new MicroEmu.Lcdui.DemoScreen());
+                RenderScreen();
 
-            _tickTimer = new DispatcherTimer();
-            _tickTimer.Interval = TimeSpan.FromMilliseconds(50);
-            _tickTimer.Tick += TickTimer_Tick;
-            _tickTimer.Start();
+                _tickTimer = new DispatcherTimer();
+                _tickTimer.Interval = TimeSpan.FromMilliseconds(50);
+                _tickTimer.Tick += TickTimer_Tick;
+                _tickTimer.Start();
+            }
+            catch (Exception ex)
+            {
+                TxtJarInfo.Text = "Start-up failed: " + ex;
+            }
+        }
+
+        // A crash from the previous run is saved by App; show it once so the cause is visible.
+        private void ShowLastCrash()
+        {
+            try
+            {
+                string path = Path.Combine(ApplicationData.Current.LocalFolder.Path, App.CrashLogName);
+                if (!File.Exists(path)) return;
+                string text = File.ReadAllText(path);
+                File.Delete(path);
+                if (text.Length > 1500) text = text.Substring(0, 1500);
+                TxtJarInfo.Text = "The app closed unexpectedly last time:\n" + text;
+            }
+            catch (Exception)
+            {
+                // Showing the old crash is best effort.
+            }
         }
 
         private void TickTimer_Tick(object sender, object e)
@@ -269,8 +295,15 @@ namespace LumiaApp
         {
             int code = MapKey(e.Key);
             if (code == 0) return;
-            Javax.LcduiDisplay.KeyReleased(code);
-            RenderScreen();
+            try
+            {
+                Javax.LcduiDisplay.KeyReleased(code);
+                RenderScreen();
+            }
+            catch (Exception ex)
+            {
+                TxtJarInfo.Text += "\nThe MIDlet stopped: " + ex.Message;
+            }
             e.Handled = true;
         }
     }
