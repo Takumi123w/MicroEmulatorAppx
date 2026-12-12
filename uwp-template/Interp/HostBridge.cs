@@ -303,6 +303,7 @@ namespace MicroEmu.Interp
             if (o is JHashtable) return cn == "java/util/Hashtable" || cn == "java/util/Map";
             if (o is JThread) return cn == "java/lang/Thread" || cn == "java/lang/Runnable";
             if (o is JInteger) return cn == "java/lang/Integer" || cn == "java/lang/Number";
+            if (o is JBoxed) return cn == ((JBoxed)o).ClassName || cn == "java/lang/Number";
             if (o is int) return cn == "java/lang/Integer" || cn == "java/lang/Number";
             if (o is long) return cn == "java/lang/Long" || cn == "java/lang/Number";
             if (o is double) return cn == "java/lang/Double" || cn == "java/lang/Number";

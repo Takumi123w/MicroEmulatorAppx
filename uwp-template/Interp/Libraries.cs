@@ -25,6 +25,15 @@ namespace MicroEmu.Interp
         public readonly Dictionary<string, object> Entries = new Dictionary<string, object>();
     }
 
+    // java.lang.Byte and java.lang.Short objects: Kind is "Byte" or "Short", Value is the range-checked number.
+    public sealed class JBoxed
+    {
+        public readonly string Kind;
+        public readonly int Value;
+        public JBoxed(string kind, int v) { Kind = kind; Value = v; }
+        public string ClassName { get { return "java/lang/" + Kind; } }
+    }
+
     public sealed class JInteger
     {
         public int Value;
@@ -94,6 +103,7 @@ namespace MicroEmu.Interp
         {
             if (v == null) return "null";
             if (v is JInteger) return ((JInteger)v).Value.ToString();
+            if (v is JBoxed) return ((JBoxed)v).Value.ToString();
             var jo = v as JObject;
             if (jo != null)
             {
@@ -111,6 +121,10 @@ namespace MicroEmu.Interp
             {
                 case "java/lang/Math.PI": return Math.PI;
                 case "java/lang/Math.E": return Math.E;
+                case "java/lang/Byte.MIN_VALUE": return -128;
+                case "java/lang/Byte.MAX_VALUE": return 127;
+                case "java/lang/Short.MIN_VALUE": return -32768;
+                case "java/lang/Short.MAX_VALUE": return 32767;
                 case "java/lang/Integer.MAX_VALUE": return int.MaxValue;
                 case "java/lang/Integer.MIN_VALUE": return int.MinValue;
                 case "java/lang/Long.MAX_VALUE": return long.MaxValue;
@@ -149,6 +163,10 @@ namespace MicroEmu.Interp
                 }
                 case "java/lang/Integer":
                     return new JInteger(a.Length > 0 ? I(a[0]) : 0);
+                case "java/lang/Byte":
+                    return new JBoxed("Byte", desc == "(Ljava/lang/String;)V" ? RangeCheck("Byte", JavaFormat.ParseInt((string)a[0], 10), -128, 127) : (sbyte)I(a[0]));
+                case "java/lang/Short":
+                    return new JBoxed("Short", desc == "(Ljava/lang/String;)V" ? RangeCheck("Short", JavaFormat.ParseInt((string)a[0], 10), -32768, 32767) : (short)I(a[0]));
                 case "java/lang/Long":
                     return J(a[0]);
                 case "java/lang/Double":
@@ -220,6 +238,8 @@ namespace MicroEmu.Interp
             switch (owner)
             {
                 case "java/lang/Math": return MathCall(name, desc, a, out result);
+                case "java/lang/Byte": return SmallCall("Byte", name, desc, a, out result);
+                case "java/lang/Short": return SmallCall("Short", name, desc, a, out result);
                 case "java/lang/Integer": return IntegerCall(name, desc, a, out result);
                 case "java/lang/Long": return LongCall(name, desc, a, out result);
                 case "java/lang/Double": return DoubleCall(name, desc, a, out result);
@@ -296,6 +316,36 @@ namespace MicroEmu.Interp
         }
 
         private static readonly Random RandomShim = new Random();
+
+        // Byte/Short parsing and range checks, with the JDK message for out-of-range values.
+        private static int RangeCheck(string kind, int v, int min, int max)
+        {
+            if (v < min || v > max) throw new HostJavaException("java/lang/NumberFormatException", "Value out of range. Value:\"" + v + "\" Radix:10");
+            return v;
+        }
+
+        private static bool SmallCall(string kind, string name, string desc, object[] a, out object result)
+        {
+            result = null;
+            int min = kind == "Byte" ? -128 : -32768, max = kind == "Byte" ? 127 : 32767;
+            string cls = "java/lang/" + kind;
+            switch (name + desc)
+            {
+                case "parseByte(Ljava/lang/String;)B":
+                case "parseShort(Ljava/lang/String;)S":
+                    result = RangeCheck(kind, JavaFormat.ParseInt((string)a[0], 10), min, max); return true;
+                case "valueOf(Ljava/lang/String;)Ljava/lang/Byte;":
+                case "valueOf(Ljava/lang/String;)Ljava/lang/Short;":
+                    result = new JBoxed(kind, RangeCheck(kind, JavaFormat.ParseInt((string)a[0], 10), min, max)); return true;
+                case "valueOf(B)Ljava/lang/Byte;":
+                case "valueOf(S)Ljava/lang/Short;":
+                    result = new JBoxed(kind, I(a[0])); return true;
+                case "toString(B)Ljava/lang/String;":
+                case "toString(S)Ljava/lang/String;":
+                    result = I(a[0]).ToString(); return true;
+                default: return false;
+            }
+        }
 
         private static bool IntegerCall(string name, string desc, object[] a, out object result)
         {
@@ -489,6 +539,26 @@ namespace MicroEmu.Interp
                     case "start()V": t.Start(); return true;
                     case "run()V": return true;
                     case "isAlive()Z": result = 0; return true;
+                    default: return false;
+                }
+            }
+            var bx = recv as JBoxed;
+            if (bx != null)
+            {
+                switch (name + desc)
+                {
+                    case "byteValue()B": case "shortValue()S": case "intValue()I": result = bx.Value; return true;
+                    case "longValue()J": result = (long)bx.Value; return true;
+                    case "doubleValue()D": result = (double)bx.Value; return true;
+                    case "floatValue()F": result = (float)bx.Value; return true;
+                    case "toString()Ljava/lang/String;": result = bx.Value.ToString(); return true;
+                    case "hashCode()I": result = bx.Value; return true;
+                    case "equals(Ljava/lang/Object;)Z":
+                        var ob = a[0] as JBoxed;
+                        result = Bool(ob != null && ob.Kind == bx.Kind && ob.Value == bx.Value); return true;
+                    case "compareTo(Ljava/lang/Object;)I":
+                        var cb = a[0] as JBoxed;
+                        result = bx.Value - (cb != null ? cb.Value : 0); return true;
                     default: return false;
                 }
             }
