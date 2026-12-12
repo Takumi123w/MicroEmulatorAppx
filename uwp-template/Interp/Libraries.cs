@@ -225,8 +225,8 @@ namespace MicroEmu.Interp
                 case "abs":
                     switch (d)
                     {
-                        case "I": result = Math.Abs(I(a[0])); break;
-                        case "J": result = Math.Abs(J(a[0])); break;
+                        case "I": result = I(a[0]) < 0 ? unchecked(-I(a[0])) : I(a[0]); break; // Java wraps MIN_VALUE
+                        case "J": result = J(a[0]) < 0 ? unchecked(-J(a[0])) : J(a[0]); break;
                         case "F": result = Math.Abs((float)a[0]); break;
                         case "D": result = Math.Abs(D(a[0])); break;
                         default: return false;
@@ -677,7 +677,7 @@ namespace MicroEmu.Interp
                 case "compareTo(Ljava/lang/String;)I": result = string.CompareOrdinal(s, (string)a[0]); return true;
                 case "compareToIgnoreCase(Ljava/lang/String;)I": result = string.Compare(s, (string)a[0], StringComparison.OrdinalIgnoreCase); return true;
                 case "indexOf(I)I": result = s.IndexOf(C(a[0])); return true;
-                case "indexOf(I,I)I": result = s.IndexOf(C(a[0]), I(a[1])); return true;
+                case "indexOf(II)I": result = s.IndexOf(C(a[0]), I(a[1])); return true;
                 case "indexOf(Ljava/lang/String;)I": result = s.IndexOf((string)a[0], StringComparison.Ordinal); return true;
                 case "indexOf(Ljava/lang/String;I)I": result = s.IndexOf((string)a[0], I(a[1]), StringComparison.Ordinal); return true;
                 case "lastIndexOf(I)I": result = s.LastIndexOf(C(a[0])); return true;

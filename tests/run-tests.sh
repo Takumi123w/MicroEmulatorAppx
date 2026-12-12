@@ -107,7 +107,7 @@ PY
   if diff "$BUILD/corpus-expected.txt" "$BUILD/corpus-actual.txt" > "$BUILD/corpus-diff.txt"; then
     echo "PASS  corpus matches java"
   else
-    echo "FAIL  corpus differs from java (first differences):"; head -60 "$BUILD/corpus-diff.txt"
+    echo "FAIL  corpus differs from java:"; cat "$BUILD/corpus-diff.txt"
     fail=$((fail+1))
   fi
 fi
