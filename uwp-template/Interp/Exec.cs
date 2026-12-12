@@ -72,6 +72,8 @@ namespace MicroEmu.Interp
         {
             var jt = t as JavaThrow;
             if (jt != null) return jt.Obj;
+            // A library member this interpreter does not implement yet: catchable, so a program can continue.
+            if (t is MissingMethodException) return new JThrowable("java/lang/NoSuchMethodError", t.Message);
             if (t is NullReferenceException) return new JThrowable("java/lang/NullPointerException", null);
             if (t is IndexOutOfRangeException) return new JThrowable("java/lang/ArrayIndexOutOfBoundsException", t.Message);
             if (t is DivideByZeroException) return new JThrowable("java/lang/ArithmeticException", "/ by zero");
