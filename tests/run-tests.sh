@@ -105,10 +105,10 @@ PY
   "$ROOT"/tools/build-runtime.sh "$BUILD/rt.jar" >/dev/null
   compile_test 'interp/CorpusTest.cs' && \
     (cd "$CJ" && "$DOTNET_BIN" exec --runtimeconfig "$BUILD/test.runtimeconfig.json" "$BUILD/CorpusTest.dll" corpus.jar "$BUILD/rt.jar") > "$BUILD/corpus-actual.txt" 2>&1
-  if diff "$BUILD/corpus-expected.txt" "$BUILD/corpus-actual.txt" > "$BUILD/corpus-diff.txt"; then
+  if diff -a "$BUILD/corpus-expected.txt" "$BUILD/corpus-actual.txt" > "$BUILD/corpus-diff.txt"; then
     echo "PASS  corpus matches java"
   else
-    echo "FAIL  corpus differs from java:"; cat "$BUILD/corpus-diff.txt"
+    echo "FAIL  corpus differs from java:"; cat -v "$BUILD/corpus-diff.txt"
     fail=$((fail+1))
   fi
 fi
