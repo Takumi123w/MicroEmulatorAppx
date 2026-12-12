@@ -21,7 +21,7 @@ class GCB
             C(Px(d, 10, 20) == unchecked((int)0xFF00FF00), "interpreted getGraphics + flushGraphics reaches the screen");
             C((int)vm.InvokeStatic("GameDemo", "keys", "()I") == 0, "no keys down");
             d.KeyPressed(GameAction.CODE_UP);
-            C((int)vm.InvokeStatic("GameDemo", "keys", "()I") == 1, "interpreted getKeyStates sees UP");
+            C((int)vm.InvokeStatic("GameDemo", "keys", "()I") == (1 << Canvas.UP), "interpreted getKeyStates sees UP");
             d.KeyReleased(GameAction.CODE_UP);
             C((int)vm.InvokeStatic("GameDemo", "keys", "()I") == 0, "key release seen by getKeyStates");
         }

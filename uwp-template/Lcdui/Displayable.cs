@@ -92,9 +92,9 @@ namespace MicroEmu.Lcdui
             _listener = listener;
         }
 
-        internal IList<Command> Commands { get { return _commands; } }
+        public IList<Command> Commands { get { return _commands; } }
 
-        internal ICommandListener CommandListener { get { return _listener; } }
+        public ICommandListener CommandListener { get { return _listener; } }
 
         // Copies the commands sorted by priority (lower value first). Ties keep the order they were
         // added in, as a stable sort does.

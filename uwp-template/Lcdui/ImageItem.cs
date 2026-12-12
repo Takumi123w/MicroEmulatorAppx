@@ -9,12 +9,6 @@ namespace MicroEmu.Lcdui
         public const int PLAIN = StringItem.PLAIN;
         public const int HYPERLINK = StringItem.HYPERLINK;
         public const int BUTTON = StringItem.BUTTON;
-        public const int LAYOUT_DEFAULT = Item.LAYOUT_DEFAULT;
-        public const int LAYOUT_LEFT = Item.LAYOUT_LEFT;
-        public const int LAYOUT_RIGHT = Item.LAYOUT_RIGHT;
-        public const int LAYOUT_CENTER = Item.LAYOUT_CENTER;
-        public const int LAYOUT_NEWLINE_BEFORE = Item.LAYOUT_NEWLINE_BEFORE;
-        public const int LAYOUT_NEWLINE_AFTER = Item.LAYOUT_NEWLINE_AFTER;
 
         private Image _image;
         private string _altText;
