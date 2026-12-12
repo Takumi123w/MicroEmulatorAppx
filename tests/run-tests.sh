@@ -101,8 +101,9 @@ with zipfile.ZipFile(b + '/corpus.jar', 'w') as z:
     for f in glob.glob(b + '/classes/*.class'): z.write(f, os.path.basename(f))
 PY
   java -cp "$CJ/classes" CorpusMain > "$BUILD/corpus-expected.txt" 2>/dev/null
+  "$ROOT"/tools/build-runtime.sh "$BUILD/rt.jar" >/dev/null
   compile_test 'interp/CorpusTest.cs' && \
-    (cd "$CJ" && "$DOTNET_BIN" exec --runtimeconfig "$BUILD/test.runtimeconfig.json" "$BUILD/CorpusTest.dll" corpus.jar) > "$BUILD/corpus-actual.txt" 2>&1
+    (cd "$CJ" && "$DOTNET_BIN" exec --runtimeconfig "$BUILD/test.runtimeconfig.json" "$BUILD/CorpusTest.dll" corpus.jar "$BUILD/rt.jar") > "$BUILD/corpus-actual.txt" 2>&1
   if diff "$BUILD/corpus-expected.txt" "$BUILD/corpus-actual.txt" > "$BUILD/corpus-diff.txt"; then
     echo "PASS  corpus matches java"
   else

@@ -50,9 +50,14 @@ namespace MicroEmu.Interp
         public readonly ClassTable Classes;
         private static readonly JMethod NoMethod = new JMethod();
 
+        // The most recently created VM. Library code that must call back into interpreted code
+        // (String.valueOf on an object, for example) uses it; the runtime runs one VM at a time.
+        public static Vm Current;
+
         public Vm(ClassTable classes)
         {
             Classes = classes;
+            Current = this;
         }
 
         // ---------- entry points ----------

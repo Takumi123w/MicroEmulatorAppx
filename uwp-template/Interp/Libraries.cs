@@ -80,11 +80,19 @@ namespace MicroEmu.Interp
         private static char C(object v) { return (char)I(v); }
         private static int Bool(bool b) { return b ? 1 : 0; }
 
+        // String.valueOf(Object): interpreted objects answer through their own toString().
         private static string Str(object v)
         {
+            if (v == null) return "null";
             var jo = v as JObject;
-            if (jo != null) return jo.Cls.Name.Replace('/', '.');
-            return v == null ? "null" : v.ToString();
+            if (jo != null)
+            {
+                var s = Vm.Current.InvokeVirtualInternal(182, jo, "java/lang/Object", "toString", "()Ljava/lang/String;", new object[0]) as string;
+                return s ?? "null";
+            }
+            if (v is double) return JavaFormat.Double((double)v);
+            if (v is float) return JavaFormat.Float((float)v);
+            return v.ToString();
         }
 
         public static object GetStaticField(string owner, string name)
@@ -296,7 +304,7 @@ namespace MicroEmu.Interp
             {
                 case "parseDouble(Ljava/lang/String;)D": result = double.Parse((string)a[0]); return true;
                 case "valueOf(D)Ljava/lang/Double;": result = D(a[0]); return true;
-                case "toString(D)Ljava/lang/String;": result = D(a[0]).ToString(); return true;
+                case "toString(D)Ljava/lang/String;": result = JavaFormat.Double(D(a[0])); return true;
                 case "isNaN(D)Z": result = Bool(double.IsNaN(D(a[0]))); return true;
                 default: return false;
             }
@@ -309,7 +317,7 @@ namespace MicroEmu.Interp
             {
                 case "parseFloat(Ljava/lang/String;)F": result = float.Parse((string)a[0]); return true;
                 case "valueOf(F)Ljava/lang/Float;": result = (float)D(a[0]); return true;
-                case "toString(F)Ljava/lang/String;": result = ((float)D(a[0])).ToString(); return true;
+                case "toString(F)Ljava/lang/String;": result = JavaFormat.Float((float)D(a[0])); return true;
                 case "isNaN(F)Z": result = Bool(float.IsNaN((float)D(a[0]))); return true;
                 default: return false;
             }

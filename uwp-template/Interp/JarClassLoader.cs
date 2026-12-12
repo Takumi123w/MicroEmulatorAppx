@@ -37,6 +37,10 @@ namespace MicroEmu.Interp
 
     public static class JarClassLoader
     {
+        // Supplies rt.jar, the CLDC runtime written in Java (uwp-template/Runtime). Every loaded jar gets
+        // these classes unless it defines the same name. Returns null when no runtime is available.
+        public static Func<Stream> RuntimeProvider;
+
         // Image.createImage(String) resolves resources through this delegate.
         public static Func<string, byte[]> ResourceLoader(byte[] jarData)
         {
@@ -62,6 +66,20 @@ namespace MicroEmu.Interp
         public static ClassTable Load(Stream jarStream)
         {
             var table = new ClassTable();
+            if (RuntimeProvider != null)
+            {
+                using (var rt = RuntimeProvider())
+                {
+                    if (rt != null) AddClasses(table, rt);
+                }
+            }
+            AddClasses(table, jarStream);
+            table.ResolveSupers();
+            return table;
+        }
+
+        private static void AddClasses(ClassTable table, Stream jarStream)
+        {
             using (var zip = new ZipArchive(jarStream, ZipArchiveMode.Read, false))
             {
                 foreach (var entry in zip.Entries)
@@ -77,8 +95,6 @@ namespace MicroEmu.Interp
                     table.Add(ClassParser.Parse(bytes));
                 }
             }
-            table.ResolveSupers();
-            return table;
         }
     }
 }

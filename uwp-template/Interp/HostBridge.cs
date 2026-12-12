@@ -153,6 +153,16 @@ namespace MicroEmu.Interp
                 jo.Fields.TryGetValue("detailMessage", out msg);
                 return msg;
             }
+            // java.lang.Object's own methods, for classes that do not override them.
+            switch (name + desc)
+            {
+                case "toString()Ljava/lang/String;":
+                    return jo.Cls.Name.Replace('/', '.') + "@" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(jo).ToString("x");
+                case "hashCode()I":
+                    return System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(jo);
+                case "equals(Ljava/lang/Object;)Z":
+                    return ReferenceEquals(jo, args[0]) ? 1 : 0;
+            }
             throw new MissingMethodException(owner + "." + name + desc + " on " + jo.Cls.Name);
         }
 
@@ -167,7 +177,7 @@ namespace MicroEmu.Interp
                     case "length()I": return s.Length;
                     case "charAt(I)C": return (int)s[(int)args[0]];
                     case "equals(Ljava/lang/Object;)Z": return (args[0] is string && (string)args[0] == s) ? 1 : 0;
-                    case "hashCode()I": return s.GetHashCode();
+                    case "hashCode()I": return JavaFormat.StringHash(s);
                     case "toString()Ljava/lang/String;": return s;
                     case "toCharArray()[C": return s.ToCharArray();
                 }

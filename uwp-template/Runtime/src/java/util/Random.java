@@ -1,0 +1,53 @@
+package java.util;
+
+// CLDC Random: the same 48-bit linear congruential generator as the JDK, so seeded sequences match.
+public class Random {
+    private static final long multiplier = 0x5DEECE66DL;
+    private static final long addend = 0xBL;
+    private static final long mask = (1L << 48) - 1;
+    private static long seedUniquifier = 8682522807148012L;
+
+    private long seed;
+
+    public Random() {
+        this(nextSeedUniquifier() ^ System.currentTimeMillis());
+    }
+
+    public Random(long seed) {
+        setSeed(seed);
+    }
+
+    private static long nextSeedUniquifier() {
+        seedUniquifier = seedUniquifier * 1181783497276652981L;
+        return seedUniquifier;
+    }
+
+    public void setSeed(long seed) {
+        this.seed = (seed ^ multiplier) & mask;
+    }
+
+    protected int next(int bits) {
+        seed = (seed * multiplier + addend) & mask;
+        return (int) (seed >>> (48 - bits));
+    }
+
+    public int nextInt() {
+        return next(32);
+    }
+
+    public long nextLong() {
+        return ((long) next(32) << 32) + next(32);
+    }
+
+    public boolean nextBoolean() {
+        return next(1) != 0;
+    }
+
+    public float nextFloat() {
+        return next(24) / ((float) (1 << 24));
+    }
+
+    public double nextDouble() {
+        return (((long) next(26) << 27) + next(27)) * 1.1102230246251565E-16;
+    }
+}

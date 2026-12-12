@@ -26,6 +26,9 @@ namespace LumiaApp
         public MainPage()
         {
             this.InitializeComponent();
+            // The CLDC runtime written in Java (java.util, java.io, StringBuffer) ships as an embedded jar.
+            JarClassLoader.RuntimeProvider = () => System.Reflection.IntrospectionExtensions
+                .GetTypeInfo(typeof(MainPage)).Assembly.GetManifestResourceStream("MicroEmu.rt.jar");
             this.Loaded += MainPage_Loaded;
             this.KeyDown += Page_KeyDown;
             this.KeyUp += Page_KeyUp;
