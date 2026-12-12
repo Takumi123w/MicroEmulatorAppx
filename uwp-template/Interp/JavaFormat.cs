@@ -6,8 +6,69 @@ using System.Globalization;
 
 namespace MicroEmu.Interp
 {
+    // A library error that interpreted code can catch: the exception class is a Java name.
+    public sealed class HostJavaException : Exception
+    {
+        public readonly string ClassName;
+
+        public HostJavaException(string className, string message) : base(message)
+        {
+            ClassName = className;
+        }
+    }
+
     public static class JavaFormat
     {
+        // Integer.parseInt / Long.parseLong: optional single sign, digits in the radix, no spaces, no overflow.
+        public static int ParseInt(string s, int radix)
+        {
+            return (int)ParseIntegral(s, radix, int.MinValue, int.MaxValue);
+        }
+
+        public static long ParseLong(string s, int radix)
+        {
+            return ParseIntegral(s, radix, long.MinValue, long.MaxValue);
+        }
+
+        private static long ParseIntegral(string s, int radix, long min, long max)
+        {
+            if (s == null) throw NumberFormat("null");
+            if (radix < 2 || radix > 36) throw NumberFormat("radix " + radix + " out of range");
+            string shown = "For input string: \"" + s + "\"";
+            int i = 0;
+            bool neg = false;
+            if (s.Length > 0 && (s[0] == '-' || s[0] == '+'))
+            {
+                neg = s[0] == '-';
+                i = 1;
+            }
+            if (i >= s.Length) throw NumberFormat(shown);
+            decimal acc = 0;
+            for (; i < s.Length; i++)
+            {
+                int d = DigitValue(s[i]);
+                if (d < 0 || d >= radix) throw NumberFormat(shown);
+                acc = acc * radix + d;
+                if (acc > 1e20m) throw NumberFormat(shown);
+            }
+            if (neg) acc = -acc;
+            if (acc < min || acc > max) throw NumberFormat(shown);
+            return (long)acc;
+        }
+
+        private static int DigitValue(char c)
+        {
+            if (c >= '0' && c <= '9') return c - '0';
+            if (c >= 'a' && c <= 'z') return c - 'a' + 10;
+            if (c >= 'A' && c <= 'Z') return c - 'A' + 10;
+            return -1;
+        }
+
+        private static HostJavaException NumberFormat(string message)
+        {
+            return new HostJavaException("java/lang/NumberFormatException", message);
+        }
+
         public static string Double(double d)
         {
             if (double.IsNaN(d)) return "NaN";

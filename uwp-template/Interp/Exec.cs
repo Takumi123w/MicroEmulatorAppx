@@ -76,6 +76,8 @@ namespace MicroEmu.Interp
             if (t is IndexOutOfRangeException) return new JThrowable("java/lang/ArrayIndexOutOfBoundsException", t.Message);
             if (t is DivideByZeroException) return new JThrowable("java/lang/ArithmeticException", "/ by zero");
             if (t is InvalidCastException) return new JThrowable("java/lang/ClassCastException", t.Message);
+            var hj = t as HostJavaException;
+            if (hj != null) return new JThrowable(hj.ClassName, hj.Message);
             return null;
         }
 

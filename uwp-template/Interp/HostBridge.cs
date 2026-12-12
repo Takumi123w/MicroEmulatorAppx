@@ -31,6 +31,7 @@ namespace MicroEmu.Interp
             { "java/lang/IllegalArgumentException", "java/lang/RuntimeException" },
             { "java/lang/IllegalStateException", "java/lang/RuntimeException" },
             { "java/lang/UnsupportedOperationException", "java/lang/RuntimeException" },
+            { "java/lang/NumberFormatException", "java/lang/IllegalArgumentException" },
         };
 
         // javax.microedition superclasses that interpreted code extends or tests against.

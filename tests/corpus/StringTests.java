@@ -47,6 +47,17 @@ public class StringTests {
         }
         out.append(' ');
 
+        // Parsing edge cases: signs, whitespace, overflow and radix limits.
+        String[] inputs = { "+7", "-0", " 5", "5 ", "2147483647", "2147483648", "-2147483648", "", "-", "0x1F" };
+        for (int i = 0; i < inputs.length; i++) {
+            try {
+                out.append(Integer.parseInt(inputs[i])).append(' ');
+            } catch (NumberFormatException e) {
+                out.append("NFE ");
+            }
+        }
+        out.append(Long.parseLong("-9223372036854775808")).append(' ').append(Integer.parseInt("zz", 36)).append('\n');
+
         // Character helpers.
         out.append(Character.isDigit('7')).append(Character.isLetter('x')).append(Character.isWhitespace(' '))
            .append(Character.isUpperCase('a')).append(Character.isLowerCase('a')).append(' ')

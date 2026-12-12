@@ -274,8 +274,9 @@ namespace MicroEmu.Interp
             result = null;
             switch (name + desc)
             {
-                case "parseInt(Ljava/lang/String;)I": result = int.Parse((string)a[0]); return true;
-                case "parseInt(Ljava/lang/String;I)I": result = Convert.ToInt32((string)a[0], I(a[1])); return true;
+                case "parseInt(Ljava/lang/String;)I": result = JavaFormat.ParseInt((string)a[0], 10); return true;
+                case "parseInt(Ljava/lang/String;I)I": result = JavaFormat.ParseInt((string)a[0], I(a[1])); return true;
+                case "valueOf(Ljava/lang/String;)Ljava/lang/Integer;": result = new JInteger(JavaFormat.ParseInt((string)a[0], 10)); return true;
                 case "valueOf(I)Ljava/lang/Integer;": result = new JInteger(I(a[0])); return true;
                 case "toString(I)Ljava/lang/String;": result = I(a[0]).ToString(); return true;
                 case "toString(II)Ljava/lang/String;": result = Convert.ToString(I(a[0]), I(a[1])); return true;
@@ -291,7 +292,7 @@ namespace MicroEmu.Interp
             result = null;
             switch (name + desc)
             {
-                case "parseLong(Ljava/lang/String;)J": result = long.Parse((string)a[0]); return true;
+                case "parseLong(Ljava/lang/String;)J": result = JavaFormat.ParseLong((string)a[0], 10); return true;
                 case "valueOf(J)Ljava/lang/Long;": result = J(a[0]); return true;
                 case "toString(J)Ljava/lang/String;": result = J(a[0]).ToString(); return true;
                 default: return false;
