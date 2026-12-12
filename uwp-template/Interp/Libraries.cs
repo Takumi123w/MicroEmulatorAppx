@@ -421,6 +421,9 @@ namespace MicroEmu.Interp
                 case "valueOf(Ljava/lang/Object;)Ljava/lang/String;": result = Str(a[0]); return true;
                 case "valueOf(Ljava/lang/String;)Ljava/lang/String;": result = (string)a[0] ?? "null"; return true;
                 case "valueOf([C)Ljava/lang/String;": result = new string((char[])a[0]); return true;
+                case "valueOf([CII)Ljava/lang/String;": result = new string((char[])a[0], I(a[1]), I(a[2])); return true;
+                case "valueOf(D)Ljava/lang/String;": result = JavaFormat.Double(D(a[0])); return true;
+                case "valueOf(F)Ljava/lang/String;": result = JavaFormat.Float((float)D(a[0])); return true;
                 case "valueOf(I)Ljava/lang/String;": result = I(a[0]).ToString(); return true;
                 case "valueOf(J)Ljava/lang/String;": result = J(a[0]).ToString(); return true;
                 case "valueOf(C)Ljava/lang/String;": result = C(a[0]).ToString(); return true;
