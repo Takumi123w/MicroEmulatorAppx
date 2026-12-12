@@ -14,7 +14,7 @@ namespace MicroEmu.Lcdui
         void DrawChar(int[] buffer, int bufferWidth, int bufferHeight, Font font, char ch, int x, int y, int argb, int clipX, int clipY, int clipW, int clipH);
     }
 
-    // Fallback renderer: fixed cells sized from the font metrics. Text layout is correct but
+    // Default renderer: fixed cells sized from the font metrics. Text layout is correct but
     // glyphs are drawn as solid blocks until a real glyph renderer is supplied.
     public class BlockFontRenderer : IFontRenderer
     {
@@ -74,7 +74,7 @@ namespace MicroEmu.Lcdui
         public const int FONT_STATIC_TEXT = 0;
         public const int FONT_INPUT_TEXT = 1;
 
-        public static IFontRenderer Renderer = new GlyphFontRenderer();
+        public static IFontRenderer Renderer = new BlockFontRenderer();
 
         private static readonly Font DefaultFontInstance = new Font(FACE_SYSTEM, STYLE_PLAIN, SIZE_MEDIUM);
         private static readonly Font[] FontsBySpecifier = { DefaultFontInstance, DefaultFontInstance };
