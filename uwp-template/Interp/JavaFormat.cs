@@ -138,6 +138,25 @@ namespace MicroEmu.Interp
             return sb.ToString();
         }
 
+        // String.compareTo: the first differing char's difference, else the length difference.
+        public static int CompareTo(string a, string b)
+        {
+            int n = Math.Min(a.Length, b.Length);
+            for (int i = 0; i < n; i++)
+            {
+                if (a[i] != b[i]) return a[i] - b[i];
+            }
+            return a.Length - b.Length;
+        }
+
+        // compareToIgnoreCase folds each char to upper case, then lower case, as the JDK does.
+        public static string FoldCase(string s)
+        {
+            var sb = new System.Text.StringBuilder(s.Length);
+            foreach (char c in s) sb.Append(char.ToLowerInvariant(char.ToUpperInvariant(c)));
+            return sb.ToString();
+        }
+
         // java.lang.String.hashCode: s[0]*31^(n-1) + ... + s[n-1], in 32-bit wrapping arithmetic.
         public static int StringHash(string s)
         {

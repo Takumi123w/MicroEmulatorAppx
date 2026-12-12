@@ -163,14 +163,25 @@ namespace MicroEmu.Interp
             }
         }
 
+        // new String(...) constructors: char arrays with optional offset and count, byte arrays decoded as UTF-8.
         private static string NewString(object[] a, string desc)
         {
             if (a.Length == 0) return "";
-            var bytes = a[0] as byte[];
-            if (bytes != null)
-                return new UTF8Encoding(false, true).GetString(bytes);
             var chars = a[0] as char[];
-            if (chars != null) return new string(chars);
+            var bytes = a[0] as byte[];
+            if (chars != null)
+            {
+                int off = a.Length >= 3 ? I(a[1]) : 0;
+                int count = a.Length >= 3 ? I(a[2]) : chars.Length;
+                if (off < 0 || count < 0 || off > chars.Length - count) throw new HostJavaException("java/lang/StringIndexOutOfBoundsException", "offset " + off + ", count " + count);
+                return new string(chars, off, count);
+            }
+            if (bytes != null)
+            {
+                int off = a.Length >= 3 ? I(a[1]) : 0;
+                int count = a.Length >= 3 ? I(a[2]) : bytes.Length;
+                return new UTF8Encoding(false, false).GetString(bytes, off, count);
+            }
             if (a[0] is string) return (string)a[0];
             return Str(a[0]);
         }
@@ -338,8 +349,18 @@ namespace MicroEmu.Interp
                 case "isLowerCase": result = Bool(char.IsLower(ch)); return true;
                 case "toUpperCase": result = (int)char.ToUpperInvariant(ch); return true;
                 case "toLowerCase": result = (int)char.ToLowerInvariant(ch); return true;
-                case "digit": result = ch >= '0' && ch <= '9' ? ch - '0' : -1; return true;
-                case "forDigit": result = (int)(I(a[0]) < 10 ? '0' + I(a[0]) : 'a' + I(a[0]) - 10); return true;
+                case "digit":
+                    {
+                        int v = ch >= '0' && ch <= '9' ? ch - '0' : (ch >= 'a' && ch <= 'z') ? ch - 'a' + 10 : (ch >= 'A' && ch <= 'Z') ? ch - 'A' + 10 : -1;
+                        result = v >= 0 && v < I(a[1]) ? v : -1;
+                        return true;
+                    }
+                case "forDigit":
+                    {
+                        int d = I(a[0]), radix = I(a[1]);
+                        result = d < 0 || d >= radix || radix < 2 || radix > 36 ? 0 : (d < 10 ? '0' + d : 'a' + d - 10);
+                        return true;
+                    }
                 default: return false;
             }
         }
@@ -679,8 +700,8 @@ namespace MicroEmu.Interp
             switch (name + desc)
             {
                 case "equalsIgnoreCase(Ljava/lang/String;)Z": result = Bool(s.Equals((string)a[0], StringComparison.OrdinalIgnoreCase)); return true;
-                case "compareTo(Ljava/lang/String;)I": result = string.CompareOrdinal(s, (string)a[0]); return true;
-                case "compareToIgnoreCase(Ljava/lang/String;)I": result = string.Compare(s, (string)a[0], StringComparison.OrdinalIgnoreCase); return true;
+                case "compareTo(Ljava/lang/String;)I": result = JavaFormat.CompareTo(s, (string)a[0]); return true;
+                case "compareToIgnoreCase(Ljava/lang/String;)I": result = JavaFormat.CompareTo(JavaFormat.FoldCase(s), JavaFormat.FoldCase((string)a[0])); return true;
                 case "indexOf(I)I": result = s.IndexOf(C(a[0])); return true;
                 case "indexOf(II)I": result = s.IndexOf(C(a[0]), I(a[1])); return true;
                 case "indexOf(Ljava/lang/String;)I": result = s.IndexOf((string)a[0], StringComparison.Ordinal); return true;
