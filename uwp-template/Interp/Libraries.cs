@@ -351,6 +351,24 @@ namespace MicroEmu.Interp
             }
         }
 
+        // Integer.toString(v, radix): signed digits in any radix 2..36 (anything else means 10, as in Java).
+        internal static string Radix(long v, int radix)
+        {
+            if (radix < 2 || radix > 36) radix = 10;
+            if (v == 0) return "0";
+            bool neg = v < 0;
+            var sb = new System.Text.StringBuilder();
+            ulong u = neg ? (ulong)(-(v + 1)) + 1UL : (ulong)v;
+            while (u > 0)
+            {
+                int d = (int)(u % (ulong)radix);
+                sb.Insert(0, (char)(d < 10 ? '0' + d : 'a' + d - 10));
+                u /= (ulong)radix;
+            }
+            if (neg) sb.Insert(0, '-');
+            return sb.ToString();
+        }
+
         private static bool IntegerCall(string name, string desc, object[] a, out object result)
         {
             result = null;
@@ -361,7 +379,7 @@ namespace MicroEmu.Interp
                 case "valueOf(Ljava/lang/String;)Ljava/lang/Integer;": result = new JInteger(JavaFormat.ParseInt((string)a[0], 10)); return true;
                 case "valueOf(I)Ljava/lang/Integer;": result = new JInteger(I(a[0])); return true;
                 case "toString(I)Ljava/lang/String;": result = I(a[0]).ToString(); return true;
-                case "toString(II)Ljava/lang/String;": result = Convert.ToString(I(a[0]), I(a[1])); return true;
+                case "toString(II)Ljava/lang/String;": result = Radix(I(a[0]), I(a[1])); return true;
                 case "toBinaryString(I)Ljava/lang/String;": result = Convert.ToString(I(a[0]), 2); return true;
                 case "toHexString(I)Ljava/lang/String;": result = Convert.ToString(I(a[0]), 16); return true;
                 case "toOctalString(I)Ljava/lang/String;": result = Convert.ToString(I(a[0]), 8); return true;
