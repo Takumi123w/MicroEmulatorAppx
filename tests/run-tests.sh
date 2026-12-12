@@ -78,16 +78,16 @@ fi
 for t in LcduiSmokeTest DemoScreenTest LcduiTextTest JarReaderTest ImageTest GameCanvasTest ShapesTest WidgetsTest ItemsTest; do
   run_test "$BUILD" "lcdui/$t.cs"
 done
-if [ -f "$BUILD/fixtures/interp/hello.jar" ]; then
-  run_test "$BUILD/fixtures/interp" 'interp/ClassParserTest.cs'
-  run_test "$BUILD/fixtures/interp" 'interp/DiffTest.cs'
-  run_test "$BUILD/fixtures/interp" 'interp/LibraryTest.cs'
+if [ -f "$BUILD/java/fixtures/interp/hello.jar" ]; then
+  run_test "$BUILD/java/fixtures/interp" 'interp/ClassParserTest.cs'
+  run_test "$BUILD/java/fixtures/interp" 'interp/DiffTest.cs'
+  run_test "$BUILD/java/fixtures/interp" 'interp/LibraryTest.cs'
   # Differential checks: the C# interpreter must print exactly what java prints.
   java -cp "$BUILD/java/classes" Prog > "$BUILD/expected.txt" 2>/dev/null
-  (cd "$BUILD/fixtures/interp" && "$DOTNET_BIN" exec --runtimeconfig "$BUILD/test.runtimeconfig.json" "$BUILD/DiffTest.dll") > "$BUILD/actual.txt" 2>/dev/null
+  (cd "$BUILD/java/fixtures/interp" && "$DOTNET_BIN" exec --runtimeconfig "$BUILD/test.runtimeconfig.json" "$BUILD/DiffTest.dll") > "$BUILD/actual.txt" 2>/dev/null
   if diff -q "$BUILD/expected.txt" "$BUILD/actual.txt" >/dev/null; then echo "PASS  interp DiffTest matches java"; else echo "FAIL  interp DiffTest differs"; fail=$((fail+1)); fi
   java -cp "$BUILD/java/classes" LibraryProg > "$BUILD/expected-lib.txt" 2>/dev/null
-  (cd "$BUILD/fixtures/interp" && "$DOTNET_BIN" exec --runtimeconfig "$BUILD/test.runtimeconfig.json" "$BUILD/LibraryTest.dll") > "$BUILD/actual-lib.txt" 2>/dev/null
+  (cd "$BUILD/java/fixtures/interp" && "$DOTNET_BIN" exec --runtimeconfig "$BUILD/test.runtimeconfig.json" "$BUILD/LibraryTest.dll") > "$BUILD/actual-lib.txt" 2>/dev/null
   if diff -q "$BUILD/expected-lib.txt" "$BUILD/actual-lib.txt" >/dev/null; then echo "PASS  interp LibraryTest matches java"; else echo "FAIL  interp LibraryTest differs: $(cat "$BUILD/actual-lib.txt")"; fail=$((fail+1)); fi
 fi
 # Corpus: realistic CLDC-style programs. The JVM output is the expected output.
@@ -113,9 +113,9 @@ PY
   fi
 fi
 
-if [ -f "$BUILD/fixtures/midlet/game/demo.jar" ]; then
+if [ -f "$BUILD/java/fixtures/midlet/game/demo.jar" ]; then
   for t in MidletBridgeTest GameCanvasBridgeTest WidgetsVmBridgeTest RmsTest ItemsBridgeTest; do
-    run_test "$BUILD/fixtures/midlet" "midlet/$t.cs"
+    run_test "$BUILD/java/fixtures/midlet" "midlet/$t.cs"
   done
 fi
 
