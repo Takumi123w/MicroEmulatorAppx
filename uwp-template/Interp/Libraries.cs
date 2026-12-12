@@ -156,7 +156,7 @@ namespace MicroEmu.Interp
                 case "java/lang/Float":
                     return (float)D(a[0]);
                 case "java/lang/Boolean":
-                    return Bool(Z(a[0]));
+                    return Bool(BoolArg(a[0]));
                 case "java/lang/Thread":
                 {
                     var t = new JThread(vm);
@@ -206,6 +206,14 @@ namespace MicroEmu.Interp
             }
         }
 
+        // Boolean(boolean) takes an int here; Boolean(String) is true only for "true", ignoring case.
+        private static bool BoolArg(object o)
+        {
+            var s = o as string;
+            if (s != null || o == null && false) return s != null && s.ToLowerInvariant() == "true";
+            return Z(o);
+        }
+
         public static bool TryInvokeStatic(string owner, string name, string desc, object[] a, out object result)
         {
             result = null;
@@ -217,7 +225,7 @@ namespace MicroEmu.Interp
                 case "java/lang/Double": return DoubleCall(name, desc, a, out result);
                 case "java/lang/Float": return FloatCall(name, desc, a, out result);
                 case "java/lang/Boolean":
-                    if (name == "valueOf" && desc == "(Z)Ljava/lang/Boolean;") { result = Bool(Z(a[0])); return true; }
+                    if (name == "valueOf" && (desc == "(Z)Ljava/lang/Boolean;" || desc == "(Ljava/lang/String;)Ljava/lang/Boolean;")) { result = Bool(BoolArg(a[0])); return true; }
                     if (name == "parseBoolean" && desc == "(Ljava/lang/String;)Z") { result = Bool(a[0] != null && ((string)a[0]).ToLowerInvariant() == "true"); return true; }
                     if (name == "toString" && desc == "(Z)Ljava/lang/String;") { result = Z(a[0]) ? "true" : "false"; return true; }
                     return false;
