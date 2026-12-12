@@ -89,6 +89,28 @@ if [ -f "$BUILD/fixtures/interp/hello.jar" ]; then
   (cd "$BUILD/fixtures/interp" && "$DOTNET_BIN" exec --runtimeconfig "$BUILD/test.runtimeconfig.json" "$BUILD/LibraryTest.dll") > "$BUILD/actual-lib.txt" 2>/dev/null
   if diff -q "$BUILD/expected-lib.txt" "$BUILD/actual-lib.txt" >/dev/null; then echo "PASS  interp LibraryTest matches java"; else echo "FAIL  interp LibraryTest differs: $(cat "$BUILD/actual-lib.txt")"; fail=$((fail+1)); fi
 fi
+# Corpus: realistic CLDC-style programs. The JVM output is the expected output.
+if command -v javac >/dev/null && command -v java >/dev/null; then
+  CJ="$BUILD/corpus"
+  rm -rf "$CJ" && mkdir -p "$CJ/classes"
+  javac -source 8 -target 8 -nowarn -d "$CJ/classes" "$ROOT"/tests/corpus/*.java
+  python3 - "$CJ" <<'PY'
+import glob, os, sys, zipfile
+b = sys.argv[1]
+with zipfile.ZipFile(b + '/corpus.jar', 'w') as z:
+    for f in glob.glob(b + '/classes/*.class'): z.write(f, os.path.basename(f))
+PY
+  java -cp "$CJ/classes" CorpusMain > "$BUILD/corpus-expected.txt" 2>/dev/null
+  compile_test 'interp/CorpusTest.cs' && \
+    (cd "$CJ" && "$DOTNET_BIN" exec --runtimeconfig "$BUILD/test.runtimeconfig.json" "$BUILD/CorpusTest.dll" corpus.jar) > "$BUILD/corpus-actual.txt" 2>&1
+  if diff "$BUILD/corpus-expected.txt" "$BUILD/corpus-actual.txt" > "$BUILD/corpus-diff.txt"; then
+    echo "PASS  corpus matches java"
+  else
+    echo "FAIL  corpus differs from java (first differences):"; head -60 "$BUILD/corpus-diff.txt"
+    fail=$((fail+1))
+  fi
+fi
+
 if [ -f "$BUILD/fixtures/midlet/game/demo.jar" ]; then
   for t in MidletBridgeTest GameCanvasBridgeTest WidgetsVmBridgeTest RmsTest; do
     run_test "$BUILD/fixtures/midlet" "midlet/$t.cs"
