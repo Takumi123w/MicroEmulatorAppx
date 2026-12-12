@@ -35,6 +35,15 @@ namespace MicroEmu.Interp
             { "java/lang/IllegalStateException", "java/lang/RuntimeException" },
             { "java/lang/UnsupportedOperationException", "java/lang/RuntimeException" },
             { "java/lang/NumberFormatException", "java/lang/IllegalArgumentException" },
+            { "java/lang/StringIndexOutOfBoundsException", "java/lang/IndexOutOfBoundsException" },
+            { "java/lang/ArrayStoreException", "java/lang/RuntimeException" },
+            { "java/lang/IllegalMonitorStateException", "java/lang/RuntimeException" },
+            { "java/lang/SecurityException", "java/lang/RuntimeException" },
+            { "java/lang/InterruptedException", "java/lang/Exception" },
+            { "java/lang/ClassNotFoundException", "java/lang/Exception" },
+            { "java/lang/VirtualMachineError", "java/lang/Error" },
+            { "java/lang/OutOfMemoryError", "java/lang/VirtualMachineError" },
+            { "java/lang/StackOverflowError", "java/lang/VirtualMachineError" },
         };
 
         // javax.microedition superclasses that interpreted code extends or tests against.
