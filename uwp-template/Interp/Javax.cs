@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using MicroEmu.Lcdui;
+using MicroEmu.Lcdui.Game;
 
 namespace MicroEmu.Interp
 {
@@ -115,15 +116,15 @@ namespace MicroEmu.Interp
             { "javax/microedition/lcdui/Font.STYLE_BOLD", 1 },
             { "javax/microedition/lcdui/Font.FACE_SYSTEM", 0 },
             { "javax/microedition/lcdui/Font.SIZE_MEDIUM", 0 },
-            { "javax/microedition/lcdui/game/GameCanvas.UP", 1 << Canvas.UP },
-            { "javax/microedition/lcdui/game/GameCanvas.DOWN", 1 << Canvas.DOWN },
-            { "javax/microedition/lcdui/game/GameCanvas.LEFT", 1 << Canvas.LEFT },
-            { "javax/microedition/lcdui/game/GameCanvas.RIGHT", 1 << Canvas.RIGHT },
-            { "javax/microedition/lcdui/game/GameCanvas.FIRE", 1 << Canvas.FIRE },
-            { "javax/microedition/lcdui/game/GameCanvas.GAME_A", 1 << Canvas.GAME_A },
-            { "javax/microedition/lcdui/game/GameCanvas.GAME_B", 1 << Canvas.GAME_B },
-            { "javax/microedition/lcdui/game/GameCanvas.GAME_C", 1 << Canvas.GAME_C },
-            { "javax/microedition/lcdui/game/GameCanvas.GAME_D", 1 << Canvas.GAME_D },
+            { "javax/microedition/lcdui/game/GameCanvas.UP_PRESSED", 1 << Canvas.UP },
+            { "javax/microedition/lcdui/game/GameCanvas.DOWN_PRESSED", 1 << Canvas.DOWN },
+            { "javax/microedition/lcdui/game/GameCanvas.LEFT_PRESSED", 1 << Canvas.LEFT },
+            { "javax/microedition/lcdui/game/GameCanvas.RIGHT_PRESSED", 1 << Canvas.RIGHT },
+            { "javax/microedition/lcdui/game/GameCanvas.FIRE_PRESSED", 1 << Canvas.FIRE },
+            { "javax/microedition/lcdui/game/GameCanvas.GAME_A_PRESSED", 1 << Canvas.GAME_A },
+            { "javax/microedition/lcdui/game/GameCanvas.GAME_B_PRESSED", 1 << Canvas.GAME_B },
+            { "javax/microedition/lcdui/game/GameCanvas.GAME_C_PRESSED", 1 << Canvas.GAME_C },
+            { "javax/microedition/lcdui/game/GameCanvas.GAME_D_PRESSED", 1 << Canvas.GAME_D },
             { "javax/microedition/lcdui/Gauge.INDEFINITE", Gauge.INDEFINITE },
             { "javax/microedition/lcdui/Gauge.CONTINUOUS_IDLE", Gauge.CONTINUOUS_IDLE },
             { "javax/microedition/lcdui/Gauge.INCREMENTAL_IDLE", Gauge.INCREMENTAL_IDLE },
@@ -134,6 +135,43 @@ namespace MicroEmu.Interp
             { "javax/microedition/lcdui/DateField.DATE_TIME", DateField.DATE_TIME },
             { "javax/microedition/lcdui/Item.LAYOUT_DEFAULT", Item.LAYOUT_DEFAULT },
             { "javax/microedition/lcdui/Item.LAYOUT_2", Item.LAYOUT_2 },
+            { "javax/microedition/lcdui/Item.LAYOUT_LEFT", Item.LAYOUT_LEFT },
+            { "javax/microedition/lcdui/Item.LAYOUT_RIGHT", Item.LAYOUT_RIGHT },
+            { "javax/microedition/lcdui/Item.LAYOUT_CENTER", Item.LAYOUT_CENTER },
+            { "javax/microedition/lcdui/Item.LAYOUT_TOP", Item.LAYOUT_TOP },
+            { "javax/microedition/lcdui/Item.LAYOUT_BOTTOM", Item.LAYOUT_BOTTOM },
+            { "javax/microedition/lcdui/Item.LAYOUT_VCENTER", Item.LAYOUT_VCENTER },
+            { "javax/microedition/lcdui/Item.LAYOUT_NEWLINE_BEFORE", Item.LAYOUT_NEWLINE_BEFORE },
+            { "javax/microedition/lcdui/Item.LAYOUT_NEWLINE_AFTER", Item.LAYOUT_NEWLINE_AFTER },
+            { "javax/microedition/lcdui/Item.LAYOUT_SHRINK", Item.LAYOUT_SHRINK },
+            { "javax/microedition/lcdui/Item.LAYOUT_EXPAND", Item.LAYOUT_EXPAND },
+            { "javax/microedition/lcdui/Item.LAYOUT_VSHRINK", Item.LAYOUT_VSHRINK },
+            { "javax/microedition/lcdui/Item.LAYOUT_VEXPAND", Item.LAYOUT_VEXPAND },
+            { "javax/microedition/lcdui/StringItem.PLAIN", StringItem.PLAIN },
+            { "javax/microedition/lcdui/StringItem.HYPERLINK", StringItem.HYPERLINK },
+            { "javax/microedition/lcdui/StringItem.BUTTON", StringItem.BUTTON },
+            { "javax/microedition/lcdui/ImageItem.PLAIN", ImageItem.PLAIN },
+            { "javax/microedition/lcdui/ImageItem.HYPERLINK", ImageItem.HYPERLINK },
+            { "javax/microedition/lcdui/ImageItem.BUTTON", ImageItem.BUTTON },
+            { "javax/microedition/lcdui/Choice.EXCLUSIVE", ChoiceType.EXCLUSIVE },
+            { "javax/microedition/lcdui/Choice.MULTIPLE", ChoiceType.MULTIPLE },
+            { "javax/microedition/lcdui/Choice.IMPLICIT", ChoiceType.IMPLICIT },
+            { "javax/microedition/lcdui/Choice.POPUP", ChoiceType.POPUP },
+            { "javax/microedition/lcdui/Choice.TEXT_WRAP_DEFAULT", FitPolicy.TEXT_WRAP_DEFAULT },
+            { "javax/microedition/lcdui/Choice.TEXT_WRAP_ON", FitPolicy.TEXT_WRAP_ON },
+            { "javax/microedition/lcdui/Choice.TEXT_WRAP_OFF", FitPolicy.TEXT_WRAP_OFF },
+            { "javax/microedition/lcdui/ChoiceGroup.EXCLUSIVE", ChoiceGroup.EXCLUSIVE },
+            { "javax/microedition/lcdui/ChoiceGroup.MULTIPLE", ChoiceGroup.MULTIPLE },
+            { "javax/microedition/lcdui/ChoiceGroup.IMPLICIT", ChoiceGroup.IMPLICIT },
+            { "javax/microedition/lcdui/ChoiceGroup.POPUP", ChoiceGroup.POPUP },
+            { "javax/microedition/lcdui/game/Sprite.TRANS_NONE", Sprite.TRANS_NONE },
+            { "javax/microedition/lcdui/game/Sprite.TRANS_ROT90", Sprite.TRANS_ROT90 },
+            { "javax/microedition/lcdui/game/Sprite.TRANS_ROT180", Sprite.TRANS_ROT180 },
+            { "javax/microedition/lcdui/game/Sprite.TRANS_ROT270", Sprite.TRANS_ROT270 },
+            { "javax/microedition/lcdui/game/Sprite.TRANS_MIRROR", Sprite.TRANS_MIRROR },
+            { "javax/microedition/lcdui/game/Sprite.TRANS_MIRROR_ROT90", Sprite.TRANS_MIRROR_ROT90 },
+            { "javax/microedition/lcdui/game/Sprite.TRANS_MIRROR_ROT180", Sprite.TRANS_MIRROR_ROT180 },
+            { "javax/microedition/lcdui/game/Sprite.TRANS_MIRROR_ROT270", Sprite.TRANS_MIRROR_ROT270 },
             { "javax/microedition/lcdui/AlertType.ALARM", AlertType.ALARM },
             { "javax/microedition/lcdui/AlertType.CONFIRMATION", AlertType.CONFIRMATION },
             { "javax/microedition/lcdui/AlertType.ERROR", AlertType.ERROR },
@@ -171,7 +209,8 @@ namespace MicroEmu.Interp
         {
             return o is JGraphics || o is JDisplay || o is InterpCanvas || o is MidletState
                    || o is MicroEmu.Lcdui.Image || o is MicroEmu.Lcdui.Displayable
-                   || o is MicroEmu.Lcdui.Item || o is MicroEmu.Lcdui.Command;
+                   || o is MicroEmu.Lcdui.Item || o is MicroEmu.Lcdui.Command
+                   || o is Layer || o is LayerManager;
         }
 
         public static object InvokeStatic(Vm vm, string owner, string name, string desc, object[] args)
@@ -226,6 +265,30 @@ namespace MicroEmu.Interp
                 case "javax/microedition/lcdui/StringItem":
                     if (desc == "(Ljava/lang/String;Ljava/lang/String;)V")
                         return new StringItem((string)a[0], (string)a[1]);
+                    if (desc == "(Ljava/lang/String;Ljava/lang/String;I)V")
+                        return new StringItem((string)a[0], (string)a[1], (int)a[2]);
+                    break;
+                case "javax/microedition/lcdui/ImageItem":
+                    if (desc == "(Ljava/lang/String;Ljavax/microedition/lcdui/Image;ILjava/lang/String;)V")
+                        return new ImageItem((string)a[0], a[1] as MicroEmu.Lcdui.Image, (int)a[2], (string)a[3]);
+                    if (desc == "(Ljava/lang/String;Ljavax/microedition/lcdui/Image;ILjava/lang/String;I)V")
+                        return new ImageItem((string)a[0], a[1] as MicroEmu.Lcdui.Image, (int)a[2], (string)a[3], (int)a[4]);
+                    break;
+                case "javax/microedition/lcdui/game/Sprite":
+                    if (desc == "(Ljavax/microedition/lcdui/Image;)V")
+                        return new Sprite(a[0] as MicroEmu.Lcdui.Image);
+                    if (desc == "(Ljavax/microedition/lcdui/Image;II)V")
+                        return new Sprite(a[0] as MicroEmu.Lcdui.Image, (int)a[1], (int)a[2]);
+                    if (desc == "(Ljavax/microedition/lcdui/game/Sprite;)V")
+                        return new Sprite((Sprite)a[0]);
+                    break;
+                case "javax/microedition/lcdui/game/TiledLayer":
+                    if (desc == "(IILjavax/microedition/lcdui/Image;II)V")
+                        return new TiledLayer((int)a[0], (int)a[1], a[2] as MicroEmu.Lcdui.Image, (int)a[3], (int)a[4]);
+                    break;
+                case "javax/microedition/lcdui/game/LayerManager":
+                    if (desc == "()V")
+                        return new LayerManager();
                     break;
                 case "javax/microedition/lcdui/List":
                     if (desc == "(Ljava/lang/String;I)V")
@@ -252,6 +315,8 @@ namespace MicroEmu.Interp
                 case "javax/microedition/lcdui/ChoiceGroup":
                     if (desc == "(Ljava/lang/String;I)V")
                         return new ChoiceGroup((string)a[0], (int)a[1]);
+                    if (desc == "(Ljava/lang/String;I[Ljava/lang/String;[Ljavax/microedition/lcdui/Image;)V")
+                        return new ChoiceGroup((string)a[0], (int)a[1], (string[])a[2], null);
                     break;
                 case "javax/microedition/lcdui/DateField":
                     if (desc == "(Ljava/lang/String;I)V")
@@ -322,7 +387,29 @@ namespace MicroEmu.Interp
             if (cmd != null) return CommandCall(cmd, name, desc);
 
             var si = host as StringItem;
-            if (si != null) return StringItemCall(si, name, desc, a);
+            if (si != null) return StringItemCall(vm, si, name, desc, a);
+            var gauge = host as Gauge;
+            if (gauge != null) return GaugeCall(vm, gauge, name, desc, a);
+            var choice = host as ChoiceGroup;
+            if (choice != null) return ChoiceGroupCall(vm, choice, name, desc, a);
+            var textField = host as TextField;
+            if (textField != null) return TextFieldCall(vm, textField, name, desc, a);
+            var imageItem = host as ImageItem;
+            if (imageItem != null) return ImageItemCall(vm, imageItem, name, desc, a);
+            var dateField = host as DateField;
+            if (dateField != null) return DateFieldCall(vm, dateField, name, desc, a);
+            var spacer = host as Spacer;
+            if (spacer != null) return SpacerCall(vm, spacer, name, desc, a);
+            var item = host as Item;
+            if (item != null) return ItemCall(vm, item, name, desc, a);
+            var sprite = host as Sprite;
+            if (sprite != null) return SpriteCall(vm, sprite, name, desc, a);
+            var tiled = host as TiledLayer;
+            if (tiled != null) return TiledLayerCall(vm, tiled, name, desc, a);
+            var manager = host as LayerManager;
+            if (manager != null) return LayerManagerCall(vm, manager, name, desc, a);
+            var layer = host as Layer;
+            if (layer != null) return LayerCall(vm, layer, name, desc, a);
 
             var form = host as Form;
             if (form != null) return FormCall(vm, form, name, desc, a);
@@ -482,16 +569,261 @@ namespace MicroEmu.Interp
             throw new MissingMethodException("Command." + name + desc + " is not supported yet");
         }
 
-        private static object StringItemCall(StringItem si, string name, string desc, object[] a)
+        private static object StringItemCall(Vm vm, StringItem si, string name, string desc, object[] a)
         {
             switch (name + desc)
             {
                 case "getText()Ljava/lang/String;": return si.GetText();
                 case "setText(Ljava/lang/String;)V": si.SetText((string)a[0]); return null;
-                case "getLabel()Ljava/lang/String;": return si.GetLabel();
-                case "setLabel(Ljava/lang/String;)V": si.SetLabel((string)a[0]); return null;
+                case "getAppearanceMode()I": return si.GetAppearanceMode();
             }
-            throw new MissingMethodException("StringItem." + name + desc + " is not supported yet");
+            return ItemCall(vm, si, name, desc, a);
+        }
+
+        // ---------- Item and its subclasses ----------
+
+        private sealed class InterpretedItemCommandListener : ItemCommandListener
+        {
+            private readonly Vm _vm;
+            private readonly JObject _listenerObj;
+
+            public InterpretedItemCommandListener(Vm vm, JObject listenerObj)
+            {
+                _vm = vm;
+                _listenerObj = listenerObj;
+            }
+
+            public void CommandAction(Command c, Item item)
+            {
+                _vm.InvokeVirtualInternal(185, _listenerObj, "javax/microedition/lcdui/ItemCommandListener", "commandAction",
+                    "(Ljavax/microedition/lcdui/Command;Ljavax/microedition/lcdui/Item;)V", new object[] { c, item });
+            }
+        }
+
+        private sealed class InterpretedItemStateListener : ItemStateListener
+        {
+            private readonly Vm _vm;
+            private readonly JObject _listenerObj;
+
+            public InterpretedItemStateListener(Vm vm, JObject listenerObj)
+            {
+                _vm = vm;
+                _listenerObj = listenerObj;
+            }
+
+            public void ItemStateChanged(Item item)
+            {
+                _vm.InvokeVirtualInternal(185, _listenerObj, "javax/microedition/lcdui/ItemStateListener", "itemStateChanged",
+                    "(Ljavax/microedition/lcdui/Item;)V", new object[] { item });
+            }
+        }
+
+        // Methods every Item has (javax.microedition.lcdui.Item).
+        private static object ItemCall(Vm vm, Item it, string name, string desc, object[] a)
+        {
+            switch (name + desc)
+            {
+                case "getLabel()Ljava/lang/String;": return it.GetLabel();
+                case "setLabel(Ljava/lang/String;)V": it.SetLabel((string)a[0]); return null;
+                case "getLayout()I": return it.GetLayout();
+                case "setLayout(I)V": it.SetLayout((int)a[0]); return null;
+                case "setPreferredSize(II)V": it.SetPreferredSize((int)a[0], (int)a[1]); return null;
+                case "getPreferredWidth()I": return it.GetPreferredWidth();
+                case "getPreferredHeight()I": return it.GetPreferredHeight();
+                case "getMinimumWidth()I": return it.GetMinimumWidth();
+                case "getMinimumHeight()I": return it.GetMinimumHeight();
+                case "addCommand(Ljavax/microedition/lcdui/Command;)V": it.AddCommand((Command)a[0]); return null;
+                case "removeCommand(Ljavax/microedition/lcdui/Command;)V": it.RemoveCommand((Command)a[0]); return null;
+                case "setDefaultCommand(Ljavax/microedition/lcdui/Command;)V": it.SetDefaultCommand((Command)a[0]); return null;
+                case "setItemCommandListener(Ljavax/microedition/lcdui/ItemCommandListener;)V":
+                {
+                    var listenerObj = a[0] as JObject;
+                    it.SetItemCommandListener(listenerObj == null ? null : new InterpretedItemCommandListener(vm, listenerObj));
+                    return null;
+                }
+            }
+            throw new MissingMethodException("Item." + name + desc + " is not supported yet");
+        }
+
+        private static object GaugeCall(Vm vm, Gauge g, string name, string desc, object[] a)
+        {
+            switch (name + desc)
+            {
+                case "getValue()I": return g.GetValue();
+                case "setValue(I)V": g.SetValue((int)a[0]); return null;
+                case "getMaxValue()I": return g.GetMaxValue();
+                case "setMaxValue(I)V": g.SetMaxValue((int)a[0]); return null;
+                case "isInteractive()Z": return g.IsInteractive() ? 1 : 0;
+            }
+            return ItemCall(vm, g, name, desc, a);
+        }
+
+        private static object ChoiceGroupCall(Vm vm, ChoiceGroup cg, string name, string desc, object[] a)
+        {
+            switch (name + desc)
+            {
+                case "size()I": return cg.Size();
+                case "append(Ljava/lang/String;Ljavax/microedition/lcdui/Image;)I": return cg.Append((string)a[0], a[1] as MicroEmu.Lcdui.Image);
+                case "insert(ILjava/lang/String;Ljavax/microedition/lcdui/Image;)V": cg.Insert((int)a[0], (string)a[1], a[2] as MicroEmu.Lcdui.Image); return null;
+                case "delete(I)V": cg.Delete((int)a[0]); return null;
+                case "deleteAll()V": cg.DeleteAll(); return null;
+                case "set(ILjava/lang/String;Ljavax/microedition/lcdui/Image;)V": cg.Set((int)a[0], (string)a[1], a[2] as MicroEmu.Lcdui.Image); return null;
+                case "getString(I)Ljava/lang/String;": return cg.GetString((int)a[0]);
+                case "getImage(I)Ljavax/microedition/lcdui/Image;": return cg.GetImage((int)a[0]);
+                case "isSelected(I)Z": return cg.IsSelected((int)a[0]) ? 1 : 0;
+                case "setSelectedIndex(IZ)V": cg.SetSelectedIndex((int)a[0], (int)a[1] != 0); return null;
+                case "getSelectedIndex()I": return cg.GetSelectedIndex();
+                case "getSelectedFlags([Z)I":
+                {
+                    bool[] flags = ToBoolArray(a[0]);
+                    int count = cg.GetSelectedFlags(flags);
+                    CopyBoolArrayBack(a[0], flags);
+                    return count;
+                }
+                case "setSelectedFlags([Z)V": cg.SetSelectedFlags(ToBoolArray(a[0])); return null;
+                case "getFitPolicy()I": return cg.GetFitPolicy();
+                case "setFitPolicy(I)V": cg.SetFitPolicy((int)a[0]); return null;
+            }
+            return ItemCall(vm, cg, name, desc, a);
+        }
+
+        private static object TextFieldCall(Vm vm, TextField tf, string name, string desc, object[] a)
+        {
+            switch (name + desc)
+            {
+                case "size()I": return tf.Size();
+                case "getString()Ljava/lang/String;": return tf.GetString();
+                case "setString(Ljava/lang/String;)V": tf.SetString((string)a[0]); return null;
+                case "insert(Ljava/lang/String;I)V": tf.Insert((string)a[0], (int)a[1]); return null;
+                case "delete(II)V": tf.Delete((int)a[0], (int)a[1]); return null;
+                case "getChars([C)I": return tf.GetChars((char[])a[0]);
+                case "setChars([C)V":
+                {
+                    var data = (char[])a[0];
+                    tf.SetChars(data, 0, data.Length);
+                    return null;
+                }
+                case "getMaxSize()I": return tf.GetMaxSize();
+                case "setMaxSize(I)I": return tf.SetMaxSize((int)a[0]);
+                case "getCaretPosition()I": return tf.GetCaretPosition();
+                case "getConstraints()I": return tf.GetConstraints();
+                case "setConstraints(I)V": tf.SetConstraints((int)a[0]); return null;
+                case "setInitialInputMode(Ljava/lang/String;)V": tf.SetInitialInputMode((string)a[0]); return null;
+            }
+            return ItemCall(vm, tf, name, desc, a);
+        }
+
+        private static object ImageItemCall(Vm vm, ImageItem ii, string name, string desc, object[] a)
+        {
+            switch (name + desc)
+            {
+                case "getAltText()Ljava/lang/String;": return ii.GetAltText();
+                case "setAltText(Ljava/lang/String;)V": ii.SetAltText((string)a[0]); return null;
+                case "getAppearanceMode()I": return ii.GetAppearanceMode();
+                case "getImage()Ljavax/microedition/lcdui/Image;": return ii.GetImage();
+                case "setImage(Ljavax/microedition/lcdui/Image;)V": ii.SetImage(a[0] as MicroEmu.Lcdui.Image); return null;
+            }
+            return ItemCall(vm, ii, name, desc, a);
+        }
+
+        private static object DateFieldCall(Vm vm, DateField df, string name, string desc, object[] a)
+        {
+            switch (name + desc)
+            {
+                case "getInputMode()I": return df.GetInputMode();
+                case "setInputMode(I)V": df.SetInputMode((int)a[0]); return null;
+            }
+            return ItemCall(vm, df, name, desc, a);
+        }
+
+        private static object SpacerCall(Vm vm, Spacer sp, string name, string desc, object[] a)
+        {
+            switch (name + desc)
+            {
+                case "setMinimumSize(II)V": sp.SetMinimumSize((int)a[0], (int)a[1]); return null;
+            }
+            return ItemCall(vm, sp, name, desc, a);
+        }
+
+        // ---------- MIDP game package ----------
+
+        private static object LayerCall(Vm vm, Layer l, string name, string desc, object[] a)
+        {
+            switch (name + desc)
+            {
+                case "getWidth()I": return l.GetWidth();
+                case "getHeight()I": return l.GetHeight();
+                case "getX()I": return l.GetX();
+                case "getY()I": return l.GetY();
+                case "isVisible()Z": return l.IsVisible() ? 1 : 0;
+                case "setVisible(Z)V": l.SetVisible((int)a[0] != 0); return null;
+                case "move(II)V": l.Move((int)a[0], (int)a[1]); return null;
+                case "setPosition(II)V": l.SetPosition((int)a[0], (int)a[1]); return null;
+                case "paint(Ljavax/microedition/lcdui/Graphics;)V": l.Paint(((JGraphics)a[0]).G); return null;
+            }
+            throw new MissingMethodException("Layer." + name + desc + " is not supported yet");
+        }
+
+        private static object SpriteCall(Vm vm, Sprite sp, string name, string desc, object[] a)
+        {
+            switch (name + desc)
+            {
+                case "defineReferencePixel(II)V": sp.DefineReferencePixel((int)a[0], (int)a[1]); return null;
+                case "getRefPixelX()I": return sp.GetRefPixelX();
+                case "getRefPixelY()I": return sp.GetRefPixelY();
+                case "setRefPixelPosition(II)V": sp.SetRefPixelPosition((int)a[0], (int)a[1]); return null;
+                case "defineCollisionRectangle(IIII)V": sp.DefineCollisionRectangle((int)a[0], (int)a[1], (int)a[2], (int)a[3]); return null;
+                case "collidesWith(Ljavax/microedition/lcdui/Image;IIZ)Z":
+                    return sp.CollidesWith(a[0] as MicroEmu.Lcdui.Image, (int)a[1], (int)a[2], (int)a[3] != 0) ? 1 : 0;
+                case "collidesWith(Ljavax/microedition/lcdui/game/TiledLayer;Z)Z":
+                    return sp.CollidesWith((TiledLayer)a[0], (int)a[1] != 0) ? 1 : 0;
+                case "collidesWith(Ljavax/microedition/lcdui/game/Sprite;Z)Z":
+                    return sp.CollidesWith((Sprite)a[0], (int)a[1] != 0) ? 1 : 0;
+                case "setFrameSequence([I)V": sp.SetFrameSequence((int[])a[0]); return null;
+                case "getFrame()I": return sp.GetFrame();
+                case "setFrame(I)V": sp.SetFrame((int)a[0]); return null;
+                case "nextFrame()V": sp.NextFrame(); return null;
+                case "prevFrame()V": sp.PrevFrame(); return null;
+                case "getFrameSequenceLength()I": return sp.GetFrameSequenceLength();
+                case "getRawFrameCount()I": return sp.GetRawFrameCount();
+                case "setImage(Ljavax/microedition/lcdui/Image;II)V": sp.SetImage(a[0] as MicroEmu.Lcdui.Image, (int)a[1], (int)a[2]); return null;
+                case "setTransform(I)V": sp.SetTransform((int)a[0]); return null;
+            }
+            return LayerCall(vm, sp, name, desc, a);
+        }
+
+        private static object TiledLayerCall(Vm vm, TiledLayer tl, string name, string desc, object[] a)
+        {
+            switch (name + desc)
+            {
+                case "createAnimatedTile(I)I": return tl.CreateAnimatedTile((int)a[0]);
+                case "getAnimatedTile(I)I": return tl.GetAnimatedTile((int)a[0]);
+                case "setAnimatedTile(II)V": tl.SetAnimatedTile((int)a[0], (int)a[1]); return null;
+                case "getCell(II)I": return tl.GetCell((int)a[0], (int)a[1]);
+                case "setCell(III)V": tl.SetCell((int)a[0], (int)a[1], (int)a[2]); return null;
+                case "fillCells(IIIII)V": tl.FillCells((int)a[0], (int)a[1], (int)a[2], (int)a[3], (int)a[4]); return null;
+                case "setStaticTileSet(Ljavax/microedition/lcdui/Image;II)V": tl.SetStaticTileSet(a[0] as MicroEmu.Lcdui.Image, (int)a[1], (int)a[2]); return null;
+                case "getColumns()I": return tl.GetColumns();
+                case "getRows()I": return tl.GetRows();
+                case "getCellWidth()I": return tl.GetCellWidth();
+                case "getCellHeight()I": return tl.GetCellHeight();
+            }
+            return LayerCall(vm, tl, name, desc, a);
+        }
+
+        private static object LayerManagerCall(Vm vm, LayerManager lm, string name, string desc, object[] a)
+        {
+            switch (name + desc)
+            {
+                case "append(Ljavax/microedition/lcdui/game/Layer;)V": lm.Append((Layer)a[0]); return null;
+                case "insert(Ljavax/microedition/lcdui/game/Layer;I)V": lm.Insert((Layer)a[0], (int)a[1]); return null;
+                case "remove(Ljavax/microedition/lcdui/game/Layer;)V": lm.Remove((Layer)a[0]); return null;
+                case "getLayerAt(I)Ljavax/microedition/lcdui/game/Layer;": return lm.GetLayerAt((int)a[0]);
+                case "getSize()I": return lm.GetSize();
+                case "setViewWindow(IIII)V": lm.SetViewWindow((int)a[0], (int)a[1], (int)a[2], (int)a[3]); return null;
+                case "paint(Ljavax/microedition/lcdui/Graphics;II)V": lm.Paint(((JGraphics)a[0]).G, (int)a[1], (int)a[2]); return null;
+            }
+            throw new MissingMethodException("LayerManager." + name + desc + " is not supported yet");
         }
 
         private static object DisplayableCall(Vm vm, Displayable d, string name, string desc, object[] a)
@@ -540,6 +872,13 @@ namespace MicroEmu.Interp
                 case "size()I": return form.Size();
                 case "append(Ljavax/microedition/lcdui/Item;)I": return form.Append((Item)a[0]);
                 case "append(Ljava/lang/String;)I": return form.Append((string)a[0]);
+                case "append(Ljavax/microedition/lcdui/Image;)I": return form.Append(a[0] as MicroEmu.Lcdui.Image);
+                case "setItemStateListener(Ljavax/microedition/lcdui/ItemStateListener;)V":
+                {
+                    var listenerObj = a[0] as JObject;
+                    form.SetItemStateListener(listenerObj == null ? null : new InterpretedItemStateListener(vm, listenerObj));
+                    return null;
+                }
                 case "insert(ILjavax/microedition/lcdui/Item;)V": form.Insert((int)a[0], (Item)a[1]); return null;
                 case "delete(I)V": form.Delete((int)a[0]); return null;
                 case "deleteAll()V": form.DeleteAll(); return null;
