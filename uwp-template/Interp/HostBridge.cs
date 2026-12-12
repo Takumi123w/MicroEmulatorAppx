@@ -231,7 +231,13 @@ namespace MicroEmu.Interp
                 case "(Z)Ljava/lang/StringBuilder;":
                     sb.Sb.Append((int)v != 0 ? "true" : "false"); return;
                 case "(Ljava/lang/Object;)Ljava/lang/StringBuilder;":
-                    sb.Sb.Append(v == null ? "null" : v.ToString()); return;
+                    sb.Sb.Append(Libraries.Str(v)); return;
+                case "(D)Ljava/lang/StringBuilder;":
+                    sb.Sb.Append(JavaFormat.Double(Convert.ToDouble(v))); return;
+                case "(F)Ljava/lang/StringBuilder;":
+                    sb.Sb.Append(JavaFormat.Float(Convert.ToSingle(v))); return;
+                case "([C)Ljava/lang/StringBuilder;":
+                    sb.Sb.Append((char[])v); return;
             }
             throw new MissingMethodException("StringBuilder.append" + desc);
         }

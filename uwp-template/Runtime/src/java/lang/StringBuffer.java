@@ -68,6 +68,10 @@ public final class StringBuffer {
         return append(String.valueOf(obj));
     }
 
+    public StringBuffer append(StringBuffer sb) {
+        return append((Object) sb);
+    }
+
     public StringBuffer append(char[] str) {
         return append(str, 0, str.length);
     }

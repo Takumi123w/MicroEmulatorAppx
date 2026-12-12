@@ -81,9 +81,10 @@ namespace MicroEmu.Interp
         private static int Bool(bool b) { return b ? 1 : 0; }
 
         // String.valueOf(Object): interpreted objects answer through their own toString().
-        private static string Str(object v)
+        internal static string Str(object v)
         {
             if (v == null) return "null";
+            if (v is JInteger) return ((JInteger)v).Value.ToString();
             var jo = v as JObject;
             if (jo != null)
             {
@@ -684,6 +685,13 @@ namespace MicroEmu.Interp
                 case "lastIndexOf(Ljava/lang/String;)I": result = s.LastIndexOf((string)a[0], StringComparison.Ordinal); return true;
                 case "substring(I)Ljava/lang/String;": result = s.Substring(I(a[0])); return true;
                 case "substring(II)Ljava/lang/String;": result = s.Substring(I(a[0]), I(a[1]) - I(a[0])); return true;
+                case "startsWith(Ljava/lang/String;I)Z":
+                    {
+                        string p = (string)a[0];
+                        int off = I(a[1]);
+                        result = Bool(off >= 0 && off + p.Length <= s.Length && string.CompareOrdinal(s, off, p, 0, p.Length) == 0);
+                        return true;
+                    }
                 case "startsWith(Ljava/lang/String;)Z": result = Bool(s.StartsWith((string)a[0], StringComparison.Ordinal)); return true;
                 case "endsWith(Ljava/lang/String;)Z": result = Bool(s.EndsWith((string)a[0], StringComparison.Ordinal)); return true;
                 case "trim()Ljava/lang/String;": result = s.Trim(); return true;
