@@ -7,6 +7,9 @@ namespace MicroEmu.Lcdui
 {
     public abstract class GameCanvas : Canvas
     {
+        // True when the screen shows the flushed back buffer; false lets a subclass paint normally.
+        public virtual bool ShowsFrontBuffer { get { return true; } }
+
         public const int UP_PRESSED = 1 << Canvas.UP;
         public const int DOWN_PRESSED = 1 << Canvas.DOWN;
         public const int LEFT_PRESSED = 1 << Canvas.LEFT;

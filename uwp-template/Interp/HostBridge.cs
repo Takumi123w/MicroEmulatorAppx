@@ -115,7 +115,7 @@ namespace MicroEmu.Interp
             if (owner == "java/lang/Object") return;
             if (owner == "javax/microedition/lcdui/Canvas" || owner == "javax/microedition/lcdui/game/GameCanvas")
             {
-                jo.Host = new InterpCanvas(vm, jo);
+                jo.Host = new InterpCanvas(vm, jo, owner == "javax/microedition/lcdui/game/GameCanvas");
                 return;
             }
             if (owner == "javax/microedition/midlet/MIDlet")

@@ -29,12 +29,18 @@ namespace MicroEmu.Interp
     {
         private readonly Vm _vm;
         private readonly JObject _self;
+        private readonly bool _game;
 
-        public InterpCanvas(Vm vm, JObject self) : base(false)
+        // game: the interpreted class extends javax.microedition.lcdui.game.GameCanvas (front-buffer
+        // display, key states) rather than a plain Canvas (paint callback).
+        public InterpCanvas(Vm vm, JObject self, bool game) : base(false)
         {
             _vm = vm;
             _self = self;
+            _game = game;
         }
+
+        public override bool ShowsFrontBuffer { get { return _game; } }
 
         public JObject Self { get { return _self; } }
 

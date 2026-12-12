@@ -43,6 +43,7 @@ class WVMT
 
             d.Render();
             C(d.Current is Alert, "Alert is active after setCurrent(Alert, Form)");
+            int[] alertFrame = (int[])d.Frame.Clone();
 
             d.Tick(600);
             d.Render();
@@ -52,7 +53,7 @@ class WVMT
             bool differs = false;
             for (int i = 0; i < formFrame.Length; i++)
             {
-                if (formFrame[i] != d.Frame[i]) { differs = true; break; }
+                if (formFrame[i] != alertFrame[i]) { differs = true; break; }
             }
             C(differs, "rendered pixels reflect screen transition");
         }

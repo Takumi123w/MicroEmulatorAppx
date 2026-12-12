@@ -109,7 +109,7 @@ namespace MicroEmu.Lcdui
 
             int top = _current.ContentTop;
             var gc = _current as GameCanvas;
-            if (gc != null)
+            if (gc != null && gc.ShowsFrontBuffer)
             {
                 // A GameCanvas shows the last frame it flushed.
                 int[] front = gc.FrontBuffer.Pixels;
