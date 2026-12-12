@@ -103,7 +103,7 @@ namespace MicroEmu.Interp
         {
             if (v == null) return "null";
             if (v is JInteger) return ((JInteger)v).Value.ToString();
-            if (v is JBoxed) return ((JBoxed)v).Value.ToString();
+            if (v is JBoxed) return ((JBoxed)v).Kind == "Character" ? ((char)((JBoxed)v).Value).ToString() : ((JBoxed)v).Value.ToString();
             var jo = v as JObject;
             if (jo != null)
             {
@@ -121,6 +121,8 @@ namespace MicroEmu.Interp
             {
                 case "java/lang/Math.PI": return Math.PI;
                 case "java/lang/Math.E": return Math.E;
+                case "java/lang/Character.MIN_VALUE": return 0;
+                case "java/lang/Character.MAX_VALUE": return 65535;
                 case "java/lang/Byte.MIN_VALUE": return -128;
                 case "java/lang/Byte.MAX_VALUE": return 127;
                 case "java/lang/Short.MIN_VALUE": return -32768;
@@ -163,6 +165,8 @@ namespace MicroEmu.Interp
                 }
                 case "java/lang/Integer":
                     return new JInteger(a.Length > 0 ? I(a[0]) : 0);
+                case "java/lang/Character":
+                    return new JBoxed("Character", a.Length > 0 ? (int)C(a[0]) : 0);
                 case "java/lang/Byte":
                     return new JBoxed("Byte", desc == "(Ljava/lang/String;)V" ? RangeCheck("Byte", JavaFormat.ParseInt((string)a[0], 10), -128, 127) : (sbyte)I(a[0]));
                 case "java/lang/Short":
@@ -409,6 +413,9 @@ namespace MicroEmu.Interp
             char ch = C(a[0]);
             switch (name)
             {
+                case "valueOf": result = new JBoxed("Character", ch); return true;
+                case "toString": result = ch.ToString(); return true;
+                case "isLetterOrDigit": result = Bool(char.IsLetterOrDigit(ch)); return true;
                 case "isDigit": result = Bool(ch >= '0' && ch <= '9'); return true;
                 case "isLetter": result = Bool(char.IsLetter(ch)); return true;
                 case "isWhitespace": result = Bool(char.IsWhiteSpace(ch)); return true;
@@ -551,7 +558,8 @@ namespace MicroEmu.Interp
                     case "longValue()J": result = (long)bx.Value; return true;
                     case "doubleValue()D": result = (double)bx.Value; return true;
                     case "floatValue()F": result = (float)bx.Value; return true;
-                    case "toString()Ljava/lang/String;": result = bx.Value.ToString(); return true;
+                    case "charValue()C": result = bx.Value; return true;
+                    case "toString()Ljava/lang/String;": result = bx.Kind == "Character" ? ((char)bx.Value).ToString() : bx.Value.ToString(); return true;
                     case "hashCode()I": result = bx.Value; return true;
                     case "equals(Ljava/lang/Object;)Z":
                         var ob = a[0] as JBoxed;
