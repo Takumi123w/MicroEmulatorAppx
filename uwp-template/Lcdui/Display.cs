@@ -47,6 +47,12 @@ namespace MicroEmu.Lcdui
             RequestRepaint();
         }
 
+        // MIDP setCurrentItem: shows the Form that owns the item (or nothing for a free item).
+        public void SetCurrentItem(Item item)
+        {
+            SetCurrent(item == null ? null : (Displayable)item.Owner);
+        }
+
         // Shows an alert for its timeout, then shows next (MIDP setCurrent(Alert, Displayable)).
         public void SetCurrent(Alert alert, Displayable next)
         {

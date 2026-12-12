@@ -65,6 +65,9 @@ namespace MicroEmu.Interp
             Rms.Persist(this);
         }
 
+        public int[] RecordIds { get { return _ids.ToArray(); } }
+        public byte[] RawRecord(int id) { return _records[IndexOf(id)]; }
+
         public int GetNumRecords() { return _records.Count; }
         public int GetRecordSize(int id) { return _records[IndexOf(id)].Length; }
         public int GetNextRecordID() { return _nextId; }
@@ -116,6 +119,72 @@ namespace MicroEmu.Interp
             }
             catch (EndOfStreamException) { }
         }
+    }
+
+    // javax.microedition.rms.RecordEnumeration. Filtering/comparing is done by interpreted objects,
+    // so callbacks go back through the VM with the same bytecode the MIDlet itself uses.
+    public sealed class JRecordEnumeration
+    {
+        private readonly JRecordStore _store;
+        private readonly Vm _vm;
+        private readonly JObject _filter;
+        private readonly JObject _comparator;
+        private readonly int[] _ids;
+        private int _pos;
+
+        public JRecordEnumeration(Vm vm, JRecordStore store, object filter, object comparator, bool keepUpdated)
+        {
+            _store = store;
+            _vm = vm;
+            _filter = filter as JObject;
+            _comparator = comparator as JObject;
+            var keep = new System.Collections.Generic.List<int>();
+            foreach (int id in store.RecordIds)
+            {
+                if (_filter != null)
+                {
+                    object matched = _vm.InvokeVirtualInternal(182, _filter, _filter.Cls.Name, "match", "([B)Z",
+                        new object[] { store.RawRecord(id) });
+                    if (matched == null || (int)matched == 0) continue;
+                }
+                keep.Add(id);
+            }
+            _ids = keep.ToArray();
+            if (_comparator != null)
+            {
+                var boxed = new System.Collections.Generic.List<byte[]>();
+                foreach (int id in _ids) boxed.Add(store.RawRecord(id));
+                boxed.Sort((a, b) => (int)_vm.InvokeVirtualInternal(182, _comparator, _comparator.Cls.Name, "compare",
+                    "([B[B)I", new object[] { a, b }));
+                for (int i = 0; i < _ids.Length; i++)
+                {
+                    byte[] wanted = boxed[i];
+                    for (int j = i; j < _ids.Length; j++)
+                    {
+                        byte[] candidate = store.RawRecord(_ids[j]);
+                        if (ReferenceEquals(candidate, wanted) || System.Linq.Enumerable.SequenceEqual(candidate, wanted))
+                        {
+                            int tmp = _ids[i]; _ids[i] = _ids[j]; _ids[j] = tmp; break;
+                        }
+                    }
+                }
+            }
+        }
+
+        public bool HasNext() { return _pos < _ids.Length; }
+        public int NextRecordId()
+        {
+            if (!HasNext()) throw new JavaThrow(new JThrowable("javax/microedition/rms/InvalidRecordIDException", null));
+            return _ids[_pos++];
+        }
+        public byte[] NextRecord()
+        {
+            if (!HasNext()) throw new JavaThrow(new JThrowable("javax/microedition/rms/InvalidRecordIDException", null));
+            return (byte[])_store.RawRecord(_ids[_pos++]).Clone();
+        }
+        public int NumRecords() { return _ids.Length; }
+        public void Reset() { _pos = 0; }
+        public void Destroy() { }
     }
 
     public static class Rms

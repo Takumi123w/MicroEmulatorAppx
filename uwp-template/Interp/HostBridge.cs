@@ -44,6 +44,16 @@ namespace MicroEmu.Interp
             { "java/lang/VirtualMachineError", "java/lang/Error" },
             { "java/lang/OutOfMemoryError", "java/lang/VirtualMachineError" },
             { "java/lang/StackOverflowError", "java/lang/VirtualMachineError" },
+            { "java/io/IOException", "java/lang/Exception" },
+            { "java/io/EOFException", "java/io/IOException" },
+            { "java/io/UTFDataFormatException", "java/io/IOException" },
+            { "javax/microedition/io/ConnectionNotFoundException", "java/io/IOException" },
+            { "javax/microedition/rms/RecordStoreException", "java/lang/Exception" },
+            { "javax/microedition/rms/RecordStoreNotFoundException", "javax/microedition/rms/RecordStoreException" },
+            { "javax/microedition/rms/RecordStoreNotOpenException", "javax/microedition/rms/RecordStoreException" },
+            { "javax/microedition/rms/RecordStoreFullException", "javax/microedition/rms/RecordStoreException" },
+            { "javax/microedition/rms/InvalidRecordIDException", "javax/microedition/rms/RecordStoreException" },
+            { "javax/microedition/media/MediaException", "java/lang/Exception" },
         };
 
         // javax.microedition superclasses that interpreted code extends or tests against.
@@ -121,6 +131,7 @@ namespace MicroEmu.Interp
                 string msg = desc == "(Ljava/lang/String;)V" ? (string)args[0] : null;
                 return new JThrowable(cls, msg);
             }
+            if (M3g.IsM3g(cls)) return M3g.New(cls);
             throw new NotSupportedException("library class not supported yet: " + cls.Replace('/', '.'));
         }
 
@@ -142,7 +153,7 @@ namespace MicroEmu.Interp
             if (jo.Host != null) return;
             if (IsThrowableName(owner))
             {
-                jo.Fields["detailMessage"] = desc == "(Ljava/lang/String;)V" ? args[0] : null;
+                jo.Fields[Vm.FieldKey("detailMessage", "Ljava/lang/String;")] = desc == "(Ljava/lang/String;)V" ? args[0] : null;
             }
         }
 
@@ -166,7 +177,7 @@ namespace MicroEmu.Interp
             if (name == "getMessage" && desc == "()Ljava/lang/String;" && IsThrowableName(LibrarySuper(jo.Cls)))
             {
                 object msg;
-                jo.Fields.TryGetValue("detailMessage", out msg);
+                jo.Fields.TryGetValue(Vm.FieldKey("detailMessage", "Ljava/lang/String;"), out msg);
                 return msg;
             }
             // java.lang.Object's own methods, for classes that do not override them.
@@ -207,6 +218,7 @@ namespace MicroEmu.Interp
 
         public static object InvokeVirtual(Vm vm, object recv, string owner, string name, string desc, object[] args)
         {
+            if (recv is JM3GObject) return M3g.DefaultReturn(desc);
             var cls = recv as JClassObj;
             if (cls != null)
             {
@@ -216,6 +228,22 @@ namespace MicroEmu.Interp
                     case "toString()Ljava/lang/String;": return (cls.IsInterface ? "interface " : "class ") + cls.DottedName;
                     case "hashCode()I": return JavaFormat.StringHash(cls.DottedName);
                     case "equals(Ljava/lang/Object;)Z": return ReferenceEquals(recv, args[0]) || (args[0] is JClassObj && ((JClassObj)args[0]).Name == cls.Name) ? 1 : 0;
+                    case "getSimpleName()Ljava/lang/String;":
+                    {
+                        string dotted = cls.DottedName;
+                        int dot = dotted.LastIndexOf('.');
+                        return dot < 0 ? dotted : dotted.Substring(dot + 1);
+                    }
+                    case "getResourceAsStream(Ljava/lang/String;)Ljava/io/InputStream;":
+                    {
+                        string name2 = (string)args[0];
+                        byte[] data = MicroEmu.Lcdui.Image.ResourceLoader != null
+                            ? MicroEmu.Lcdui.Image.ResourceLoader(name2) : null;
+                        if (data == null && name2 != null && name2.StartsWith("/", StringComparison.Ordinal))
+                            data = MicroEmu.Lcdui.Image.ResourceLoader(name2.Substring(1));
+                        return data == null ? null : (object)new System.IO.MemoryStream(data, false);
+                    }
+                    case "getResource(Ljava/lang/String;)Ljava/net/URL;": return null;
                 }
                 throw new MissingMethodException("java/lang/Class." + name + desc);
             }
@@ -266,7 +294,17 @@ namespace MicroEmu.Interp
                 throw new MissingMethodException(jt.ClassName + "." + name + desc);
             }
 
-            if (recv.GetType() == typeof(object) && name == "hashCode") return System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(recv);
+            if (recv.GetType() == typeof(object))
+            {
+                switch (name + desc)
+                {
+                    case "hashCode()I": return System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(recv);
+                    case "equals(Ljava/lang/Object;)Z": return ReferenceEquals(recv, args[0]) ? 1 : 0;
+                    case "toString()Ljava/lang/String;":
+                        return "java.lang.Object@" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(recv).ToString("x");
+                    default: return false;
+                }
+            }
             object result;
             if (Libraries.TryInvokeVirtual(recv, owner, name, desc, args, out result)) return result;
             throw new MissingMethodException(owner + "." + name + desc);
@@ -274,6 +312,9 @@ namespace MicroEmu.Interp
 
         private static void AppendTo(JStringBuilder sb, string desc, object v)
         {
+            // StringBuffer overrides append() with a covariant return type, so javac emits
+            // (...)Ljava/lang/StringBuffer; while StringBuilder uses ...StringBuilder;.
+            desc = desc.Replace("Ljava/lang/StringBuffer;", "Ljava/lang/StringBuilder;");
             switch (desc)
             {
                 case "(Ljava/lang/String;)Ljava/lang/StringBuilder;":
@@ -302,6 +343,9 @@ namespace MicroEmu.Interp
         {
             if (o is string) return cn == "java/lang/String" || cn == "java/lang/CharSequence" || cn == "java/lang/Comparable";
             if (o is JStringBuilder) return cn == "java/lang/StringBuilder" || cn == "java/lang/CharSequence" || cn == "java/lang/StringBuffer";
+            if (o is JRuntime) return cn == "java/lang/Runtime" || cn == "java/lang/Object";
+            if (o is JPrintStream) return cn == "java/io/PrintStream" || cn == "java/io/OutputStream" || cn == "java/lang/Object";
+            if (o is JM3GObject) return M3g.IsM3g(cn) || cn == "java/lang/Object";
             var jt = o as JThrowable;
             if (jt != null) return LibraryIsA(jt.ClassName, cn);
             if (o is JGraphics) return cn == "javax/microedition/lcdui/Graphics";
@@ -315,6 +359,7 @@ namespace MicroEmu.Interp
             if (o is Alert) return cn == "javax/microedition/lcdui/Alert" || cn == "javax/microedition/lcdui/Screen" || cn == "javax/microedition/lcdui/Displayable";
             if (o is Displayable) return cn == "javax/microedition/lcdui/Displayable";
             if (o is JRecordStore) return cn == "javax/microedition/rms/RecordStore";
+            if (o is JRecordEnumeration) return cn == "javax/microedition/rms/RecordEnumeration";
             if (o is JVector) return cn == "java/util/Vector" || cn == "java/util/List" || cn == "java/util/Collection";
             if (o is JRandom) return cn == "java/util/Random";
             if (o is JHashtable) return cn == "java/util/Hashtable" || cn == "java/util/Map";

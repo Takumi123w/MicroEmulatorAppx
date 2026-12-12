@@ -242,6 +242,36 @@ namespace MicroEmu.Lcdui
             DrawSubstring(ch.ToString(), 0, 1, x, y, anchor);
         }
 
+        public void DrawChars(char[] data, int offset, int length, int x, int y, int anchor)
+        {
+            DrawSubstring(new string(data, offset, length), 0, length, x, y, anchor);
+        }
+
+        // Solid triangle fill. A pixel is inside when it lies on the same side of all three edges
+        // (the winding test), which handles every vertex order without special cases.
+        public void FillTriangle(int x1, int y1, int x2, int y2, int x3, int y3)
+        {
+            x1 += _translateX; y1 += _translateY;
+            x2 += _translateX; y2 += _translateY;
+            x3 += _translateX; y3 += _translateY;
+            int x0 = Math.Max(_clipX, Math.Min(x1, Math.Min(x2, x3)));
+            int y0 = Math.Max(_clipY, Math.Min(y1, Math.Min(y2, y3)));
+            int xEnd = Math.Min(_clipX + _clipW - 1, Math.Max(x1, Math.Max(x2, x3)));
+            int yEnd = Math.Min(_clipY + _clipH - 1, Math.Max(y1, Math.Max(y2, y3)));
+            for (int py = y0; py <= yEnd; py++)
+            {
+                for (int px = x0; px <= xEnd; px++)
+                {
+                    double cx = px + 0.5, cy = py + 0.5;
+                    double a = (x2 - x1) * (cy - y1) - (y2 - y1) * (cx - x1);
+                    double b = (x3 - x2) * (cy - y2) - (y3 - y2) * (cx - x2);
+                    double c = (x1 - x3) * (cy - y3) - (y1 - y3) * (cx - x3);
+                    if ((a >= 0 && b >= 0 && c >= 0) || (a <= 0 && b <= 0 && c <= 0))
+                        _buffer[py * _bufferWidth + px] = _color;
+                }
+            }
+        }
+
         private void DrawGlyph(char ch, int x, int y)
         {
             Font.Renderer.DrawChar(_buffer, _bufferWidth, _bufferHeight, _font, ch, x, y, unchecked((int)0xFF000000) | (_color & 0x00FFFFFF), _clipX, _clipY, _clipW, _clipH);

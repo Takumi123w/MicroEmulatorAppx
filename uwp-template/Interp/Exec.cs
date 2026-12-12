@@ -464,10 +464,10 @@ namespace MicroEmu.Interp
                 case 178: case 179: case 180: case 181:
                 {
                     FieldRef fr = FieldRefAt(f, U2(c, pc + 1));
-                    if (op == 178) f.Push(vm.GetStatic(fr.Owner, fr.Name));
-                    else if (op == 179) vm.PutStatic(fr.Owner, fr.Name, f.Pop());
-                    else if (op == 180) { object o = f.Pop(); f.Push(Vm.GetField(o, fr.Name)); }
-                    else { object v = f.Pop(); object o = f.Pop(); Vm.PutField(o, fr.Name, v); }
+                    if (op == 178) f.Push(vm.GetStatic(fr.Owner, fr.Name, fr.Desc));
+                    else if (op == 179) vm.PutStatic(fr.Owner, fr.Name, fr.Desc, f.Pop());
+                    else if (op == 180) { object o = f.Pop(); f.Push(Vm.GetField(o, fr.Name, fr.Desc)); }
+                    else { object v = f.Pop(); object o = f.Pop(); Vm.PutField(o, fr.Name, fr.Desc, v); }
                     f.Pc += 3; return;
                 }
                 case 182: case 183: case 184: case 185:
@@ -655,7 +655,7 @@ namespace MicroEmu.Interp
 
         private sealed class FieldRef
         {
-            public string Owner, Name;
+            public string Owner, Name, Desc;
         }
 
         private sealed class MemberRef
@@ -684,7 +684,7 @@ namespace MicroEmu.Interp
             {
                 var ref2 = (int[])f.Cp[idx];
                 var nat = (int[])f.Cp[ref2[1]];
-                r = new FieldRef { Owner = ClassParser.ClassName(f.Cp, ref2[0]), Name = (string)f.Cp[nat[0]] };
+                r = new FieldRef { Owner = ClassParser.ClassName(f.Cp, ref2[0]), Name = (string)f.Cp[nat[0]], Desc = (string)f.Cp[nat[1]] };
                 f.M.CpRefs[idx] = r;
             }
             return r;

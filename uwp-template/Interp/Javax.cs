@@ -67,6 +67,10 @@ namespace MicroEmu.Interp
         // The one lcdui display the session shows; the app paints its bitmap from this.
         public static readonly MicroEmu.Lcdui.Display LcduiDisplay = new MicroEmu.Lcdui.Display();
 
+        // Manifest attributes of the running jar, for MIDlet.getAppProperty(). The host fills this
+        // before starting the MIDlet, exactly as the UWP start screen does.
+        public static System.Collections.Generic.Dictionary<string, string> AppProperties;
+
         private sealed class InterpretedCommandListener : ICommandListener
         {
             private readonly Vm _vm;
@@ -184,6 +188,7 @@ namespace MicroEmu.Interp
             { "javax/microedition/lcdui/AlertType.INFO", AlertType.INFO },
             { "javax/microedition/lcdui/AlertType.WARNING", AlertType.WARNING },
             { "javax/microedition/lcdui/Alert.FOREVER", Alert.FOREVER },
+            { "javax/microedition/lcdui/List.SELECT_COMMAND", List.SELECT_COMMAND },
             { "javax/microedition/lcdui/List.IMPLICIT", List.IMPLICIT },
             { "javax/microedition/lcdui/List.EXCLUSIVE", List.EXCLUSIVE },
             { "javax/microedition/lcdui/List.MULTIPLE", List.MULTIPLE },
@@ -208,6 +213,7 @@ namespace MicroEmu.Interp
         {
             object v;
             if (Constants.TryGetValue(owner + "." + name, out v)) return v;
+            if (M3g.IsM3g(owner)) return 0; // M3G style/constant flags
             throw new MissingFieldException(owner + "." + name + " is not supported yet");
         }
 
@@ -216,7 +222,7 @@ namespace MicroEmu.Interp
             return o is JGraphics || o is JDisplay || o is InterpCanvas || o is MidletState
                    || o is MicroEmu.Lcdui.Image || o is MicroEmu.Lcdui.Displayable
                    || o is MicroEmu.Lcdui.Item || o is MicroEmu.Lcdui.Command
-                   || o is Layer || o is LayerManager;
+                   || o is MicroEmu.Lcdui.Font || o is Layer || o is LayerManager;
         }
 
         public static object InvokeStatic(Vm vm, string owner, string name, string desc, object[] args)
@@ -224,6 +230,16 @@ namespace MicroEmu.Interp
             if (owner == "javax/microedition/lcdui/Display" && name == "getDisplay" && desc == "(Ljavax/microedition/midlet/MIDlet;)Ljavax/microedition/lcdui/Display;")
             {
                 return new JDisplay();
+            }
+            if (owner == "javax/microedition/lcdui/Font")
+            {
+                switch (name + desc)
+                {
+                    case "getDefaultFont()Ljavax/microedition/lcdui/Font;": return Font.DefaultFont;
+                    case "getFont(I)Ljavax/microedition/lcdui/Font;": return Font.GetFont((int)args[0]);
+                    case "getFont(III)Ljavax/microedition/lcdui/Font;":
+                        return Font.GetFont((int)args[0], (int)args[1], (int)args[2]);
+                }
             }
             if (owner == "javax/microedition/lcdui/Image" && name == "createImage")
             {
@@ -241,6 +257,11 @@ namespace MicroEmu.Interp
                         return MicroEmu.Lcdui.Image.CreateImage((MicroEmu.Lcdui.Image)args[0]);
                 }
             }
+            if (owner == "javax/microedition/lcdui/Image" && name == "createRGBImage"
+                && desc == "([IIIZ)Ljavax/microedition/lcdui/Image;")
+            {
+                return MicroEmu.Lcdui.Image.CreateRGBImage((int[])args[0], (int)args[1], (int)args[2], (int)args[3] != 0);
+            }
             if (owner == "javax/microedition/media/Manager" || owner == "javax/microedition/io/Connector" || owner == "javax/microedition/rms/RecordStore")
             {
                 object libResult;
@@ -248,6 +269,16 @@ namespace MicroEmu.Interp
                 {
                     return libResult;
                 }
+            }
+            if (M3g.IsM3g(owner))
+            {
+                if (owner == "javax/microedition/m3g/Graphics3D" && name == "getInstance"
+                    && desc == "()Ljavax/microedition/m3g/Graphics3D;")
+                    return M3g.New(owner);
+                if (owner == "javax/microedition/m3g/Loader" && name == "load"
+                    && desc == "([BI)[Ljavax/microedition/m3g/Object3D;")
+                    return new object[0];
+                return M3g.DefaultReturn(desc);
             }
             throw new MissingMethodException(owner + "." + name + desc + " is not supported yet");
         }
@@ -387,12 +418,25 @@ namespace MicroEmu.Interp
                     case "isMutable()Z": return image.IsMutable ? 1 : 0;
                     case "getGraphics()Ljavax/microedition/lcdui/Graphics;":
                         return new JGraphics(image.GetGraphics());
+                    case "getRGB([IIIIIII)V":
+                    {
+                        int[] rgb = (int[])a[0];
+                        int offset = (int)a[1], scan = (int)a[2];
+                        int x = (int)a[3], y = (int)a[4], w = (int)a[5], h = (int)a[6];
+                        for (int row = 0; row < h; row++)
+                            for (int col = 0; col < w; col++)
+                                rgb[offset + row * scan + col] = image.Pixels[(y + row) * image.Width + (x + col)];
+                        return null;
+                    }
                 }
                 throw new MissingMethodException("Image." + name + desc + " is not supported yet");
             }
 
+            var font = host as Font;
+            if (font != null) return FontCall(font, name, desc, a);
+
             var c = host as InterpCanvas;
-            if (c != null) return CanvasCall(c, name, desc, a);
+            if (c != null) return CanvasCall(vm, c, name, desc, a);
 
             var m = host as MidletState;
             if (m != null) return MidletCall(m, name, desc, a);
@@ -445,6 +489,28 @@ namespace MicroEmu.Interp
             throw new MissingMethodException(owner + "." + name + desc);
         }
 
+        // javax.microedition.lcdui.Font: metrics a game uses for layout and text positioning.
+        private static object FontCall(Font f, string name, string desc, object[] a)
+        {
+            switch (name + desc)
+            {
+                case "getHeight()I": return f.Height;
+                case "getBaselinePosition()I": return f.BaselinePosition;
+                case "charWidth(C)I": return f.CharWidth((char)(int)a[0]);
+                case "charsWidth([CII)I": return f.CharsWidth((char[])a[0], (int)a[1], (int)a[2]);
+                case "stringWidth(Ljava/lang/String;)I": return f.StringWidth((string)a[0]);
+                case "substringWidth(Ljava/lang/String;II)I": return f.SubstringWidth((string)a[0], (int)a[1], (int)a[2]);
+                case "getFace()I": return f.Face;
+                case "getStyle()I": return f.Style;
+                case "getSize()I": return f.Size;
+                case "isPlain()Z": return f.IsPlain ? 1 : 0;
+                case "isBold()Z": return f.IsBold ? 1 : 0;
+                case "isItalic()Z": return f.IsItalic ? 1 : 0;
+                case "isUnderlined()Z": return f.IsUnderlined ? 1 : 0;
+            }
+            throw new MissingMethodException("Font." + name + desc + " is not supported yet");
+        }
+
         private static object GraphicsCall(Graphics g, string name, string desc, object[] a)
         {
             switch (name + desc)
@@ -453,12 +519,27 @@ namespace MicroEmu.Interp
                 case "setColor(III)V": g.SetColor((int)a[0], (int)a[1], (int)a[2]); return null;
                 case "setGrayScale(I)V": g.SetGrayScale((int)a[0]); return null;
                 case "getColor()I": return g.Color;
+                case "getRedComponent()I": return g.RedComponent;
+                case "getGreenComponent()I": return g.GreenComponent;
+                case "getBlueComponent()I": return g.BlueComponent;
+                case "getGrayScale()I": return g.GrayScale;
+                case "setStrokeStyle(I)V": g.SetStrokeStyle((int)a[0]); return null;
+                case "getStrokeStyle()I": return g.StrokeStyle;
                 case "fillRect(IIII)V": g.FillRect((int)a[0], (int)a[1], (int)a[2], (int)a[3]); return null;
                 case "drawRect(IIII)V": g.DrawRect((int)a[0], (int)a[1], (int)a[2], (int)a[3]); return null;
                 case "drawLine(IIII)V": g.DrawLine((int)a[0], (int)a[1], (int)a[2], (int)a[3]); return null;
+                case "drawRoundRect(IIIIII)V": g.DrawRoundRect((int)a[0], (int)a[1], (int)a[2], (int)a[3], (int)a[4], (int)a[5]); return null;
+                case "fillRoundRect(IIIIII)V": g.FillRoundRect((int)a[0], (int)a[1], (int)a[2], (int)a[3], (int)a[4], (int)a[5]); return null;
+                case "drawArc(IIIIII)V": g.DrawArc((int)a[0], (int)a[1], (int)a[2], (int)a[3], (int)a[4], (int)a[5]); return null;
+                case "fillArc(IIIIII)V": g.FillArc((int)a[0], (int)a[1], (int)a[2], (int)a[3], (int)a[4], (int)a[5]); return null;
+                case "fillTriangle(IIIIII)V": g.FillTriangle((int)a[0], (int)a[1], (int)a[2], (int)a[3], (int)a[4], (int)a[5]); return null;
                 case "drawString(Ljava/lang/String;III)V": g.DrawString((string)a[0], (int)a[1], (int)a[2], (int)a[3]); return null;
+                case "drawSubstring(Ljava/lang/String;IIIII)V": g.DrawSubstring((string)a[0], (int)a[1], (int)a[2], (int)a[3], (int)a[4], (int)a[5]); return null;
                 case "drawChar(CIII)V": g.DrawChar((char)(int)a[0], (int)a[1], (int)a[2], (int)a[3]); return null;
+                case "drawChars([CIIIII)V": g.DrawChars((char[])a[0], (int)a[1], (int)a[2], (int)a[3], (int)a[4], (int)a[5]); return null;
                 case "translate(II)V": g.Translate((int)a[0], (int)a[1]); return null;
+                case "getTranslateX()I": return g.TranslateX;
+                case "getTranslateY()I": return g.TranslateY;
                 case "setClip(IIII)V": g.SetClip((int)a[0], (int)a[1], (int)a[2], (int)a[3]); return null;
                 case "clipRect(IIII)V": g.ClipRect((int)a[0], (int)a[1], (int)a[2], (int)a[3]); return null;
                 case "getClipX()I": return g.ClipX;
@@ -472,11 +553,14 @@ namespace MicroEmu.Interp
                 case "drawRegion(Ljavax/microedition/lcdui/Image;IIIIIIII)V":
                     g.DrawRegion((MicroEmu.Lcdui.Image)a[0], (int)a[1], (int)a[2], (int)a[3], (int)a[4],
                                  (int)a[5], (int)a[6], (int)a[7], (int)a[8]); return null;
+                case "drawRGB([IIIIIIIZ)V":
+                    g.DrawRGB((int[])a[0], (int)a[1], (int)a[2], (int)a[3], (int)a[4], (int)a[5], (int)a[6], (int)a[7] != 0);
+                    return null;
             }
             throw new MissingMethodException("Graphics." + name + desc + " is not supported yet");
         }
 
-        private static object CanvasCall(InterpCanvas c, string name, string desc, object[] a)
+        private static object CanvasCall(Vm vm, InterpCanvas c, string name, string desc, object[] a)
         {
             switch (name + desc)
             {
@@ -487,6 +571,15 @@ namespace MicroEmu.Interp
                 case "setFullScreenMode(Z)V": c.SetFullScreenMode((int)a[0] != 0); return null;
                 case "getGameAction(I)I": return c.GetGameAction((int)a[0]);
                 case "getKeyCode(I)I": return c.GetKeyCode((int)a[0]);
+                case "getKeyName(I)Ljava/lang/String;":
+                {
+                    int action = GameAction.FromKeyCode((int)a[0]);
+                    string keyName = ActionName(action);
+                    return keyName ?? ((int)a[0]).ToString();
+                }
+                case "hasPointerEvents()Z":
+                case "hasPointerMotionEvents()Z":
+                case "hasRepeatEvents()Z":
                 case "isDoubleBuffered()Z": return 1;
                 case "getGraphics()Ljavax/microedition/lcdui/Graphics;": return new JGraphics(c.GetGraphics());
                 case "flushGraphics()V": c.FlushGraphics(); return null;
@@ -507,7 +600,32 @@ namespace MicroEmu.Interp
                 case "sizeChanged":
                     return null;
             }
+            object baseResult = DisplayableCall(vm, c, name, desc, a);
+            if (baseResult != null || IsDisplayableVoid(name)) return baseResult;
             throw new MissingMethodException("Canvas." + name + desc + " is not supported yet");
+        }
+
+        private static bool IsDisplayableVoid(string name)
+        {
+            return name == "setTitle" || name == "addCommand" || name == "removeCommand"
+                || name == "setCommandListener" || name == "setTicker";
+        }
+
+        private static string ActionName(int action)
+        {
+            switch (action)
+            {
+                case GameAction.UP: return "UP";
+                case GameAction.DOWN: return "DOWN";
+                case GameAction.LEFT: return "LEFT";
+                case GameAction.RIGHT: return "RIGHT";
+                case GameAction.FIRE: return "FIRE";
+                case GameAction.GAME_A: return "GAME_A";
+                case GameAction.GAME_B: return "GAME_B";
+                case GameAction.GAME_C: return "GAME_C";
+                case GameAction.GAME_D: return "GAME_D";
+                default: return null;
+            }
         }
 
         private static object MidletCall(MidletState m, string name, string desc, object[] a)
@@ -515,7 +633,11 @@ namespace MicroEmu.Interp
             switch (name + desc)
             {
                 case "notifyDestroyed()V": m.Destroyed = true; return null;
-                case "getAppProperty(Ljava/lang/String;)Ljava/lang/String;": return null;
+                case "getAppProperty(Ljava/lang/String;)Ljava/lang/String;":
+                {
+                    string value;
+                    return AppProperties != null && AppProperties.TryGetValue((string)a[0], out value) ? value : null;
+                }
                 case "notifyPaused()V": return null;
                 case "resumeRequest()V": return null;
             }
@@ -551,6 +673,13 @@ namespace MicroEmu.Interp
                     var ic = cur as InterpCanvas;
                     return ic != null ? (object)ic.Self : cur;
                 }
+                case "setCurrentItem(Ljavax/microedition/lcdui/Item;)V":
+                    LcduiDisplay.SetCurrentItem(ExtractItem(a[0]));
+                    return null;
+                case "isColor()Z": return 1;
+                case "numColors()I": return 256;
+                case "flashBacklight(I)V":
+                case "vibrate(I)V": return null;
             }
             throw new MissingMethodException("Display." + name + desc + " is not supported yet");
         }
@@ -563,6 +692,15 @@ namespace MicroEmu.Interp
             var jo = raw as JObject;
             if (jo != null) return jo.Host as Displayable;
             return null;
+        }
+
+        private static Item ExtractItem(object raw)
+        {
+            if (raw == null) return null;
+            var item = raw as Item;
+            if (item != null) return item;
+            var jo = raw as JObject;
+            return jo == null ? null : jo.Host as Item;
         }
 
         private static string DescribeTarget(object raw)

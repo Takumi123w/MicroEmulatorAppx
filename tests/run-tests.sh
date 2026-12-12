@@ -65,6 +65,7 @@ jar(b + '/fixtures/midlet/game/game.jar', glob.glob(b + '/game/GameDemo*.class')
 jar(b + '/fixtures/midlet/game/widgets.jar', glob.glob(b + '/game/WidgetsVmDemo*.class'))
 jar(b + '/fixtures/midlet/rms/rms.jar', [b + '/game/RmsDemo.class'])
 jar(b + '/fixtures/midlet/game/items.jar', glob.glob(b + '/game/ItemsDemo*.class'))
+jar(b + '/fixtures/midlet/game/starfighter.jar', glob.glob(b + '/game/StarFighter*.class'))
 manifest = ('Manifest-Version: 1.0\r\nMIDlet-Name: Sample Game\r\nMIDlet-Vendor: Test Vendor\r\n'
             'MIDlet-Version: 1.2.0\r\nMIDlet-1: Main Game,,com.test.Main\r\n'
             'MIDlet-2: Other,,com.test.Other\r\n')
@@ -114,9 +115,24 @@ PY
 fi
 
 if [ -f "$BUILD/java/fixtures/midlet/game/demo.jar" ]; then
-  for t in MidletBridgeTest GameCanvasBridgeTest WidgetsVmBridgeTest RmsTest ItemsBridgeTest; do
+  for t in MidletBridgeTest GameCanvasBridgeTest WidgetsVmBridgeTest RmsTest ItemsBridgeTest RealGameTest; do
     run_test "$BUILD/java/fixtures/midlet" "midlet/$t.cs"
   done
+fi
+
+# Real third-party jars: load each NetBeans-built jar, start its MIDlet-1 from the manifest,
+# render a frame and send d-pad/fire input. The corpus is supplied locally, so CI skips when absent.
+if [ -d "$ROOT/NetBeansProjects" ] && [ -f "$BUILD/rt.jar" ]; then
+  compile_test 'midlet/RealJarsTest.cs' || fail=$((fail+1))
+  ok=0; bad=0
+  for jar in "$ROOT"/NetBeansProjects/*/dist/*.jar; do
+    [ -f "$jar" ] || continue
+    out=$(cd "$BUILD" && "$DOTNET_BIN" exec --runtimeconfig "$BUILD/test.runtimeconfig.json" "$BUILD/RealJarsTest.dll" "$jar" "$BUILD/rt.jar" 2>&1)
+    if echo "$out" | tail -1 | grep -q '^OK '; then ok=$((ok+1)); else echo "FAILED jar $(basename "$jar")"; echo "$out" | tail -3; bad=$((bad+1)); fi
+  done
+  echo "--- real jars ---"
+  echo "$ok jar(s) started, rendered and accepted input; $bad failed"
+  fail=$((fail+bad))
 fi
 
 echo

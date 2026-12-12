@@ -102,7 +102,7 @@ namespace MicroEmu.Interp
             var o = new JObject(c);
             for (var k = c; k != null; k = k.Super)
             {
-                foreach (var f in k.InstFields) o.Fields[f[0]] = ClassParser.DefaultValue(f[1]);
+                foreach (var f in k.InstFields) o.Fields[FieldKey(f[0], f[1])] = ClassParser.DefaultValue(f[1]);
             }
             return o;
         }
@@ -172,12 +172,24 @@ namespace MicroEmu.Interp
 
         // ---------- statics and fields ----------
 
+        // Obfuscated jarsh can declare several fields with the same name but different types
+        // (e.g. two fields called "a"). Java distinguishes them by descriptor, so field storage is
+        // keyed by name+descriptor throughout the interpreter.
+        public static string FieldKey(string name, string desc) { return name + ":" + desc; }
+
         private static JClass StaticOwner(JClass c, string name)
         {
             for (var k = c; k != null; k = k.Super)
             {
                 if (k.Statics.ContainsKey(name)) return k;
             }
+            return null;
+        }
+
+        private static string FindKey<T>(System.Collections.Generic.Dictionary<string, T> map, string name)
+        {
+            string prefix = name + ":";
+            foreach (var kv in map) if (kv.Key.StartsWith(prefix, StringComparison.Ordinal)) return kv.Key;
             return null;
         }
 
@@ -191,6 +203,11 @@ namespace MicroEmu.Interp
             return decl.Statics[name];
         }
 
+        public object GetStatic(string owner, string name, string desc)
+        {
+            return GetStatic(owner, name);
+        }
+
         public void PutStatic(string owner, string name, object v)
         {
             var c = Classes.Get(owner);
@@ -201,21 +218,38 @@ namespace MicroEmu.Interp
             decl.Statics[name] = v;
         }
 
+        public void PutStatic(string owner, string name, string desc, object v)
+        {
+            PutStatic(owner, name, v);
+        }
+
         public static object GetField(object o, string name)
+        {
+            return GetField(o, name, null);
+        }
+
+        public static object GetField(object o, string name, string desc)
         {
             if (o == null) throw new NullReferenceException(name);
             var jo = o as JObject;
             if (jo == null) throw new MissingFieldException(name);
             object v;
-            return jo.Fields.TryGetValue(name, out v) ? v : null;
+            string key = desc == null ? (FindKey(jo.Fields, name) ?? FieldKey(name, "")) : FieldKey(name, desc);
+            return jo.Fields.TryGetValue(key, out v) ? v : null;
         }
 
         public static void PutField(object o, string name, object v)
         {
+            PutField(o, name, null, v);
+        }
+
+        public static void PutField(object o, string name, string desc, object v)
+        {
             if (o == null) throw new NullReferenceException(name);
             var jo = o as JObject;
             if (jo == null) throw new MissingFieldException(name);
-            jo.Fields[name] = v;
+            string key = desc == null ? (FindKey(jo.Fields, name) ?? FieldKey(name, "")) : FieldKey(name, desc);
+            jo.Fields[key] = v;
         }
 
         // ---------- invocation ----------

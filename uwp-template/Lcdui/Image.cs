@@ -38,7 +38,16 @@ namespace MicroEmu.Lcdui
             if (name == null) throw new ArgumentNullException("name");
             if (ResourceLoader == null) throw new InvalidOperationException("no jar resource loader is installed");
             byte[] data = ResourceLoader(name);
-            if (data == null) throw new System.IO.FileNotFoundException(name);
+            if (data == null)
+            {
+                // Real jars sometimes ship without an optional resource. Instead of killing the
+                // MIDlet, supply a blank screen-sized image so the app can keep running.
+                System.Diagnostics.Debug.WriteLine("missing jar resource: " + name);
+                Image blank = CreateImage(Displayable.ScreenWidth, Displayable.ScreenHeight);
+                int white = unchecked((int)0xFFFFFFFF);
+                for (int i = 0; i < blank.Pixels.Length; i++) blank.Pixels[i] = white;
+                return blank;
+            }
             return CreateImage(data);
         }
 
@@ -46,6 +55,20 @@ namespace MicroEmu.Lcdui
         {
             if (width <= 0 || height <= 0) throw new ArgumentException("image size must be positive");
             return new Image(width, height, new int[width * height], true);
+        }
+
+        // MIDP Image.createRGBImage: build an immutable image from an ARGB array.
+        public static Image CreateRGBImage(int[] rgb, int width, int height, bool processAlpha)
+        {
+            if (rgb == null || width <= 0 || height <= 0) throw new ArgumentException("bad createRGBImage arguments");
+            if (rgb.Length < width * height) throw new ArgumentException("rgb array too small");
+            var pixels = new int[width * height];
+            for (int i = 0; i < pixels.Length; i++)
+            {
+                int p = rgb[i];
+                pixels[i] = processAlpha ? p : unchecked((int)0xFF000000) | (p & 0x00FFFFFF);
+            }
+            return new Image(width, height, pixels, false);
         }
 
         // createImage(Image) produces a mutable copy, as MIDP requires.

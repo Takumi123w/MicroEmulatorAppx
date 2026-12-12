@@ -197,6 +197,7 @@ namespace LumiaApp
                 var table = JarClassLoader.Load(new MemoryStream(_jarData));
                 var resourceLoader = JarClassLoader.ResourceLoader(_jarData);
                 Connector.ResourceResolver = resourceLoader;
+                Javax.AppProperties = _jarInfo.Attributes;
                 Javax.StartMidlet(table, _jarInfo.Midlets[0].ClassName, resourceLoader);
                 RenderScreen();
                 TxtJarInfo.Text += "\nRunning " + _jarInfo.Midlets[0].Name + ". Use the arrow keys, Enter and number keys.";

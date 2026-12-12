@@ -15,4 +15,9 @@ public abstract class Canvas extends Displayable {
     public native void setFullScreenMode(boolean mode);
     public native int getGameAction(int keyCode);
     public native int getKeyCode(int gameAction);
+    public native String getKeyName(int keyCode);
+    public native boolean hasPointerEvents();
+    public native boolean hasPointerMotionEvents();
+    public native boolean hasRepeatEvents();
+    public native boolean isDoubleBuffered();
 }

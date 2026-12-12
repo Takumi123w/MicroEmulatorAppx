@@ -35,6 +35,21 @@ public class Random {
         return next(32);
     }
 
+    public int nextInt(int n) {
+        if (n <= 0) throw new IllegalArgumentException("n must be positive");
+        if ((n & -n) == n) return (int) ((n * (long) next(31)) >> 31);
+        int bits, val;
+        do { bits = next(31); val = bits % n; } while (bits - val + (n - 1) < 0);
+        return val;
+    }
+
+    public void nextBytes(byte[] bytes) {
+        for (int i = 0; i < bytes.length;) {
+            for (int rnd = nextInt(), n = Math.min(bytes.length - i, 4); n-- > 0; rnd >>= 8)
+                bytes[i++] = (byte) rnd;
+        }
+    }
+
     public long nextLong() {
         return ((long) next(32) << 32) + next(32);
     }

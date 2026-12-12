@@ -88,6 +88,8 @@
       <LogicalName>MicroEmu.rt.jar</LogicalName>
     </EmbeddedResource>
     <Compile Include="Interp\Rms.cs" />
+
+    <Compile Include="Interp\M3g.cs" />
     <Compile Include="Media\MediaPlayer.cs" />
     <Compile Include="Io\Connector.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
