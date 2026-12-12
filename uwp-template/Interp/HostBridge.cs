@@ -82,7 +82,10 @@ namespace MicroEmu.Interp
                 var src = (Array)args[0];
                 var dst = (Array)args[2];
                 if (src == null || dst == null) throw new NullReferenceException("arraycopy");
-                Array.Copy(src, (int)args[1], dst, (int)args[3], (int)args[4]);
+                int sp = (int)args[1], dp = (int)args[3], n = (int)args[4];
+                if (sp < 0 || dp < 0 || n < 0 || sp > src.Length - n || dp > dst.Length - n)
+                    throw new HostJavaException("java/lang/ArrayIndexOutOfBoundsException", "arraycopy: length " + n + " out of bounds");
+                Array.Copy(src, sp, dst, dp, n);
                 return null;
             }
             object result;
