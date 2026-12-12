@@ -30,8 +30,9 @@ namespace MicroEmu.Interp
     // for debug output; routing it to the host console keeps those apps running.
     public sealed class JPrintStream
     {
-        public void Print(string s) { Console.Write(s); }
-        public void Println(string s) { Console.WriteLine(s); }
+        // UWP has no System.Console; Debug output shows in the debugger and the Visual Studio output window.
+        public void Print(string s) { System.Diagnostics.Debug.Write(s); }
+        public void Println(string s) { System.Diagnostics.Debug.WriteLine(s); }
     }
 
     // java.lang.Runtime: enough of the memory API for CLDC apps that check free memory at startup.

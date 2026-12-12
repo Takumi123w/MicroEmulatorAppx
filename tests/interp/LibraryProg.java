@@ -27,7 +27,9 @@ public class LibraryProg {
         Hashtable h = new Hashtable();
         h.put("k", "v");
         sb.append(h.get("k")).append(',');
-        sb.append(System.getProperty("microedition.platform") == null ? 1 : 0);
+        // Unknown keys return null on both a desktop JVM and the runtime. microedition.* is intentionally
+        // defined by the runtime (Lumia_J2ME), so it cannot be compared against a plain JVM.
+        sb.append(System.getProperty("no.such.property") == null ? 1 : 0);
         return sb.toString();
     }
 
