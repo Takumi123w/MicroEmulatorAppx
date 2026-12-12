@@ -551,8 +551,10 @@ namespace MicroEmu.Interp
                     f.Push((o != null && vm.IsInstance(o, cn)) ? 1 : 0);
                     f.Pc += 3; return;
                 }
-                case 194: case 195: // monitorenter / monitorexit: single-threaded, no-op
-                    f.Pop(); f.Pc++; return;
+                case 194: // monitorenter: holds block the interpreter lock from yielding (see Vm.MaybeYield)
+                    f.Pop(); Vm.MonitorDepth++; f.Pc++; return;
+                case 195: // monitorexit
+                    f.Pop(); if (Vm.MonitorDepth > 0) Vm.MonitorDepth--; f.Pc++; return;
                 case 196: // wide
                 {
                     int op2 = c[pc + 1] & 0xff;

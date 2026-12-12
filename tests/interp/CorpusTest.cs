@@ -9,7 +9,7 @@ class CorpusTest
 {
     static readonly string[] Programs =
     {
-        "LangTests", "StringTests", "UtilTests", "IoTests", "MathTests", "GameTests",
+        "LangTests", "StringTests", "UtilTests", "IoTests", "MathTests", "GameTests", "ThreadTests",
     };
 
     // args: corpus.jar rt.jar (the runtime is merged into every table, as in the app)

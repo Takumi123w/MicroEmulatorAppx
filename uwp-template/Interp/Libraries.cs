@@ -62,9 +62,18 @@ namespace MicroEmu.Interp
             });
         }
 
+        // Thread.sleep: the interpreter lock is free while this thread waits.
         public static void Sleep(long ms)
         {
-            if (ms > 0) System.Threading.Tasks.Task.Delay((int)Math.Min(ms, int.MaxValue)).Wait();
+            Vm.ReleaseGilWhileBlocked();
+            try
+            {
+                System.Threading.Tasks.Task.Delay((int)Math.Max(0, Math.Min(ms, int.MaxValue))).Wait();
+            }
+            finally
+            {
+                Vm.ReacquireGilAfterBlocking();
+            }
         }
     }
 

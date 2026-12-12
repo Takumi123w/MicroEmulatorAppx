@@ -211,7 +211,72 @@ namespace MicroEmu.Interp
 
         // ---------- invocation ----------
 
+        // ---------- interpreter lock ----------
+        // Interpreted threads (Thread.start) and the UI thread share one VM. Only the holder of this lock
+        // runs interpreted code. It is released by Thread.sleep and handed over now and then between calls,
+        // so a game loop cannot starve the screen. A thread inside a synchronized block does not yield.
+        private static readonly System.Threading.SemaphoreSlim Gil = new System.Threading.SemaphoreSlim(1, 1);
+        private static int _gilWaiting;
+        private static int _yieldCounter;
+        [ThreadStatic] private static int _gilDepth;
+        [ThreadStatic] internal static int MonitorDepth;
+
+        internal static bool GilHeldByThisThread { get { return _gilDepth > 0; } }
+
+        internal static void EnterGil()
+        {
+            if (_gilDepth++ == 0) WaitGil();
+        }
+
+        internal static void ExitGil()
+        {
+            if (--_gilDepth == 0) Gil.Release();
+        }
+
+        private static void WaitGil()
+        {
+            System.Threading.Interlocked.Increment(ref _gilWaiting);
+            Gil.Wait();
+            System.Threading.Interlocked.Decrement(ref _gilWaiting);
+        }
+
+        // Gives the lock up while blocked (sleep), if this thread holds it.
+        internal static void ReleaseGilWhileBlocked()
+        {
+            if (_gilDepth > 0) Gil.Release();
+        }
+
+        internal static void ReacquireGilAfterBlocking()
+        {
+            if (_gilDepth > 0) WaitGil();
+        }
+
+        // Called on method entry: hands the lock to a waiting thread every so often.
+        private static void MaybeYield()
+        {
+            if (_gilDepth != 1 || MonitorDepth != 0) return;
+            if (System.Threading.Volatile.Read(ref _gilWaiting) == 0) return;
+            if ((++_yieldCounter & 63) != 0) return;
+            Gil.Release();
+            System.Threading.Tasks.Task.Delay(0).Wait();
+            WaitGil();
+        }
+
         public object InvokeStaticInternal(string owner, string name, string desc, object[] args)
+        {
+            EnterGil();
+            try
+            {
+                MaybeYield();
+                return InvokeStaticCore(owner, name, desc, args);
+            }
+            finally
+            {
+                ExitGil();
+            }
+        }
+
+        private object InvokeStaticCore(string owner, string name, string desc, object[] args)
         {
             var c = Classes.Get(owner);
             if (c != null)
@@ -225,6 +290,20 @@ namespace MicroEmu.Interp
         }
 
         public object InvokeVirtualInternal(int op, object recv, string owner, string name, string desc, object[] args)
+        {
+            EnterGil();
+            try
+            {
+                MaybeYield();
+                return InvokeVirtualCore(op, recv, owner, name, desc, args);
+            }
+            finally
+            {
+                ExitGil();
+            }
+        }
+
+        private object InvokeVirtualCore(int op, object recv, string owner, string name, string desc, object[] args)
         {
             if (recv == null) throw new NullReferenceException(owner + "." + name);
             var jo = recv as JObject;
