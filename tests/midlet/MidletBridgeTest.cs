@@ -12,6 +12,7 @@ class ML {
             var d = Javax.LcduiDisplay;
             Javax.StartMidlet(table, "Demo");
             d.Render();
+            Console.WriteLine("DBG current=" + (d.Current == null ? "null" : d.Current.GetType().Name) + " px25_50=" + Px(d, 25, 50).ToString("X8") + " px200_200=" + Px(d, 200, 200).ToString("X8") + " px0_0=" + Px(d, 0, 0).ToString("X8"));
             int teal = unchecked((int)0xFF00ABA9);
             int white = unchecked((int)0xFFFFFFFF);
             C(Px(d, 25, 50) == teal, "teal box drawn at x=20 (interpreted paint)");

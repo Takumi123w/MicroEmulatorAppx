@@ -235,7 +235,7 @@ namespace MicroEmu.Interp
                         return MicroEmu.Lcdui.Image.CreateImage((MicroEmu.Lcdui.Image)args[0]);
                 }
             }
-            if (owner == "javax/microedition/media/Manager" || owner == "javax/microedition/io/Connector")
+            if (owner == "javax/microedition/media/Manager" || owner == "javax/microedition/io/Connector" || owner == "javax/microedition/rms/RecordStore")
             {
                 object libResult;
                 if (Libraries.TryInvokeStatic(owner, name, desc, args, out libResult))
@@ -244,6 +244,16 @@ namespace MicroEmu.Interp
                 }
             }
             throw new MissingMethodException(owner + "." + name + desc + " is not supported yet");
+        }
+
+        // Interpreted code creates arrays as object[]; host constructors want string[].
+        private static string[] StrArray(object o)
+        {
+            if (o == null) return null;
+            var src = (object[])o;
+            var r = new string[src.Length];
+            for (int i = 0; i < src.Length; i++) r[i] = (string)src[i];
+            return r;
         }
 
         public static object NewLcdui(Vm vm, string cls, string desc, object[] a)
@@ -294,7 +304,7 @@ namespace MicroEmu.Interp
                     if (desc == "(Ljava/lang/String;I)V")
                         return new List((string)a[0], (int)a[1]);
                     if (desc == "(Ljava/lang/String;I[Ljava/lang/String;[Ljavax/microedition/lcdui/Image;)V")
-                        return new List((string)a[0], (int)a[1], (string[])a[2], null);
+                        return new List((string)a[0], (int)a[1], StrArray(a[2]), null);
                     break;
                 case "javax/microedition/lcdui/TextBox":
                     if (desc == "(Ljava/lang/String;Ljava/lang/String;II)V")
@@ -316,7 +326,7 @@ namespace MicroEmu.Interp
                     if (desc == "(Ljava/lang/String;I)V")
                         return new ChoiceGroup((string)a[0], (int)a[1]);
                     if (desc == "(Ljava/lang/String;I[Ljava/lang/String;[Ljavax/microedition/lcdui/Image;)V")
-                        return new ChoiceGroup((string)a[0], (int)a[1], (string[])a[2], null);
+                        return new ChoiceGroup((string)a[0], (int)a[1], StrArray(a[2]), null);
                     break;
                 case "javax/microedition/lcdui/DateField":
                     if (desc == "(Ljava/lang/String;I)V")
