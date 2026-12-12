@@ -77,6 +77,8 @@ namespace MicroEmu.Interp
             if (t is NullReferenceException) return new JThrowable("java/lang/NullPointerException", null);
             if (t is IndexOutOfRangeException) return new JThrowable("java/lang/ArrayIndexOutOfBoundsException", t.Message);
             if (t is DivideByZeroException) return new JThrowable("java/lang/ArithmeticException", "/ by zero");
+            // .NET range errors come from String operations (substring, getChars, ...), which Java reports this way.
+            if (t is ArgumentOutOfRangeException) return new JThrowable("java/lang/StringIndexOutOfBoundsException", t.Message);
             if (t is InvalidCastException) return new JThrowable("java/lang/ClassCastException", t.Message);
             var hj = t as HostJavaException;
             if (hj != null) return new JThrowable(hj.ClassName, hj.Message);

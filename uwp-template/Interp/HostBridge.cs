@@ -217,7 +217,12 @@ namespace MicroEmu.Interp
                 switch (name + desc)
                 {
                     case "length()I": return s.Length;
-                    case "charAt(I)C": return (int)s[(int)args[0]];
+                    case "charAt(I)C":
+                        {
+                            int ci = (int)args[0];
+                            if (ci < 0 || ci >= s.Length) throw new HostJavaException("java/lang/StringIndexOutOfBoundsException", "index " + ci + ", length " + s.Length);
+                            return (int)s[ci];
+                        }
                     case "equals(Ljava/lang/Object;)Z": return (args[0] is string && (string)args[0] == s) ? 1 : 0;
                     case "hashCode()I": return JavaFormat.StringHash(s);
                     case "toString()Ljava/lang/String;": return s;
