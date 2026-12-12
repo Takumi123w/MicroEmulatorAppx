@@ -210,20 +210,7 @@ namespace LumiaApp
 
         private static int MapKey(VirtualKey key)
         {
-            switch (key)
-            {
-                case VirtualKey.Up: return GameAction.CODE_UP;
-                case VirtualKey.Down: return GameAction.CODE_DOWN;
-                case VirtualKey.Left: return GameAction.CODE_LEFT;
-                case VirtualKey.Right: return GameAction.CODE_RIGHT;
-                case VirtualKey.Enter: return GameAction.CODE_SELECT;
-                case VirtualKey.Multiply: return GameAction.KEY_STAR;
-                case (VirtualKey)187: return GameAction.KEY_POUND; // '+' / '#' key on standard keyboards
-            }
-            if (key >= VirtualKey.Number0 && key <= VirtualKey.Number9) return (int)key;
-            if (key >= VirtualKey.NumberPad0 && key <= VirtualKey.NumberPad9)
-                return GameAction.KEY_NUM0 + ((int)key - (int)VirtualKey.NumberPad0);
-            return 0;
+            return KeyMap.Lookup(key);
         }
 
         private void Page_KeyDown(object sender, KeyRoutedEventArgs e)
