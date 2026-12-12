@@ -10,11 +10,14 @@ class RealGameTest {
     static int fails;
     static void C(bool ok, string n) { Console.WriteLine((ok ? "PASS " : "FAIL ") + n); if (!ok) fails++; }
     static int Px(Display d, int x, int y) { return d.Frame[y * Displayable.ScreenWidth + x]; }
-    // Glyphs are anti-aliased, so text checks look for the color anywhere in the text's area.
-    static bool AnyPx(Display d, int x0, int y0, int x1, int y1, int argb) {
+    // Glyphs are anti-aliased, so white text on black shows as light grays rather than exact white:
+    // look for a pixel with every channel at least 0x80 anywhere in the text's area.
+    static bool AnyLightPx(Display d, int x0, int y0, int x1, int y1) {
         for (int y = y0; y < y1; y++)
-            for (int x = x0; x < x1; x++)
-                if (Px(d, x, y) == argb) return true;
+            for (int x = x0; x < x1; x++) {
+                int p = Px(d, x, y);
+                if (((p >> 16) & 0xFF) >= 0x80 && ((p >> 8) & 0xFF) >= 0x80 && (p & 0xFF) >= 0x80) return true;
+            }
         return false;
     }
 
@@ -30,7 +33,7 @@ class RealGameTest {
             d.Render();
             C(Px(d, 200, 200) == unchecked((int)0xFF000000), "game clears the whole canvas to black");
             C(Px(d, 42, 52) == unchecked((int)0xFF00FF00), "ship image drawn green by interpreted paint");
-            C(AnyPx(d, 2, 2, 40, 14, unchecked((int)0xFFFFFFFF)), "HUD text drawn in white with the game's Font");
+            C(AnyLightPx(d, 2, 2, 40, 14), "HUD text drawn in white with the game's Font");
             C(Px(d, 6, 56) == unchecked((int)0xFF00FFFF), "fillTriangle drawn cyan");
             C(Px(d, 10, 75) == unchecked((int)0xFFFFFF00), "clipped fillRect drawn yellow");
             C(Px(d, 152, 72) == unchecked((int)0xFFFF00FF), "translated fillRect drawn magenta");
