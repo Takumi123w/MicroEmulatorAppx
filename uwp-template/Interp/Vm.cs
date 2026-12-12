@@ -38,6 +38,15 @@ namespace MicroEmu.Interp
     }
 
     // Library exception objects (NullPointerException, IllegalArgumentException, ...).
+    // java.lang.Class instance: the name of a runtime class.
+    public sealed class JClassObj
+    {
+        public readonly string Name;
+        public JClassObj(string internalName) { Name = internalName; }
+        public string DottedName { get { return Name.Replace('/', '.'); } }
+        public bool IsInterface { get { return false; } }
+    }
+
     public sealed class JThrowable
     {
         public readonly string ClassName;
@@ -306,6 +315,8 @@ namespace MicroEmu.Interp
         private object InvokeVirtualCore(int op, object recv, string owner, string name, string desc, object[] args)
         {
             if (recv == null) throw new NullReferenceException(owner + "." + name);
+            // getClass() is final in java.lang.Object, so it is answered here for every receiver.
+            if (name == "getClass" && desc == "()Ljava/lang/Class;") return new JClassObj(HostBridge.RuntimeClassName(recv));
             var jo = recv as JObject;
             if (jo != null)
             {

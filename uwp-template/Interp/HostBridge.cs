@@ -170,8 +170,43 @@ namespace MicroEmu.Interp
             throw new MissingMethodException(owner + "." + name + desc + " on " + jo.Cls.Name);
         }
 
+        // Internal (slash) name of the runtime class of any value.
+        public static string RuntimeClassName(object o)
+        {
+            var jo = o as JObject;
+            if (jo != null) return jo.Cls.Name;
+            if (o is string) return "java/lang/String";
+            if (o is int) return "java/lang/Integer";
+            if (o is long) return "java/lang/Long";
+            if (o is double) return "java/lang/Double";
+            if (o is float) return "java/lang/Float";
+            if (o is short) return "java/lang/Short";
+            if (o is sbyte || o is byte) return "java/lang/Byte";
+            if (o is JStringBuilder) return "java/lang/StringBuffer";
+            if (o is JThread) return "java/lang/Thread";
+            var jt = o as JThrowable;
+            if (jt != null) return jt.ClassName;
+            if (o is char[]) return "[C";
+            if (o is byte[]) return "[B";
+            if (o is int[]) return "[I";
+            if (o is object[]) return "[Ljava/lang/Object;";
+            return "java/lang/Object";
+        }
+
         public static object InvokeVirtual(Vm vm, object recv, string owner, string name, string desc, object[] args)
         {
+            var cls = recv as JClassObj;
+            if (cls != null)
+            {
+                switch (name + desc)
+                {
+                    case "getName()Ljava/lang/String;": return cls.DottedName;
+                    case "toString()Ljava/lang/String;": return (cls.IsInterface ? "interface " : "class ") + cls.DottedName;
+                    case "hashCode()I": return JavaFormat.StringHash(cls.DottedName);
+                    case "equals(Ljava/lang/Object;)Z": return ReferenceEquals(recv, args[0]) || (args[0] is JClassObj && ((JClassObj)args[0]).Name == cls.Name) ? 1 : 0;
+                }
+                throw new MissingMethodException("java/lang/Class." + name + desc);
+            }
             if (Javax.IsHost(recv)) return Javax.InvokeOnHost(vm, recv, owner, name, desc, args);
             var s = recv as string;
             if (s != null)
