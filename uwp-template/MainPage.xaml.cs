@@ -32,6 +32,7 @@ namespace LumiaApp
             this.Loaded += MainPage_Loaded;
             this.KeyDown += Page_KeyDown;
             this.KeyUp += Page_KeyUp;
+            KeypadPanel.Children.Add(VirtualKeypad.Build(OnVirtualKey));
             WireRecordStorePersistence();
         }
 
@@ -218,6 +219,8 @@ namespace LumiaApp
                 case VirtualKey.Right: return GameAction.CODE_RIGHT;
                 case VirtualKey.Enter: return GameAction.CODE_SELECT;
                 case VirtualKey.Multiply: return GameAction.KEY_STAR;
+                case VirtualKey.F1: return GameAction.CODE_SOFT1;
+                case VirtualKey.F2: return GameAction.CODE_SOFT2;
                 case (VirtualKey)187: return GameAction.KEY_POUND; // '+' / '#' key on standard keyboards
             }
             if (key >= VirtualKey.Number0 && key <= VirtualKey.Number9) return (int)key;
@@ -240,6 +243,26 @@ namespace LumiaApp
                 TxtJarInfo.Text += "\nThe MIDlet stopped: " + ex.Message;
             }
             e.Handled = true;
+        }
+
+        // Keys pressed on the on-screen keypad go to the MIDlet exactly like hardware keys.
+        private void OnVirtualKey(int code, bool down)
+        {
+            try
+            {
+                if (down) Javax.LcduiDisplay.KeyPressed(code);
+                else Javax.LcduiDisplay.KeyReleased(code);
+                RenderScreen();
+            }
+            catch (Exception ex)
+            {
+                TxtJarInfo.Text += "\nThe MIDlet stopped: " + ex.Message;
+            }
+        }
+
+        private void ChkKeypad_Changed(object sender, RoutedEventArgs e)
+        {
+            KeypadPanel.Visibility = ChkKeypad.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         }
 
         private void Page_KeyUp(object sender, KeyRoutedEventArgs e)
