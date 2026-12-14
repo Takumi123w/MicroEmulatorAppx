@@ -23,24 +23,31 @@
                 <StackPanel x:Name="RecentJarsPanel"/>
             </StackPanel>
         </ScrollViewer>
-        <ScrollViewer x:Name="EmulatorPanel" Visibility="Collapsed">
-            <StackPanel Margin="12">
-                <Grid Margin="0,0,0,10">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="Auto"/>
-                    </Grid.ColumnDefinitions>
-                    <Button x:Name="BtnBackToStart" Grid.Column="0" Content="Back" Click="BtnBackToStart_Click"/>
-                    <TextBlock x:Name="TxtEmulatorTitle" Grid.Column="1" Text="MicroEmulator" FontSize="18" FontWeight="Bold" Foreground="#FFFFFF" VerticalAlignment="Center" Margin="10,0,10,0" TextTrimming="CharacterEllipsis"/>
-                    <Button x:Name="BtnViewLog" Grid.Column="2" Content="Log" Click="BtnViewLog_Click"/>
-                </Grid>
-                <Image x:Name="ScreenImage" Width="240" Height="320" Stretch="Fill" HorizontalAlignment="Left"/>
-                <StackPanel x:Name="CommandButtonsPanel" Orientation="Horizontal" Margin="0,8,0,0"/>
-                <CheckBox x:Name="ChkKeypad" Content="Show keypad" IsChecked="True" Margin="0,12,0,0"/>
-                <StackPanel x:Name="KeypadPanel"/>
-            </StackPanel>
-        </ScrollViewer>
+        <Grid x:Name="EmulatorPanel" Visibility="Collapsed" Padding="8">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <Grid Grid.Row="0" Margin="0,0,0,6">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <Button x:Name="BtnBackToStart" Grid.Column="0" Content="Back" MinWidth="0" Padding="10,6" Click="BtnBackToStart_Click"/>
+                <TextBlock x:Name="TxtEmulatorTitle" Grid.Column="1" Text="MicroEmulator" FontSize="16" FontWeight="Bold" Foreground="#FFFFFF" VerticalAlignment="Center" Margin="8,0,8,0" TextTrimming="CharacterEllipsis"/>
+                <CheckBox x:Name="ChkKeypad" Grid.Column="2" Content="Pad" IsChecked="True" MinWidth="0" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                <Button x:Name="BtnViewLog" Grid.Column="3" Content="Log" MinWidth="0" Padding="10,6" Click="BtnViewLog_Click"/>
+            </Grid>
+            <Border Grid.Row="1" Background="#000000" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+                <Image x:Name="ScreenImage" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <StackPanel x:Name="CommandButtonsPanel" Grid.Row="2" Orientation="Horizontal" Margin="0,4,0,0"/>
+            <Grid x:Name="KeypadPanel" Grid.Row="3" HorizontalAlignment="Stretch"/>
+        </Grid>
         <Grid x:Name="LogOverlay" Visibility="Collapsed" Background="#F0111111" Padding="12">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>

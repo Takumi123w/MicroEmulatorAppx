@@ -829,8 +829,18 @@ namespace LumiaApp
             MicroEmu.Lcdui.Displayable.ScreenHeight = s.Height;
             if (ScreenImage != null)
             {
-                ScreenImage.Width = Math.Round(s.Width * s.Scale);
-                ScreenImage.Height = Math.Round(s.Height * s.Scale);
+                ScreenImage.Width = double.NaN;
+                ScreenImage.Height = double.NaN;
+                if (s.Scale > 1.0)
+                {
+                    ScreenImage.MaxWidth = double.PositiveInfinity;
+                    ScreenImage.MaxHeight = double.PositiveInfinity;
+                }
+                else
+                {
+                    ScreenImage.MaxWidth = Math.Round(s.Width * s.Scale);
+                    ScreenImage.MaxHeight = Math.Round(s.Height * s.Scale);
+                }
             }
             if (ChkKeypad != null)
             {

@@ -32,23 +32,47 @@ namespace LumiaApp
             }
         }
 
-        public static StackPanel Build(Action<int, bool> sendKey)
+        public static Grid Build(Action<int, bool> sendKey)
         {
-            var root = new StackPanel
+            var root = new Grid
             {
-                Orientation = Orientation.Vertical,
-                HorizontalAlignment = HorizontalAlignment.Left,
-                Margin = new Thickness(0, 8, 0, 0)
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                Margin = new Thickness(0, 4, 0, 0)
             };
+            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-            var soft = new StackPanel { Orientation = Orientation.Horizontal };
-            soft.Children.Add(Key("Soft 1", GameAction.CODE_SOFT1, sendKey, 112, 36));
-            soft.Children.Add(Key("Soft 2", GameAction.CODE_SOFT2, sendKey, 112, 36));
+            var soft = new Grid { HorizontalAlignment = HorizontalAlignment.Stretch };
+            soft.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            soft.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var s1 = Key("Soft 1", GameAction.CODE_SOFT1, sendKey, 32);
+            var s2 = Key("Soft 2", GameAction.CODE_SOFT2, sendKey, 32);
+            Grid.SetColumn(s1, 0);
+            Grid.SetColumn(s2, 1);
+            soft.Children.Add(s1);
+            soft.Children.Add(s2);
+            Grid.SetRow(soft, 0);
             root.Children.Add(soft);
 
-            var body = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0) };
-            body.Children.Add(DPad(sendKey));
-            body.Children.Add(PhonePad(sendKey));
+            var body = new Grid
+            {
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                Margin = new Thickness(0, 4, 0, 0)
+            };
+            body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            var dpad = DPad(sendKey);
+            dpad.Margin = new Thickness(0, 0, 4, 0);
+            Grid.SetColumn(dpad, 0);
+            body.Children.Add(dpad);
+
+            var num = PhonePad(sendKey);
+            num.Margin = new Thickness(4, 0, 0, 0);
+            Grid.SetColumn(num, 1);
+            body.Children.Add(num);
+
+            Grid.SetRow(body, 1);
             root.Children.Add(body);
             return root;
         }
@@ -57,11 +81,11 @@ namespace LumiaApp
         private static Grid DPad(Action<int, bool> send)
         {
             var g = NewGrid(3, 3);
-            Place(g, Key("▲", GameAction.CODE_UP, send, 56, 44), 0, 1);
-            Place(g, Key("◀", GameAction.CODE_LEFT, send, 56, 44), 1, 0);
-            Place(g, Key("OK", GameAction.CODE_SELECT, send, 56, 44), 1, 1);
-            Place(g, Key("▶", GameAction.CODE_RIGHT, send, 56, 44), 1, 2);
-            Place(g, Key("▼", GameAction.CODE_DOWN, send, 56, 44), 2, 1);
+            Place(g, Key("▲", GameAction.CODE_UP, send, 42), 0, 1);
+            Place(g, Key("◀", GameAction.CODE_LEFT, send, 42), 1, 0);
+            Place(g, Key("OK", GameAction.CODE_SELECT, send, 42), 1, 1);
+            Place(g, Key("▶", GameAction.CODE_RIGHT, send, 42), 1, 2);
+            Place(g, Key("▼", GameAction.CODE_DOWN, send, 42), 2, 1);
             return g;
         }
 
@@ -76,16 +100,16 @@ namespace LumiaApp
                 if (labels[i] == "*") code = GameAction.KEY_STAR;
                 else if (labels[i] == "#") code = GameAction.KEY_POUND;
                 else code = GameAction.KEY_NUM0 + (labels[i][0] - '0');
-                Place(g, Key(labels[i], code, send, 56, 44), i / 3, i % 3);
+                Place(g, Key(labels[i], code, send, 31), i / 3, i % 3);
             }
             return g;
         }
 
         private static Grid NewGrid(int rows, int cols)
         {
-            var g = new Grid { Margin = new Thickness(0, 0, 12, 0) };
-            for (int r = 0; r < rows; r++) g.RowDefinitions.Add(new RowDefinition());
-            for (int c = 0; c < cols; c++) g.ColumnDefinitions.Add(new ColumnDefinition());
+            var g = new Grid { HorizontalAlignment = HorizontalAlignment.Stretch };
+            for (int r = 0; r < rows; r++) g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            for (int c = 0; c < cols; c++) g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             return g;
         }
 
@@ -96,16 +120,20 @@ namespace LumiaApp
             g.Children.Add(b);
         }
 
-        private static Button Key(string label, int code, Action<int, bool> send, double width, double height)
+        private static Button Key(string label, int code, Action<int, bool> send, double height)
         {
             var tile = new KeyTile { Code = code, Send = send };
             var b = new Button
             {
                 Content = label,
-                Width = width,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                VerticalAlignment = VerticalAlignment.Stretch,
+                MinWidth = 0,
+                MinHeight = 0,
                 Height = height,
-                Margin = new Thickness(3),
+                Margin = new Thickness(2),
                 Padding = new Thickness(0),
+                FontSize = 14,
                 IsTabStop = false
             };
             // handledEventsToo: Button marks some pointer events handled, and the keypad still needs them.
