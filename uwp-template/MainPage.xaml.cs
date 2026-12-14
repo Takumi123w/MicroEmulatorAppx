@@ -32,6 +32,22 @@ namespace LumiaApp
             this.Loaded += MainPage_Loaded;
             this.KeyDown += Page_KeyDown;
             this.KeyUp += Page_KeyUp;
+
+            // Build the keypad here, after InitializeComponent has assigned the named elements.
+            // Do not wire the checkbox events in XAML: IsChecked="True" raises Checked while the
+            // XAML is still being parsed, before KeypadPanel exists, which used to crash on launch.
+            try
+            {
+                KeypadPanel.Children.Add(VirtualKeypad.Build(OnVirtualKey));
+                ChkKeypad.Checked += ChkKeypad_Changed;
+                ChkKeypad.Unchecked += ChkKeypad_Changed;
+                ChkKeypad_Changed(null, null);
+            }
+            catch (Exception)
+            {
+                // The keypad is optional; keep the emulator usable with the hardware keyboard.
+                if (ChkKeypad != null) ChkKeypad.IsEnabled = false;
+            }
             WireRecordStorePersistence();
         }
 
@@ -227,6 +243,28 @@ namespace LumiaApp
                 TxtJarInfo.Text += "\nThe MIDlet stopped: " + ex.Message;
             }
             e.Handled = true;
+        }
+
+        // Keys pressed on the on-screen keypad go to the MIDlet exactly like hardware keys.
+        private void OnVirtualKey(int code, bool down)
+        {
+            try
+            {
+                if (down) Javax.LcduiDisplay.KeyPressed(code);
+                else Javax.LcduiDisplay.KeyReleased(code);
+                RenderScreen();
+            }
+            catch (Exception ex)
+            {
+                TxtJarInfo.Text += "\nThe MIDlet stopped: " + ex.Message;
+            }
+        }
+
+        private void ChkKeypad_Changed(object sender, RoutedEventArgs e)
+        {
+            if (KeypadPanel == null) return;
+            KeypadPanel.Visibility = ChkKeypad != null && ChkKeypad.IsChecked == true
+                ? Visibility.Visible : Visibility.Collapsed;
         }
 
         private void Page_KeyUp(object sender, KeyRoutedEventArgs e)

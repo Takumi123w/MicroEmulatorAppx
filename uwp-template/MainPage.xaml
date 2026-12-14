@@ -13,6 +13,8 @@
             <TextBlock x:Name="TxtJarInfo" Text="No jar loaded." TextWrapping="Wrap" Foreground="#DDDDDD" Margin="0,12,0,12"/>
             <Image x:Name="ScreenImage" Width="240" Height="320" Stretch="Fill" HorizontalAlignment="Left"/>
             <StackPanel x:Name="CommandButtonsPanel" Orientation="Horizontal" Margin="0,8,0,0"/>
+            <CheckBox x:Name="ChkKeypad" Content="Show keypad" IsChecked="True" Margin="0,12,0,0"/>
+            <StackPanel x:Name="KeypadPanel"/>
         </StackPanel>
     </ScrollViewer>
 </Page>

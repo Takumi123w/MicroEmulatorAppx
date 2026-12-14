@@ -39,6 +39,7 @@
       <DependentUpon>App.xaml</DependentUpon>
     </Compile>
     <Compile Include="KeyMap.cs" />
+    <Compile Include="VirtualKeypad.cs" />
     <Compile Include="MainPage.xaml.cs">
       <DependentUpon>MainPage.xaml</DependentUpon>
     </Compile>
@@ -49,6 +50,8 @@
     <Compile Include="Lcdui\Canvas.cs" />
     <Compile Include="Lcdui\Display.cs" />
     <Compile Include="Lcdui\Font.cs" />
+    <Compile Include="Lcdui\GlyphFontRenderer.cs" />
+    <Compile Include="Lcdui\FontAtlas.g.cs" />
     <Compile Include="Lcdui\DemoScreen.cs" />
     <Compile Include="Lcdui\Image.cs" />
     <Compile Include="Lcdui\Png.cs" />
