@@ -1458,6 +1458,37 @@ namespace MicroEmu.Interp
                     try { s.Write((byte[])a[0], I(a[1]), I(a[2])); }
                     finally { if (mayBlock) Vm.ReacquireGilAfterBlocking(); }
                     return true;
+                case "skip(J)J":
+                {
+                    // java.io.InputStream.skip: skip up to n bytes, return how many were skipped.
+                    long n = J(a[0]);
+                    if (n <= 0) { result = 0L; return true; }
+                    if (mayBlock) Vm.ReleaseGilWhileBlocked();
+                    try
+                    {
+                        long skipped = 0;
+                        if (s.CanSeek)
+                        {
+                            long start = s.Position;
+                            long target = Math.Min(s.Length, start + n);
+                            s.Position = target;
+                            skipped = target - start;
+                        }
+                        else
+                        {
+                            byte[] tmp = new byte[(int)Math.Min(4096L, n)];
+                            while (skipped < n)
+                            {
+                                int r = s.Read(tmp, 0, (int)Math.Min((long)tmp.Length, n - skipped));
+                                if (r <= 0) break;
+                                skipped += r;
+                            }
+                        }
+                        result = skipped;
+                    }
+                    finally { if (mayBlock) Vm.ReacquireGilAfterBlocking(); }
+                    return true;
+                }
                 case "close()V": s.Dispose(); return true;
                 default: return false;
             }
