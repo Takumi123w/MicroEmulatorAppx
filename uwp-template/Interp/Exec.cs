@@ -84,6 +84,11 @@ namespace MicroEmu.Interp
             if (t is NotSupportedException) return new JThrowable("java/lang/UnsupportedOperationException", t.Message);
             if (t is System.Threading.SynchronizationLockException) return new JThrowable("java/lang/IllegalMonitorStateException", t.Message);
             if (t is TypeLoadException) return new JThrowable("java/lang/ClassNotFoundException", t.Message);
+            if (t is System.IO.FileNotFoundException) return new JThrowable("java/io/FileNotFoundException", t.Message);
+            if (t is System.IO.EndOfStreamException) return new JThrowable("java/io/EOFException", t.Message);
+            if (t is System.IO.InvalidDataException) return new JThrowable("java/lang/IllegalArgumentException", t.Message);
+            if (t is System.IO.IOException || t is System.Net.Http.HttpRequestException || t is System.Threading.Tasks.TaskCanceledException || t is TimeoutException)
+                return new JThrowable("java/io/IOException", t.Message);
             if (t is InvalidCastException) return new JThrowable("java/lang/ClassCastException", t.Message);
             var hj = t as HostJavaException;
             if (hj != null) return new JThrowable(hj.ClassName, hj.Message);

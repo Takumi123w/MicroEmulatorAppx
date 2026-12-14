@@ -27,10 +27,74 @@ namespace MicroEmu.Lcdui
 
         public static Image CreateImage(byte[] data, int offset, int length)
         {
+            if (data == null) throw new ArgumentNullException("data");
+            if (offset < 0 || length < 0 || offset + length > data.Length)
+                throw new ArgumentOutOfRangeException("length");
             int w, h;
-            int[] pixels = Png.Decode(data, offset, length, out w, out h);
-            return new Image(w, h, pixels, false);
+            if (IsPng(data, offset, length))
+            {
+                int[] pixels = Png.Decode(data, offset, length, out w, out h);
+                return new Image(w, h, pixels, false);
+            }
+#if WINDOWS_UWP || NETFX_CORE
+            return DecodeWithWinRt(data, offset, length);
+#else
+            int[] fallback = Png.Decode(data, offset, length, out w, out h);
+            return new Image(w, h, fallback, false);
+#endif
         }
+
+        private static bool IsPng(byte[] data, int offset, int length)
+        {
+            return length >= 8
+                && data[offset] == 0x89 && data[offset + 1] == 0x50
+                && data[offset + 2] == 0x4E && data[offset + 3] == 0x47
+                && data[offset + 4] == 0x0D && data[offset + 5] == 0x0A
+                && data[offset + 6] == 0x1A && data[offset + 7] == 0x0A;
+        }
+
+#if WINDOWS_UWP || NETFX_CORE
+        private static Image DecodeWithWinRt(byte[] data, int offset, int length)
+        {
+            byte[] slice;
+            if (offset == 0 && length == data.Length)
+            {
+                slice = data;
+            }
+            else
+            {
+                slice = new byte[length];
+                Buffer.BlockCopy(data, offset, slice, 0, length);
+            }
+            return System.Threading.Tasks.Task.Run(() =>
+            {
+                using (var ras = new Windows.Storage.Streams.InMemoryRandomAccessStream())
+                {
+                    using (var writer = new Windows.Storage.Streams.DataWriter(ras.GetOutputStreamAt(0)))
+                    {
+                        writer.WriteBytes(slice);
+                        writer.StoreAsync().AsTask().GetAwaiter().GetResult();
+                        writer.DetachStream();
+                    }
+                    ras.Seek(0);
+                    var decoder = Windows.Graphics.Imaging.BitmapDecoder.CreateAsync(ras).AsTask().GetAwaiter().GetResult();
+                    var pixelData = decoder.GetPixelDataAsync(
+                        Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8,
+                        Windows.Graphics.Imaging.BitmapAlphaMode.Straight,
+                        new Windows.Graphics.Imaging.BitmapTransform(),
+                        Windows.Graphics.Imaging.ExifOrientationMode.RespectExifOrientation,
+                        Windows.Graphics.Imaging.ColorManagementMode.DoNotColorManage
+                    ).AsTask().GetAwaiter().GetResult();
+                    byte[] bgra = pixelData.DetachPixelData();
+                    int w = (int)decoder.PixelWidth;
+                    int h = (int)decoder.PixelHeight;
+                    int[] pixels = new int[w * h];
+                    Buffer.BlockCopy(bgra, 0, pixels, 0, Math.Min(bgra.Length, pixels.Length * 4));
+                    return new Image(w, h, pixels, false);
+                }
+            }).GetAwaiter().GetResult();
+        }
+#endif
 
         // createImage(String) looks up a resource in the jar (names normally start with '/').
         public static Image CreateImage(string name)
