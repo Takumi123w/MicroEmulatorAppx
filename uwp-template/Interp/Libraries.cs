@@ -1157,6 +1157,18 @@ namespace MicroEmu.Interp
             if (rs != null) return RecordStoreCall(rs, name, desc, a, out result);
             var player = recv as Player;
             if (player != null) return PlayerCall(player, name, desc, a, out result);
+            var vc = recv as IVolumeControl;
+            if (vc != null)
+            {
+                switch (name + desc)
+                {
+                    case "setLevel(I)I": vc.Level = Math.Max(0, Math.Min(100, I(a[0]))); result = vc.Level; return true;
+                    case "getLevel()I": result = vc.Level; return true;
+                    case "setMute(Z)V": vc.Muted = Z(a[0]); return true;
+                    case "isMuted()Z": result = Bool(vc.Muted); return true;
+                    default: return false;
+                }
+            }
             var conn = recv as IConnection;
             if (conn != null) return ConnectionCall(conn, name, desc, a, out result);
             var stream = recv as System.IO.Stream;

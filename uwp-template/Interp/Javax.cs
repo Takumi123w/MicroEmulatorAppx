@@ -51,7 +51,16 @@ namespace MicroEmu.Interp
 
         protected internal override void Paint(Graphics g)
         {
-            Call("paint", "(Ljavax/microedition/lcdui/Graphics;)V", new JGraphics(g));
+            bool prev = Vm.SuppressYield;
+            Vm.SuppressYield = true;
+            try
+            {
+                Call("paint", "(Ljavax/microedition/lcdui/Graphics;)V", new JGraphics(g));
+            }
+            finally
+            {
+                Vm.SuppressYield = prev;
+            }
         }
 
         protected override void KeyPressed(int keyCode) { Call("keyPressed", "(I)V", keyCode); }

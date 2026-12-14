@@ -438,10 +438,12 @@ namespace MicroEmu.Interp
             if (_gilDepth > 0) WaitGil();
         }
 
+        [ThreadStatic] internal static bool SuppressYield;
+
         // Called on method entry: hands the lock to a waiting thread every so often.
         private static void MaybeYield()
         {
-            if (_gilDepth <= 0 || MonitorDepth != 0) return;
+            if (SuppressYield || _gilDepth <= 0 || MonitorDepth != 0) return;
             if (System.Threading.Volatile.Read(ref _gilWaiting) == 0) return;
             if ((++_yieldCounter & 63) != 0) return;
             Gil.Release();
