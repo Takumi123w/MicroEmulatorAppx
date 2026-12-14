@@ -50,7 +50,13 @@ jobs:
           $pfxPath = "uwp-template/LumiaBuilder_TempKey.pfx"
           $cerPath = "uwp-template/LumiaBuilder_TempKey.cer"
           if (-not [string]::IsNullOrWhiteSpace($env:APPX_CERT_BASE64)) {
-            [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:APPX_CERT_BASE64.Trim()))
+            $b64 = $env:APPX_CERT_BASE64 -replace '-----BEGIN[^-]+-----', '' -replace '-----END[^-]+-----', ''
+            $b64 = ($b64 -replace '\s+', '').Trim('"', "'")
+            $b64 = $b64.Replace('-', '+').Replace('_', '/')
+            if ($b64.Length % 4 -ne 0) {
+              $b64 = $b64.PadRight($b64.Length + (4 - ($b64.Length % 4)), '=')
+            }
+            [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($b64))
             $cert = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($pfxPath, $env:APPX_CERT_PASSWORD)
             [IO.File]::WriteAllBytes($cerPath, $cert.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Cert))
             "CERT_PASSWORD=$($env:APPX_CERT_PASSWORD)" >> $env:GITHUB_ENV
