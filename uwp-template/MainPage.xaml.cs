@@ -56,10 +56,13 @@ namespace LumiaApp
         private bool _screenPointerDown;
         private int _lastPointerX;
         private int _lastPointerY;
+        private readonly UwpMediaSink _mediaSink;
 
         public MainPage()
         {
             this.InitializeComponent();
+            _mediaSink = new UwpMediaSink(Dispatcher, AudioHostGrid);
+            MicroEmu.Media.Manager.Sink = _mediaSink;
             Vm.LogSink = msg => AppendLog(msg, false);
             AppendLog("No jar loaded.\n", false);
             // The CLDC runtime written in Java (java.util, java.io, StringBuffer) ships as an embedded jar.
@@ -313,6 +316,7 @@ namespace LumiaApp
             _jarInfo = info;
             string midletName = info.Midlets.Count > 0 ? info.Midlets[0].Name : (info.Name ?? fileName);
             _currentRmsScope = ComputeRmsScope(info, fileName);
+            if (_mediaSink != null) _mediaSink.StopAll();
             Rms.Reset();
             AddRecentJar(fileName, midletName, data, info);
 
@@ -341,6 +345,7 @@ namespace LumiaApp
         private void BtnBackToStart_Click(object sender, RoutedEventArgs e)
         {
             if (_tickTimer != null && _tickTimer.IsEnabled) _tickTimer.Stop();
+            if (_mediaSink != null) _mediaSink.StopAll();
             Vm.MonitorDepth = 0;
             if (EmulatorPanel != null) EmulatorPanel.Visibility = Visibility.Collapsed;
             if (StartPagePanel != null) StartPagePanel.Visibility = Visibility.Visible;

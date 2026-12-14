@@ -127,5 +127,6 @@
                 </StackPanel>
             </ScrollViewer>
         </Grid>
+        <Grid x:Name="AudioHostGrid" Width="0" Height="0" IsHitTestVisible="False"/>
     </Grid>
 </Page>

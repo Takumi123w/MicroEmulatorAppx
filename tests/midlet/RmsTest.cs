@@ -71,6 +71,28 @@ class RT
             Connector.FileRootDir = null;
             if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, true);
         }
+
+        // ToneSynth & MidiSynth WAV generation
+        byte[] toneWav = MicroEmu.Media.ToneSynth.BuildToneWav(69, 100, 80);
+        C(toneWav != null && toneWav.Length > 44 && toneWav[0] == 'R' && toneWav[1] == 'I' && toneWav[8] == 'W', "ToneSynth builds valid WAV");
+
+        byte[] miniMidi = new byte[] {
+            (byte)'M',(byte)'T',(byte)'h',(byte)'d', 0,0,0,6, 0,0, 0,1, 0,96,
+            (byte)'M',(byte)'T',(byte)'r',(byte)'k', 0,0,0,12,
+            0x00, 0x90, 60, 100,
+            0x60, 0x80, 60, 0,
+            0x00, 0xFF, 0x2F, 0x00
+        };
+        byte[] midiWav = MicroEmu.Media.MidiSynth.ConvertToWav(miniMidi);
+        C(midiWav != null && midiWav.Length > 1000 && midiWav[0] == 'R' && midiWav[8] == 'W', "MidiSynth converts SMF to WAV");
+
+        var p = MicroEmu.Media.Manager.CreatePlayer(new MemoryStream(toneWav), "audio/wav");
+        p.SetLoopCount(-1);
+        var vc = (MicroEmu.Media.IVolumeControl)p.GetControl("VolumeControl");
+        vc.Level = 55;
+        C(vc.Level == 55 && p.LoopCount == -1, "Player VolumeControl and LoopCount");
+        p.Close();
+
         Console.WriteLine(fails == 0 ? "ALL PASS" : fails + " FAILED");
     }
 }

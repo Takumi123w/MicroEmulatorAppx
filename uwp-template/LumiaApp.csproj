@@ -97,6 +97,8 @@
 
     <Compile Include="Interp\M3g.cs" />
     <Compile Include="Media\MediaPlayer.cs" />
+    <Compile Include="Media\MidiSynth.cs" />
+    <Compile Include="UwpMediaSink.cs" />
     <Compile Include="Io\Connector.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
   </ItemGroup>

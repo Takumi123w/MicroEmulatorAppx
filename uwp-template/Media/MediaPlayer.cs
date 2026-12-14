@@ -12,6 +12,15 @@ namespace MicroEmu.Media
         void StopStream();
     }
 
+    public interface IPlayerMediaSink : IMediaPlayerSink
+    {
+        void StartPlayer(Player player, byte[] data, string locator, string contentType, int loopCount, int volume, bool muted);
+        void StopPlayer(Player player);
+        void UpdatePlayerVolume(Player player, int volume, bool muted);
+        void ClosePlayer(Player player);
+        void StopAll();
+    }
+
     public sealed class NullMediaPlayerSink : IMediaPlayerSink
     {
         public void PlayTone(int note, int durationMs, int volume) { }
@@ -29,12 +38,40 @@ namespace MicroEmu.Media
 
     public sealed class DefaultVolumeControl : IVolumeControl
     {
-        public int Level { get; set; }
-        public bool Muted { get; set; }
+        private int _level;
+        private bool _muted;
+        internal Action OnChanged;
+
+        public int Level
+        {
+            get { return _level; }
+            set
+            {
+                int clamped = Math.Max(0, Math.Min(100, value));
+                if (_level != clamped)
+                {
+                    _level = clamped;
+                    if (OnChanged != null) OnChanged();
+                }
+            }
+        }
+
+        public bool Muted
+        {
+            get { return _muted; }
+            set
+            {
+                if (_muted != value)
+                {
+                    _muted = value;
+                    if (OnChanged != null) OnChanged();
+                }
+            }
+        }
 
         public DefaultVolumeControl(int level = 80)
         {
-            Level = Math.Max(0, Math.Min(100, level));
+            _level = Math.Max(0, Math.Min(100, level));
         }
     }
 
@@ -52,6 +89,7 @@ namespace MicroEmu.Media
         private readonly string _locator;
         private readonly string _contentType;
         private readonly DefaultVolumeControl _volume = new DefaultVolumeControl();
+        private byte[] _cachedData;
 
         public int State { get; private set; }
         public long MediaTimeMicros { get; private set; }
@@ -64,9 +102,33 @@ namespace MicroEmu.Media
             _contentType = contentType;
             State = UNREALIZED;
             LoopCount = 1;
+            _volume.OnChanged = () =>
+            {
+                var ps = Manager.Sink as IPlayerMediaSink;
+                if (ps != null && State != CLOSED)
+                    ps.UpdatePlayerVolume(this, _volume.Level, _volume.Muted);
+            };
         }
 
         public string ContentType { get { return _contentType; } }
+
+        private byte[] EnsureStreamData()
+        {
+            if (_cachedData != null) return _cachedData;
+            if (_stream == null || _stream == Stream.Null) return null;
+            try
+            {
+                if (_stream.CanSeek) _stream.Position = 0;
+                var ms = new MemoryStream();
+                _stream.CopyTo(ms);
+                _cachedData = ms.ToArray();
+            }
+            catch
+            {
+                _cachedData = null;
+            }
+            return _cachedData;
+        }
 
         public void Realize()
         {
@@ -78,17 +140,28 @@ namespace MicroEmu.Media
         {
             if (State == CLOSED) throw new InvalidOperationException("Player is closed");
             if (State < REALIZED) Realize();
-            if (State < PREFETCHED) State = PREFETCHED;
+            if (State < PREFETCHED)
+            {
+                EnsureStreamData();
+                State = PREFETCHED;
+            }
         }
 
         public void Start()
         {
             if (State == CLOSED) throw new InvalidOperationException("Player is closed");
             if (State < PREFETCHED) Prefetch();
-            if (State != STARTED)
+            byte[] data = EnsureStreamData();
+            State = STARTED;
+            var ps = Manager.Sink as IPlayerMediaSink;
+            if (ps != null)
             {
-                State = STARTED;
-                Manager.Sink.StartStream(_stream, _locator, _contentType);
+                ps.StartPlayer(this, data, _locator, _contentType, LoopCount, _volume.Level, _volume.Muted);
+            }
+            else
+            {
+                Stream s = data != null ? new MemoryStream(data, false) : _stream;
+                Manager.Sink.StartStream(s, _locator, _contentType);
             }
         }
 
@@ -98,7 +171,9 @@ namespace MicroEmu.Media
             if (State == STARTED)
             {
                 State = PREFETCHED;
-                Manager.Sink.StopStream();
+                var ps = Manager.Sink as IPlayerMediaSink;
+                if (ps != null) ps.StopPlayer(this);
+                else Manager.Sink.StopStream();
             }
         }
 
@@ -107,6 +182,8 @@ namespace MicroEmu.Media
             if (State == CLOSED) return;
             Stop();
             State = CLOSED;
+            var ps = Manager.Sink as IPlayerMediaSink;
+            if (ps != null) ps.ClosePlayer(this);
             if (_stream != null)
             {
                 try { _stream.Dispose(); } catch { }
