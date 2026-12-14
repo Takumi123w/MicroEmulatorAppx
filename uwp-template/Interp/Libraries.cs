@@ -3,7 +3,9 @@
 // written out here. Unsupported calls throw a descriptive MissingMethodException.
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using MicroEmu.Io;
 using MicroEmu.Media;
@@ -66,33 +68,64 @@ namespace MicroEmu.Interp
     {
         private readonly Vm _vm;
         private JObject _self;
-        private JObject _target;
+        private object _target;
         private System.Threading.Tasks.Task _task;
+        private string _name = "Thread";
+        private int _priority = 5;
+        private bool _daemon;
+        private volatile bool _interrupted;
+        [ThreadStatic] private static JThread _current;
 
         public JThread(Vm vm) { _vm = vm; }
 
+        public static JThread Current()
+        {
+            if (_current == null) _current = new JThread(Vm.Current) { _name = "main" };
+            return _current;
+        }
+
+        public string Name { get { return _name; } set { _name = value ?? "Thread"; } }
+        public int Priority { get { return _priority; } set { _priority = value; } }
+        public bool Daemon { get { return _daemon; } set { _daemon = value; } }
+        public void Interrupt() { _interrupted = true; }
+        public bool IsInterrupted() { return _interrupted; }
+        public static bool ClearInterrupted()
+        {
+            var t = Current();
+            bool r = t._interrupted;
+            t._interrupted = false;
+            return r;
+        }
+
         public void SetSelf(JObject self) { _self = self; }
-        public void SetTarget(object target) { _target = target as JObject; }
+        public void SetTarget(object target) { _target = target; }
 
         public bool IsAlive() { return _task != null && !_task.IsCompleted; }
-        public void Join()
+        public void Join() { Join(0); }
+        public void Join(long ms)
         {
             if (_task == null) return;
             Vm.ReleaseGilWhileBlocked();
-            try { _task.Wait(); }
+            try
+            {
+                if (ms <= 0) _task.Wait();
+                else _task.Wait((int)Math.Min(ms, int.MaxValue));
+            }
             finally { Vm.ReacquireGilAfterBlocking(); }
         }
 
         public void Start()
         {
-            JObject target = _target ?? _self;
+            object target = _target ?? (object)_self;
             if (target == null) return;
+            string owner = target is JObject ? ((JObject)target).Cls.Name : "java/lang/Runnable";
             // UWP has no System.Threading.Thread, so the MIDlet thread runs on the thread pool.
             _task = System.Threading.Tasks.Task.Run(() =>
             {
+                _current = this;
                 try
                 {
-                    _vm.InvokeVirtualInternal(182, target, target.Cls.Name, "run", "()V", new object[0]);
+                    _vm.InvokeVirtualInternal(182, target, owner, "run", "()V", new object[0]);
                 }
                 catch (Exception e)
                 {
@@ -148,6 +181,7 @@ namespace MicroEmu.Interp
                 if (b.Kind == "Boolean") return b.Value != 0 ? "true" : "false";
                 return b.Kind == "Character" ? ((char)b.Value).ToString() : b.Value.ToString();
             }
+            if (v is JStringBuilder) return ((JStringBuilder)v).Sb.ToString();
             var jo = v as JObject;
             if (jo != null)
             {
@@ -167,20 +201,49 @@ namespace MicroEmu.Interp
                 case "java/lang/Math.E": return Math.E;
                 case "java/lang/Character.MIN_VALUE": return 0;
                 case "java/lang/Character.MAX_VALUE": return 65535;
+                case "java/lang/Character.SIZE": return 16;
+                case "java/lang/Character.BYTES": return 2;
                 case "java/lang/Byte.MIN_VALUE": return -128;
                 case "java/lang/Byte.MAX_VALUE": return 127;
+                case "java/lang/Byte.SIZE": return 8;
+                case "java/lang/Byte.BYTES": return 1;
                 case "java/lang/Short.MIN_VALUE": return -32768;
                 case "java/lang/Short.MAX_VALUE": return 32767;
+                case "java/lang/Short.SIZE": return 16;
+                case "java/lang/Short.BYTES": return 2;
                 case "java/lang/Integer.MAX_VALUE": return int.MaxValue;
                 case "java/lang/Integer.MIN_VALUE": return int.MinValue;
+                case "java/lang/Integer.SIZE": return 32;
+                case "java/lang/Integer.BYTES": return 4;
                 case "java/lang/Long.MAX_VALUE": return long.MaxValue;
                 case "java/lang/Long.MIN_VALUE": return long.MinValue;
+                case "java/lang/Long.SIZE": return 64;
+                case "java/lang/Long.BYTES": return 8;
                 case "java/lang/Float.MAX_VALUE": return float.MaxValue;
                 case "java/lang/Float.MIN_VALUE": return float.MinValue;
+                case "java/lang/Float.NaN": return float.NaN;
+                case "java/lang/Float.POSITIVE_INFINITY": return float.PositiveInfinity;
+                case "java/lang/Float.NEGATIVE_INFINITY": return float.NegativeInfinity;
+                case "java/lang/Float.SIZE": return 32;
+                case "java/lang/Float.BYTES": return 4;
                 case "java/lang/Double.MAX_VALUE": return double.MaxValue;
                 case "java/lang/Double.MIN_VALUE": return double.MinValue;
+                case "java/lang/Double.NaN": return double.NaN;
+                case "java/lang/Double.POSITIVE_INFINITY": return double.PositiveInfinity;
+                case "java/lang/Double.NEGATIVE_INFINITY": return double.NegativeInfinity;
+                case "java/lang/Double.SIZE": return 64;
+                case "java/lang/Double.BYTES": return 8;
                 case "java/lang/Boolean.TRUE": return BooleanTrue;
                 case "java/lang/Boolean.FALSE": return BooleanFalse;
+                case "java/lang/Integer.TYPE": return new JClassObj("int");
+                case "java/lang/Long.TYPE": return new JClassObj("long");
+                case "java/lang/Double.TYPE": return new JClassObj("double");
+                case "java/lang/Float.TYPE": return new JClassObj("float");
+                case "java/lang/Boolean.TYPE": return new JClassObj("boolean");
+                case "java/lang/Byte.TYPE": return new JClassObj("byte");
+                case "java/lang/Short.TYPE": return new JClassObj("short");
+                case "java/lang/Character.TYPE": return new JClassObj("char");
+                case "java/lang/Void.TYPE": return new JClassObj("void");
                 case "java/lang/System.out": return StandardOut;
                 case "java/lang/System.err": return StandardOut;
                 default: return Unhandled;
@@ -228,7 +291,12 @@ namespace MicroEmu.Interp
                 case "java/lang/Thread":
                 {
                     var t = new JThread(vm);
-                    if (a.Length > 0) t.SetTarget(a[0]);
+                    if (a.Length > 0)
+                    {
+                        if (a[0] is string) t.Name = (string)a[0];
+                        else t.SetTarget(a[0]);
+                    }
+                    if (a.Length > 1 && a[1] is string) t.Name = (string)a[1];
                     return t;
                 }
                 case "java/lang/Object":
@@ -298,19 +366,51 @@ namespace MicroEmu.Interp
                     if (name == "valueOf" && (desc == "(Z)Ljava/lang/Boolean;" || desc == "(Ljava/lang/String;)Ljava/lang/Boolean;"))
                     { result = BoolArg(a[0]) ? BooleanTrue : BooleanFalse; return true; }
                     if (name == "parseBoolean" && desc == "(Ljava/lang/String;)Z") { result = Bool(a[0] != null && ((string)a[0]).ToLowerInvariant() == "true"); return true; }
+                    if (name == "getBoolean" && desc == "(Ljava/lang/String;)Z") { result = 0; return true; }
                     if (name == "toString" && desc == "(Z)Ljava/lang/String;") { result = Z(a[0]) ? "true" : "false"; return true; }
+                    if (name == "hashCode" && desc == "(Z)I") { result = Z(a[0]) ? 1231 : 1237; return true; }
+                    if (name == "compare" && desc == "(ZZ)I") { int x = Z(a[0]) ? 1 : 0, y = Z(a[1]) ? 1 : 0; result = x - y; return true; }
+                    if (name == "logicalAnd" && desc == "(ZZ)Z") { result = Bool(Z(a[0]) && Z(a[1])); return true; }
+                    if (name == "logicalOr" && desc == "(ZZ)Z") { result = Bool(Z(a[0]) || Z(a[1])); return true; }
+                    if (name == "logicalXor" && desc == "(ZZ)Z") { result = Bool(Z(a[0]) ^ Z(a[1])); return true; }
                     return false;
                 case "java/lang/Character": return CharacterCall(name, desc, a, out result);
+                case "java/lang/Class":
+                    if (name == "forName" && desc == "(Ljava/lang/String;)Ljava/lang/Class;")
+                    {
+                        string cn = (string)a[0];
+                        if (cn == null) throw new NullReferenceException("Class.forName");
+                        string internalName = cn.Replace('.', '/');
+                        var jc = Vm.Current != null ? Vm.Current.Classes.Get(internalName) : null;
+                        if (jc != null)
+                        {
+                            Vm.Current.EnsureInit(jc);
+                            result = new JClassObj(internalName, jc.IsInterface);
+                            return true;
+                        }
+                        if (internalName.StartsWith("java/lang/", StringComparison.Ordinal) ||
+                            internalName.StartsWith("java/util/", StringComparison.Ordinal) ||
+                            internalName.StartsWith("java/io/", StringComparison.Ordinal) ||
+                            internalName.StartsWith("javax/microedition/", StringComparison.Ordinal))
+                        {
+                            result = new JClassObj(internalName);
+                            return true;
+                        }
+                        throw new HostJavaException("java/lang/ClassNotFoundException", cn);
+                    }
+                    return false;
                 case "java/lang/String": return StringStaticCall(name, desc, a, out result);
                 case "java/lang/System": return SystemCall(name, desc, a, out result);
                 case "java/lang/Runtime":
                     if (name == "getRuntime" && desc == "()Ljava/lang/Runtime;") { result = RuntimeInstance; return true; }
                     return false;
                 case "java/lang/Thread":
-                    if (name == "currentThread" && desc == "()Ljava/lang/Thread;") { result = new JThread(null); return true; }
+                    if (name == "currentThread" && desc == "()Ljava/lang/Thread;") { result = JThread.Current(); return true; }
                     if (name == "sleep" && desc == "(J)V") { JThread.Sleep(J(a[0])); return true; }
-                    if (name == "yield" && desc == "()V") { return true; }
-                    if (name == "interrupted" && desc == "()Z") { result = 0; return true; }
+                    if (name == "sleep" && desc == "(JI)V") { JThread.Sleep(J(a[0]) + (I(a[1]) > 0 ? 1 : 0)); return true; }
+                    if (name == "yield" && desc == "()V") { System.Threading.Tasks.Task.Delay(0).Wait(); return true; }
+                    if (name == "interrupted" && desc == "()Z") { result = Bool(JThread.ClearInterrupted()); return true; }
+                    if (name == "activeCount" && desc == "()I") { result = 1; return true; }
                     return false;
                 case "javax/microedition/rms/RecordStore": return RmsCall(name, desc, a, out result);
                 case "javax/microedition/media/Manager": return MediaManagerCall(name, desc, a, out result);
@@ -365,6 +465,20 @@ namespace MicroEmu.Interp
                     return true;
                 case "toRadians": result = D(a[0]) * Math.PI / 180.0; return true;
                 case "toDegrees": result = D(a[0]) * 180.0 / Math.PI; return true;
+                case "log10": result = Math.Log10(D(a[0])); return true;
+                case "cbrt": { double v = D(a[0]); result = v < 0 ? -Math.Pow(-v, 1.0 / 3.0) : Math.Pow(v, 1.0 / 3.0); return true; }
+                case "sinh": result = Math.Sinh(D(a[0])); return true;
+                case "cosh": result = Math.Cosh(D(a[0])); return true;
+                case "tanh": result = Math.Tanh(D(a[0])); return true;
+                case "rint": result = Math.Round(D(a[0])); return true;
+                case "IEEEremainder": result = Math.IEEERemainder(D(a[0]), D(a[1])); return true;
+                case "hypot": { double x = D(a[0]), y = D(a[1]); result = Math.Sqrt(x * x + y * y); return true; }
+                case "signum":
+                    if (d == "F") { float f = Vm.AsFloat(a[0]); result = float.IsNaN(f) || f == 0f ? f : (f > 0f ? 1f : -1f); }
+                    else { double v = D(a[0]); result = double.IsNaN(v) || v == 0d ? v : (v > 0d ? 1d : -1d); }
+                    return true;
+                case "expm1": result = Math.Exp(D(a[0])) - 1.0; return true;
+                case "log1p": result = Math.Log(1.0 + D(a[0])); return true;
                 default: return false;
             }
         }
@@ -427,15 +541,57 @@ namespace MicroEmu.Interp
                 case "parseInt(Ljava/lang/String;)I": result = JavaFormat.ParseInt((string)a[0], 10); return true;
                 case "parseInt(Ljava/lang/String;I)I": result = JavaFormat.ParseInt((string)a[0], I(a[1])); return true;
                 case "valueOf(Ljava/lang/String;)Ljava/lang/Integer;": result = new JInteger(JavaFormat.ParseInt((string)a[0], 10)); return true;
+                case "valueOf(Ljava/lang/String;I)Ljava/lang/Integer;": result = new JInteger(JavaFormat.ParseInt((string)a[0], I(a[1]))); return true;
                 case "valueOf(I)Ljava/lang/Integer;": result = new JInteger(I(a[0])); return true;
+                case "decode(Ljava/lang/String;)Ljava/lang/Integer;": result = new JInteger(DecodeInt((string)a[0])); return true;
                 case "toString(I)Ljava/lang/String;": result = I(a[0]).ToString(); return true;
                 case "toString(II)Ljava/lang/String;": result = Radix(I(a[0]), I(a[1])); return true;
                 case "toBinaryString(I)Ljava/lang/String;": result = Convert.ToString(I(a[0]), 2); return true;
                 case "toHexString(I)Ljava/lang/String;": result = Convert.ToString(I(a[0]), 16); return true;
                 case "toOctalString(I)Ljava/lang/String;": result = Convert.ToString(I(a[0]), 8); return true;
+                case "compare(II)I": { int x = I(a[0]), y = I(a[1]); result = x < y ? -1 : (x == y ? 0 : 1); return true; }
+                case "signum(I)I": { int x = I(a[0]); result = x == 0 ? 0 : (x > 0 ? 1 : -1); return true; }
+                case "hashCode(I)I": result = I(a[0]); return true;
+                case "sum(II)I": result = unchecked(I(a[0]) + I(a[1])); return true;
+                case "min(II)I": result = Math.Min(I(a[0]), I(a[1])); return true;
+                case "max(II)I": result = Math.Max(I(a[0]), I(a[1])); return true;
+                case "bitCount(I)I": result = BitCount32((uint)I(a[0])); return true;
+                case "numberOfLeadingZeros(I)I": result = Nlz32((uint)I(a[0])); return true;
+                case "numberOfTrailingZeros(I)I": result = Ntz32((uint)I(a[0])); return true;
+                case "highestOneBit(I)I": { uint u = (uint)I(a[0]); result = u == 0 ? 0 : (int)(1u << (31 - Nlz32(u))); return true; }
+                case "lowestOneBit(I)I": { int x = I(a[0]); result = x & -x; return true; }
+                case "rotateLeft(II)I": { uint u = (uint)I(a[0]); int s = I(a[1]) & 31; result = (int)((u << s) | (u >> (32 - s))); return true; }
+                case "rotateRight(II)I": { uint u = (uint)I(a[0]); int s = I(a[1]) & 31; result = (int)((u >> s) | (u << (32 - s))); return true; }
+                case "reverseBytes(I)I": { uint u = (uint)I(a[0]); result = (int)(((u & 0xff) << 24) | ((u & 0xff00) << 8) | ((u & 0xff0000) >> 8) | (u >> 24)); return true; }
+                case "reverse(I)I":
+                {
+                    uint u = (uint)I(a[0]), r = 0;
+                    for (int k = 0; k < 32; k++) { r = (r << 1) | (u & 1); u >>= 1; }
+                    result = (int)r;
+                    return true;
+                }
                 default: return false;
             }
         }
+
+        private static int DecodeInt(string s)
+        {
+            if (s == null || s.Length == 0) throw new HostJavaException("java/lang/NumberFormatException", "Zero length string");
+            bool neg = false;
+            int i = 0;
+            if (s[0] == '-') { neg = true; i = 1; }
+            else if (s[0] == '+') { i = 1; }
+            int radix = 10;
+            if (s.IndexOf("0x", i, StringComparison.OrdinalIgnoreCase) == i) { radix = 16; i += 2; }
+            else if (i < s.Length && s[i] == '#') { radix = 16; i++; }
+            else if (i + 1 < s.Length && s[i] == '0') { radix = 8; i++; }
+            string num = (neg ? "-" : "") + s.Substring(i);
+            return JavaFormat.ParseInt(num, radix);
+        }
+
+        private static int BitCount32(uint u) { int c = 0; while (u != 0) { u &= u - 1; c++; } return c; }
+        private static int Nlz32(uint u) { if (u == 0) return 32; int n = 0; while ((u & 0x80000000u) == 0) { n++; u <<= 1; } return n; }
+        private static int Ntz32(uint u) { if (u == 0) return 32; int n = 0; while ((u & 1u) == 0) { n++; u >>= 1; } return n; }
 
         private static bool LongCall(string name, string desc, object[] a, out object result)
         {
@@ -445,10 +601,53 @@ namespace MicroEmu.Interp
                 case "parseLong(Ljava/lang/String;)J": result = JavaFormat.ParseLong((string)a[0], 10); return true;
                 case "parseLong(Ljava/lang/String;I)J": result = JavaFormat.ParseLong((string)a[0], I(a[1])); return true;
                 case "valueOf(J)Ljava/lang/Long;": result = J(a[0]); return true;
-                case "valueOf(Ljava/lang/String;)Ljava/lang/Long;": result = long.Parse((string)a[0]); return true;
+                case "valueOf(Ljava/lang/String;)Ljava/lang/Long;": result = JavaFormat.ParseLong((string)a[0], 10); return true;
+                case "valueOf(Ljava/lang/String;I)Ljava/lang/Long;": result = JavaFormat.ParseLong((string)a[0], I(a[1])); return true;
                 case "toString(J)Ljava/lang/String;": result = J(a[0]).ToString(); return true;
+                case "toString(JI)Ljava/lang/String;": result = Radix(J(a[0]), I(a[1])); return true;
+                case "toHexString(J)Ljava/lang/String;": result = Convert.ToString(J(a[0]), 16); return true;
+                case "toBinaryString(J)Ljava/lang/String;": result = Convert.ToString(J(a[0]), 2); return true;
+                case "toOctalString(J)Ljava/lang/String;": result = Convert.ToString(J(a[0]), 8); return true;
+                case "compare(JJ)I": { long x = J(a[0]), y = J(a[1]); result = x < y ? -1 : (x == y ? 0 : 1); return true; }
+                case "signum(J)I": { long x = J(a[0]); result = x == 0 ? 0 : (x > 0 ? 1 : -1); return true; }
+                case "hashCode(J)I": { long x = J(a[0]); result = (int)(x ^ (x >> 32)); return true; }
+                case "sum(JJ)J": result = unchecked(J(a[0]) + J(a[1])); return true;
+                case "min(JJ)J": result = Math.Min(J(a[0]), J(a[1])); return true;
+                case "max(JJ)J": result = Math.Max(J(a[0]), J(a[1])); return true;
+                case "bitCount(J)I": { ulong u = (ulong)J(a[0]); int c = 0; while (u != 0) { u &= u - 1; c++; } result = c; return true; }
+                case "numberOfLeadingZeros(J)I": { ulong u = (ulong)J(a[0]); if (u == 0) { result = 64; return true; } int n = 0; while ((u & 0x8000000000000000UL) == 0) { n++; u <<= 1; } result = n; return true; }
+                case "numberOfTrailingZeros(J)I": { ulong u = (ulong)J(a[0]); if (u == 0) { result = 64; return true; } int n = 0; while ((u & 1UL) == 0) { n++; u >>= 1; } result = n; return true; }
+                case "rotateLeft(JI)J": { ulong u = (ulong)J(a[0]); int s = I(a[1]) & 63; result = (long)((u << s) | (u >> (64 - s))); return true; }
+                case "rotateRight(JI)J": { ulong u = (ulong)J(a[0]); int s = I(a[1]) & 63; result = (long)((u >> s) | (u << (64 - s))); return true; }
+                case "reverseBytes(J)J":
+                {
+                    ulong u = (ulong)J(a[0]), r = 0;
+                    for (int k = 0; k < 8; k++) { r = (r << 8) | (u & 0xffUL); u >>= 8; }
+                    result = (long)r;
+                    return true;
+                }
                 default: return false;
             }
+        }
+
+        private static double ParseJavaDouble(string s)
+        {
+            if (s == null) throw new NullReferenceException("parseDouble");
+            string t = s.Trim();
+            if (t == "NaN") return double.NaN;
+            if (t == "Infinity" || t == "+Infinity") return double.PositiveInfinity;
+            if (t == "-Infinity") return double.NegativeInfinity;
+            return double.Parse(t, NumberStyles.Float, CultureInfo.InvariantCulture);
+        }
+
+        private static float ParseJavaFloat(string s)
+        {
+            if (s == null) throw new NullReferenceException("parseFloat");
+            string t = s.Trim();
+            if (t == "NaN") return float.NaN;
+            if (t == "Infinity" || t == "+Infinity") return float.PositiveInfinity;
+            if (t == "-Infinity") return float.NegativeInfinity;
+            return float.Parse(t, NumberStyles.Float, CultureInfo.InvariantCulture);
         }
 
         private static bool DoubleCall(string name, string desc, object[] a, out object result)
@@ -456,11 +655,32 @@ namespace MicroEmu.Interp
             result = null;
             switch (name + desc)
             {
-                case "parseDouble(Ljava/lang/String;)D": result = double.Parse((string)a[0]); return true;
+                case "parseDouble(Ljava/lang/String;)D": result = ParseJavaDouble((string)a[0]); return true;
                 case "valueOf(D)Ljava/lang/Double;": result = D(a[0]); return true;
-                case "valueOf(Ljava/lang/String;)Ljava/lang/Double;": result = double.Parse((string)a[0]); return true;
+                case "valueOf(Ljava/lang/String;)Ljava/lang/Double;": result = ParseJavaDouble((string)a[0]); return true;
                 case "toString(D)Ljava/lang/String;": result = JavaFormat.Double(D(a[0])); return true;
                 case "isNaN(D)Z": result = Bool(double.IsNaN(D(a[0]))); return true;
+                case "isInfinite(D)Z": result = Bool(double.IsInfinity(D(a[0]))); return true;
+                case "isFinite(D)Z": { double v = D(a[0]); result = Bool(!double.IsNaN(v) && !double.IsInfinity(v)); return true; }
+                case "doubleToLongBits(D)J":
+                case "doubleToRawLongBits(D)J":
+                    result = BitConverter.DoubleToInt64Bits(D(a[0])); return true;
+                case "longBitsToDouble(J)D":
+                    result = BitConverter.Int64BitsToDouble(J(a[0])); return true;
+                case "compare(DD)I":
+                {
+                    double x = D(a[0]), y = D(a[1]);
+                    if (double.IsNaN(x)) result = double.IsNaN(y) ? 0 : 1;
+                    else if (double.IsNaN(y)) result = -1;
+                    else result = x < y ? -1 : (x > y ? 1 : 0);
+                    return true;
+                }
+                case "hashCode(D)I":
+                {
+                    long bits = BitConverter.DoubleToInt64Bits(D(a[0]));
+                    result = (int)(bits ^ (bits >> 32));
+                    return true;
+                }
                 default: return false;
             }
         }
@@ -470,11 +690,28 @@ namespace MicroEmu.Interp
             result = null;
             switch (name + desc)
             {
-                case "parseFloat(Ljava/lang/String;)F": result = float.Parse((string)a[0]); return true;
-                case "valueOf(F)Ljava/lang/Float;": result = (float)D(a[0]); return true;
-                case "valueOf(Ljava/lang/String;)Ljava/lang/Float;": result = float.Parse((string)a[0]); return true;
-                case "toString(F)Ljava/lang/String;": result = JavaFormat.Float((float)D(a[0])); return true;
-                case "isNaN(F)Z": result = Bool(float.IsNaN((float)D(a[0]))); return true;
+                case "parseFloat(Ljava/lang/String;)F": result = ParseJavaFloat((string)a[0]); return true;
+                case "valueOf(F)Ljava/lang/Float;": result = Vm.AsFloat(a[0]); return true;
+                case "valueOf(Ljava/lang/String;)Ljava/lang/Float;": result = ParseJavaFloat((string)a[0]); return true;
+                case "toString(F)Ljava/lang/String;": result = JavaFormat.Float(Vm.AsFloat(a[0])); return true;
+                case "isNaN(F)Z": result = Bool(float.IsNaN(Vm.AsFloat(a[0]))); return true;
+                case "isInfinite(F)Z": result = Bool(float.IsInfinity(Vm.AsFloat(a[0]))); return true;
+                case "isFinite(F)Z": { float v = Vm.AsFloat(a[0]); result = Bool(!float.IsNaN(v) && !float.IsInfinity(v)); return true; }
+                case "floatToIntBits(F)I":
+                case "floatToRawIntBits(F)I":
+                    result = BitConverter.ToInt32(BitConverter.GetBytes(Vm.AsFloat(a[0])), 0); return true;
+                case "intBitsToFloat(I)F":
+                    result = BitConverter.ToSingle(BitConverter.GetBytes(I(a[0])), 0); return true;
+                case "compare(FF)I":
+                {
+                    float x = Vm.AsFloat(a[0]), y = Vm.AsFloat(a[1]);
+                    if (float.IsNaN(x)) result = float.IsNaN(y) ? 0 : 1;
+                    else if (float.IsNaN(y)) result = -1;
+                    else result = x < y ? -1 : (x > y ? 1 : 0);
+                    return true;
+                }
+                case "hashCode(F)I":
+                    result = BitConverter.ToInt32(BitConverter.GetBytes(Vm.AsFloat(a[0])), 0); return true;
                 default: return false;
             }
         }
@@ -507,6 +744,19 @@ namespace MicroEmu.Interp
                         result = d < 0 || d >= radix || radix < 2 || radix > 36 ? 0 : (d < 10 ? '0' + d : 'a' + d - 10);
                         return true;
                     }
+                case "isSpaceChar": result = Bool(char.IsWhiteSpace(ch)); return true;
+                case "isJavaIdentifierStart": result = Bool(char.IsLetter(ch) || ch == '_' || ch == '$'); return true;
+                case "isJavaIdentifierPart": result = Bool(char.IsLetterOrDigit(ch) || ch == '_' || ch == '$'); return true;
+                case "isTitleCase": result = Bool(char.IsUpper(ch)); return true;
+                case "toTitleCase": result = (int)char.ToUpperInvariant(ch); return true;
+                case "getNumericValue":
+                    {
+                        int v = ch >= '0' && ch <= '9' ? ch - '0' : (ch >= 'a' && ch <= 'z') ? ch - 'a' + 10 : (ch >= 'A' && ch <= 'Z') ? ch - 'A' + 10 : -1;
+                        result = v;
+                        return true;
+                    }
+                case "isDefined": result = 1; return true;
+                case "charCount": result = I(a[0]) >= 0x10000 ? 2 : 1; return true;
                 default: return false;
             }
         }
@@ -520,6 +770,16 @@ namespace MicroEmu.Interp
                 case "nanoTime()J": result = DateTime.UtcNow.Ticks * 100L; return true;
                 case "gc()V": return true;
                 case "exit(I)V": return true;
+                case "identityHashCode(Ljava/lang/Object;)I":
+                    result = a[0] == null ? 0 : System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(a[0]);
+                    return true;
+                case "getProperty(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;":
+                {
+                    object prop;
+                    SystemCall("getProperty", "(Ljava/lang/String;)Ljava/lang/String;", new object[] { a[0] }, out prop);
+                    result = prop ?? a[1];
+                    return true;
+                }
                 case "getProperty(Ljava/lang/String;)Ljava/lang/String;":
                 {
                     string key = a.Length > 0 ? (string)a[0] : null;
@@ -575,25 +835,33 @@ namespace MicroEmu.Interp
         private static bool ConnectorCall(string name, string desc, object[] a, out object result)
         {
             result = null;
-            switch (name + desc)
+            Vm.ReleaseGilWhileBlocked();
+            try
             {
-                case "open(Ljava/lang/String;)Ljavax/microedition/io/Connection;":
-                    result = Connector.Open((string)a[0]);
-                    return true;
-                case "open(Ljava/lang/String;I)Ljavax/microedition/io/Connection;":
-                    result = Connector.Open((string)a[0], I(a[1]));
-                    return true;
-                case "open(Ljava/lang/String;IZ)Ljavax/microedition/io/Connection;":
-                    result = Connector.Open((string)a[0], I(a[1]), Z(a[2]));
-                    return true;
-                case "openInputStream(Ljava/lang/String;)Ljava/io/InputStream;":
-                    result = Connector.OpenInputStream((string)a[0]);
-                    return true;
-                case "openOutputStream(Ljava/lang/String;)Ljava/io/OutputStream;":
-                    result = Connector.OpenOutputStream((string)a[0]);
-                    return true;
-                default:
-                    return false;
+                switch (name + desc)
+                {
+                    case "open(Ljava/lang/String;)Ljavax/microedition/io/Connection;":
+                        result = Connector.Open((string)a[0]);
+                        return true;
+                    case "open(Ljava/lang/String;I)Ljavax/microedition/io/Connection;":
+                        result = Connector.Open((string)a[0], I(a[1]));
+                        return true;
+                    case "open(Ljava/lang/String;IZ)Ljavax/microedition/io/Connection;":
+                        result = Connector.Open((string)a[0], I(a[1]), Z(a[2]));
+                        return true;
+                    case "openInputStream(Ljava/lang/String;)Ljava/io/InputStream;":
+                        result = Connector.OpenInputStream((string)a[0]);
+                        return true;
+                    case "openOutputStream(Ljava/lang/String;)Ljava/io/OutputStream;":
+                        result = Connector.OpenOutputStream((string)a[0]);
+                        return true;
+                    default:
+                        return false;
+                }
+            }
+            finally
+            {
+                Vm.ReacquireGilAfterBlocking();
             }
         }
 
@@ -613,6 +881,7 @@ namespace MicroEmu.Interp
                 case "valueOf(C)Ljava/lang/String;": result = C(a[0]).ToString(); return true;
                 case "valueOf(Z)Ljava/lang/String;": result = Z(a[0]) ? "true" : "false"; return true;
                 case "copyValueOf([C)Ljava/lang/String;": result = new string((char[])a[0]); return true;
+                case "copyValueOf([CII)Ljava/lang/String;": result = new string((char[])a[0], I(a[1]), I(a[2])); return true;
                 default: return false;
             }
         }
@@ -661,13 +930,17 @@ namespace MicroEmu.Interp
                     case "start()V": t.Start(); return true;
                     case "run()V": return true;
                     case "isAlive()Z": result = t.IsAlive() ? 1 : 0; return true;
-                    case "setPriority(I)V":
-                    case "setDaemon(Z)V":
-                    case "setName(Ljava/lang/String;)V": return true;
+                    case "setPriority(I)V": t.Priority = I(a[0]); return true;
+                    case "getPriority()I": result = t.Priority; return true;
+                    case "setDaemon(Z)V": t.Daemon = Z(a[0]); return true;
+                    case "isDaemon()Z": result = Bool(t.Daemon); return true;
+                    case "setName(Ljava/lang/String;)V": t.Name = (string)a[0]; return true;
+                    case "getName()Ljava/lang/String;": result = t.Name; return true;
                     case "join()V": t.Join(); return true;
-                    case "join(J)V": t.Join(); return true;
-                    case "getName()Ljava/lang/String;": result = "Thread"; return true;
-                    case "getPriority()I": result = 5; return true;
+                    case "join(J)V": t.Join(J(a[0])); return true;
+                    case "join(JI)V": t.Join(J(a[0]) + (I(a[1]) > 0 ? 1 : 0)); return true;
+                    case "interrupt()V": t.Interrupt(); return true;
+                    case "isInterrupted()Z": result = Bool(t.IsInterrupted()); return true;
                     default: return false;
                 }
             }
@@ -709,6 +982,8 @@ namespace MicroEmu.Interp
             {
                 switch (name + desc)
                 {
+                    case "byteValue()B": result = (int)(sbyte)i.Value; return true;
+                    case "shortValue()S": result = (int)(short)i.Value; return true;
                     case "intValue()I": result = i.Value; return true;
                     case "longValue()J": result = (long)i.Value; return true;
                     case "doubleValue()D": result = (double)i.Value; return true;
@@ -734,6 +1009,8 @@ namespace MicroEmu.Interp
                 var other = a.Length > 0 ? a[0] : null;
                 switch (name + desc)
                 {
+                    case "byteValue()B": result = (int)(sbyte)l; return true;
+                    case "shortValue()S": result = (int)(short)l; return true;
                     case "longValue()J": result = l; return true;
                     case "intValue()I": result = (int)l; return true;
                     case "doubleValue()D": result = (double)l; return true;
@@ -756,12 +1033,24 @@ namespace MicroEmu.Interp
                 var other = a.Length > 0 ? a[0] : null;
                 switch (name + desc)
                 {
+                    case "byteValue()B": result = (int)(sbyte)d; return true;
+                    case "shortValue()S": result = (int)(short)d; return true;
                     case "doubleValue()D": result = d; return true;
                     case "intValue()I": result = (int)d; return true;
                     case "longValue()J": result = (long)d; return true;
                     case "floatValue()F": result = (float)d; return true;
+                    case "isNaN()Z": result = Bool(double.IsNaN(d)); return true;
+                    case "isInfinite()Z": result = Bool(double.IsInfinity(d)); return true;
                     case "toString()Ljava/lang/String;": result = JavaFormat.Double(d); return true;
+                    case "hashCode()I": { long b = BitConverter.DoubleToInt64Bits(d); result = (int)(b ^ (b >> 32)); return true; }
                     case "equals(Ljava/lang/Object;)Z": result = Bool(other is double && (double)other == d); return true;
+                    case "compareTo(Ljava/lang/Object;)I":
+                    case "compareTo(Ljava/lang/Double;)I":
+                    {
+                        double o = D(other);
+                        result = double.IsNaN(d) ? (double.IsNaN(o) ? 0 : 1) : (double.IsNaN(o) ? -1 : (d < o ? -1 : (d > o ? 1 : 0)));
+                        return true;
+                    }
                     default: return false;
                 }
             }
@@ -771,11 +1060,24 @@ namespace MicroEmu.Interp
                 var other = a.Length > 0 ? a[0] : null;
                 switch (name + desc)
                 {
+                    case "byteValue()B": result = (int)(sbyte)f; return true;
+                    case "shortValue()S": result = (int)(short)f; return true;
                     case "floatValue()F": result = f; return true;
                     case "intValue()I": result = (int)f; return true;
+                    case "longValue()J": result = (long)f; return true;
                     case "doubleValue()D": result = (double)f; return true;
+                    case "isNaN()Z": result = Bool(float.IsNaN(f)); return true;
+                    case "isInfinite()Z": result = Bool(float.IsInfinity(f)); return true;
                     case "toString()Ljava/lang/String;": result = JavaFormat.Float(f); return true;
+                    case "hashCode()I": result = BitConverter.ToInt32(BitConverter.GetBytes(f), 0); return true;
                     case "equals(Ljava/lang/Object;)Z": result = Bool(other is float && (float)other == f); return true;
+                    case "compareTo(Ljava/lang/Object;)I":
+                    case "compareTo(Ljava/lang/Float;)I":
+                    {
+                        float o = Vm.AsFloat(other);
+                        result = float.IsNaN(f) ? (float.IsNaN(o) ? 0 : 1) : (float.IsNaN(o) ? -1 : (f < o ? -1 : (f > o ? 1 : 0)));
+                        return true;
+                    }
                     default: return false;
                 }
             }
@@ -787,7 +1089,8 @@ namespace MicroEmu.Interp
                     case "freeMemory()J": result = (long)runtime.FreeMemory(); return true;
                     case "totalMemory()J": result = (long)runtime.TotalMemory(); return true;
                     case "maxMemory()J": result = (long)int.MaxValue; return true;
-                    case "gc()V": return true;
+                    case "availableProcessors()I": result = Environment.ProcessorCount; return true;
+                    case "exit(I)V": case "halt(I)V": case "gc()V": return true;
                     default: return false;
                 }
             }
@@ -962,14 +1265,52 @@ namespace MicroEmu.Interp
         private static bool StreamCall(System.IO.Stream s, string name, string desc, object[] a, out object result)
         {
             result = null;
+            bool mayBlock = !(s is System.IO.MemoryStream);
             switch (name + desc)
             {
-                case "read()I": result = s.ReadByte(); return true;
-                case "read([B)I": result = s.Read((byte[])a[0], 0, ((byte[])a[0]).Length); return true;
-                case "read([BII)I": result = s.Read((byte[])a[0], I(a[1]), I(a[2])); return true;
-                case "write(I)V": s.WriteByte(unchecked((byte)I(a[0]))); return true;
-                case "write([B)V": s.Write((byte[])a[0], 0, ((byte[])a[0]).Length); return true;
-                case "write([BII)V": s.Write((byte[])a[0], I(a[1]), I(a[2])); return true;
+                case "read()I":
+                    if (mayBlock) Vm.ReleaseGilWhileBlocked();
+                    try { result = s.ReadByte(); }
+                    finally { if (mayBlock) Vm.ReacquireGilAfterBlocking(); }
+                    return true;
+                case "read([B)I":
+                {
+                    var buf = (byte[])a[0];
+                    if (buf.Length == 0) { result = 0; return true; }
+                    int n;
+                    if (mayBlock) Vm.ReleaseGilWhileBlocked();
+                    try { n = s.Read(buf, 0, buf.Length); }
+                    finally { if (mayBlock) Vm.ReacquireGilAfterBlocking(); }
+                    result = n == 0 ? -1 : n;
+                    return true;
+                }
+                case "read([BII)I":
+                {
+                    var buf = (byte[])a[0];
+                    int off = I(a[1]), len = I(a[2]);
+                    if (len == 0) { result = 0; return true; }
+                    int n;
+                    if (mayBlock) Vm.ReleaseGilWhileBlocked();
+                    try { n = s.Read(buf, off, len); }
+                    finally { if (mayBlock) Vm.ReacquireGilAfterBlocking(); }
+                    result = n == 0 ? -1 : n;
+                    return true;
+                }
+                case "write(I)V":
+                    if (mayBlock) Vm.ReleaseGilWhileBlocked();
+                    try { s.WriteByte(unchecked((byte)I(a[0]))); }
+                    finally { if (mayBlock) Vm.ReacquireGilAfterBlocking(); }
+                    return true;
+                case "write([B)V":
+                    if (mayBlock) Vm.ReleaseGilWhileBlocked();
+                    try { s.Write((byte[])a[0], 0, ((byte[])a[0]).Length); }
+                    finally { if (mayBlock) Vm.ReacquireGilAfterBlocking(); }
+                    return true;
+                case "write([BII)V":
+                    if (mayBlock) Vm.ReleaseGilWhileBlocked();
+                    try { s.Write((byte[])a[0], I(a[1]), I(a[2])); }
+                    finally { if (mayBlock) Vm.ReacquireGilAfterBlocking(); }
+                    return true;
                 case "close()V": s.Dispose(); return true;
                 default: return false;
             }
@@ -1016,8 +1357,33 @@ namespace MicroEmu.Interp
                     s.CopyTo(I(a[0]), (char[])a[2], I(a[3]), I(a[1]) - I(a[0]));
                     return true;
                 case "lastIndexOf(Ljava/lang/String;)I": result = s.LastIndexOf((string)a[0], StringComparison.Ordinal); return true;
+                case "lastIndexOf(Ljava/lang/String;I)I":
+                {
+                    string sub = (string)a[0];
+                    int from = Math.Min(I(a[1]), s.Length);
+                    result = from < 0 ? -1 : (sub.Length == 0 ? from : s.LastIndexOf(sub, Math.Min(from + sub.Length - 1, s.Length - 1), StringComparison.Ordinal));
+                    return true;
+                }
                 case "substring(I)Ljava/lang/String;": result = s.Substring(I(a[0])); return true;
                 case "substring(II)Ljava/lang/String;": result = s.Substring(I(a[0]), I(a[1]) - I(a[0])); return true;
+                case "subSequence(II)Ljava/lang/CharSequence;": result = s.Substring(I(a[0]), I(a[1]) - I(a[0])); return true;
+                case "regionMatches(ILjava/lang/String;II)Z":
+                {
+                    int toff = I(a[0]), ooff = I(a[2]), len = I(a[3]);
+                    string other = (string)a[1];
+                    result = Bool(toff >= 0 && ooff >= 0 && len >= 0 && toff + len <= s.Length && ooff + len <= other.Length &&
+                        string.CompareOrdinal(s, toff, other, ooff, len) == 0);
+                    return true;
+                }
+                case "regionMatches(ZILjava/lang/String;II)Z":
+                {
+                    bool ic = Z(a[0]);
+                    int toff = I(a[1]), ooff = I(a[3]), len = I(a[4]);
+                    string other = (string)a[2];
+                    result = Bool(toff >= 0 && ooff >= 0 && len >= 0 && toff + len <= s.Length && ooff + len <= other.Length &&
+                        string.Compare(s, toff, other, ooff, len, ic ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal) == 0);
+                    return true;
+                }
                 case "startsWith(Ljava/lang/String;I)Z":
                     {
                         string p = (string)a[0];
@@ -1031,12 +1397,36 @@ namespace MicroEmu.Interp
                 case "toUpperCase()Ljava/lang/String;": result = s.ToUpperInvariant(); return true;
                 case "toLowerCase()Ljava/lang/String;": result = s.ToLowerInvariant(); return true;
                 case "replace(CC)Ljava/lang/String;": result = s.Replace(C(a[0]), C(a[1])); return true;
+                case "replace(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Ljava/lang/String;":
+                    result = s.Replace(Str(a[0]), Str(a[1])); return true;
+                case "replaceAll(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;":
+                    result = Regex.Replace(s, (string)a[0], (string)a[1]); return true;
+                case "replaceFirst(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;":
+                    result = new Regex((string)a[0]).Replace(s, (string)a[1], 1); return true;
+                case "split(Ljava/lang/String;)[Ljava/lang/String;":
+                    result = (object[])Regex.Split(s, (string)a[0]); return true;
+                case "split(Ljava/lang/String;I)[Ljava/lang/String;":
+                {
+                    int limit = I(a[1]);
+                    var rgx = new Regex((string)a[0]);
+                    result = limit > 0 ? (object[])rgx.Split(s, limit) : (object[])rgx.Split(s);
+                    return true;
+                }
+                case "matches(Ljava/lang/String;)Z":
+                    result = Bool(Regex.IsMatch(s, "^(?:" + (string)a[0] + ")$")); return true;
                 case "concat(Ljava/lang/String;)Ljava/lang/String;": result = s + (string)a[0]; return true;
                 case "contains(Ljava/lang/CharSequence;)Z": result = Bool(s.IndexOf((string)a[0], StringComparison.Ordinal) >= 0); return true;
                 case "isEmpty()Z": result = Bool(s.Length == 0); return true;
                 case "intern()Ljava/lang/String;": result = s; return true;
                 case "getBytes()[B": result = Encoding.UTF8.GetBytes(s); return true;
                 case "getBytes(Ljava/lang/String;)[B": result = Encoding.UTF8.GetBytes(s); return true;
+                case "getBytes(II[BI)V":
+                {
+                    int sb = I(a[0]), se = I(a[1]), db = I(a[3]);
+                    byte[] dst = (byte[])a[2];
+                    for (int k = sb; k < se; k++) dst[db++] = unchecked((byte)s[k]);
+                    return true;
+                }
                 default: return false;
             }
         }

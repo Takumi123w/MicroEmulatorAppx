@@ -17,7 +17,12 @@ namespace MicroEmu.Interp
         public int[] Tags;
         public readonly List<string[]> InstFields = new List<string[]>();   // {name, desc}
         public readonly Dictionary<string, object> Statics = new Dictionary<string, object>();
+        public readonly Dictionary<string, object> TypedStatics = new Dictionary<string, object>();
         public readonly List<JMethod> Methods = new List<JMethod>();
+        public int[][] BootstrapMethods;
+        public bool IsInterface;
+        public bool IsAbstract;
+        public bool IsEnum;
         public bool Initialized;
         // Interpreter caches: resolved method by name+desc, and subtype answers by class name.
         public readonly Dictionary<string, JMethod> MethodCache = new Dictionary<string, JMethod>();
@@ -74,16 +79,25 @@ namespace MicroEmu.Interp
                     case 10:
                     case 11:
                     case 12: cp[i] = new int[] { d.ReadU2(), d.ReadU2() }; break;
-                    case 15: d.ReadU1(); d.ReadU2(); break;
-                    case 16: d.ReadU2(); break;
+                    case 15: cp[i] = new int[] { d.ReadU1(), d.ReadU2() }; break;
+                    case 16: cp[i] = d.ReadU2(); break;
                     case 17:
-                    case 18: d.ReadU2(); d.ReadU2(); break;
+                    case 18: cp[i] = new int[] { d.ReadU2(), d.ReadU2() }; break;
+                    case 19:
+                    case 20: cp[i] = d.ReadU2(); break;
                     default: throw new ClassFormatException("bad constant tag " + tag);
                 }
             }
-            d.ReadU2(); // access flags
+            int classAcc = d.ReadU2(); // access flags
             string name = ClassName(cp, d.ReadU2());
-            var c = new JClass(name) { Cp = cp, Tags = tags };
+            var c = new JClass(name)
+            {
+                Cp = cp,
+                Tags = tags,
+                IsInterface = (classAcc & 0x0200) != 0,
+                IsAbstract = (classAcc & 0x0400) != 0,
+                IsEnum = (classAcc & 0x4000) != 0
+            };
             int sup = d.ReadU2();
             c.SuperName = sup == 0 ? null : ClassName(cp, sup);
             int ni = d.ReadU2();
@@ -109,7 +123,9 @@ namespace MicroEmu.Interp
                 }
                 if ((acc & 0x0008) != 0)
                 {
-                    c.Statics[fname] = cv ?? DefaultValue(fdesc);
+                    object val = cv ?? DefaultValue(fdesc);
+                    c.Statics[fname] = val;
+                    c.TypedStatics[Vm.FieldKey(fname, fdesc)] = val;
                 }
                 else
                 {
@@ -139,7 +155,35 @@ namespace MicroEmu.Interp
                 m.CpRefs = new object[n];
                 c.Methods.Add(m);
             }
+            if (d.Remaining >= 2)
+            {
+                int nca = d.ReadU2();
+                for (int a = 0; a < nca && d.Remaining >= 6; a++)
+                {
+                    string an = (string)cp[d.ReadU2()];
+                    int len = d.ReadInt();
+                    if (len < 0 || len > d.Remaining) break;
+                    byte[] ab = d.ReadBytes(len);
+                    if (an == "BootstrapMethods") ReadBootstrapMethods(c, ab);
+                }
+            }
             return c;
+        }
+
+        private static void ReadBootstrapMethods(JClass c, byte[] ab)
+        {
+            var bd = new BigEndianReader(ab);
+            int num = bd.ReadU2();
+            c.BootstrapMethods = new int[num][];
+            for (int i = 0; i < num; i++)
+            {
+                int mh = bd.ReadU2();
+                int nargs = bd.ReadU2();
+                var entry = new int[1 + nargs];
+                entry[0] = mh;
+                for (int j = 0; j < nargs; j++) entry[1 + j] = bd.ReadU2();
+                c.BootstrapMethods[i] = entry;
+            }
         }
 
         private static void ReadCode(JMethod m, byte[] ab)
@@ -222,6 +266,7 @@ namespace MicroEmu.Interp
         private int _pos;
 
         public BigEndianReader(byte[] b) { _b = b; }
+        public int Remaining { get { return _b.Length - _pos; } }
 
         public int ReadU1()
         {

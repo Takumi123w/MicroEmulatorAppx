@@ -21,9 +21,14 @@ namespace MicroEmu.Interp
             { "java/lang/Throwable", "java/lang/Object" },
             { "java/lang/Exception", "java/lang/Throwable" },
             { "java/lang/Error", "java/lang/Throwable" },
+            { "java/lang/AssertionError", "java/lang/Error" },
             { "java/lang/LinkageError", "java/lang/Error" },
+            { "java/lang/NoClassDefFoundError", "java/lang/LinkageError" },
+            { "java/lang/ExceptionInInitializerError", "java/lang/LinkageError" },
             { "java/lang/IncompatibleClassChangeError", "java/lang/LinkageError" },
             { "java/lang/NoSuchMethodError", "java/lang/IncompatibleClassChangeError" },
+            { "java/lang/NoSuchFieldError", "java/lang/IncompatibleClassChangeError" },
+            { "java/lang/AbstractMethodError", "java/lang/IncompatibleClassChangeError" },
             { "java/lang/RuntimeException", "java/lang/Exception" },
             { "java/lang/NullPointerException", "java/lang/RuntimeException" },
             { "java/lang/ArithmeticException", "java/lang/RuntimeException" },
@@ -39,14 +44,22 @@ namespace MicroEmu.Interp
             { "java/lang/ArrayStoreException", "java/lang/RuntimeException" },
             { "java/lang/IllegalMonitorStateException", "java/lang/RuntimeException" },
             { "java/lang/SecurityException", "java/lang/RuntimeException" },
+            { "java/lang/EnumConstantNotPresentException", "java/lang/RuntimeException" },
+            { "java/lang/TypeNotPresentException", "java/lang/RuntimeException" },
+            { "java/util/ConcurrentModificationException", "java/lang/RuntimeException" },
             { "java/lang/InterruptedException", "java/lang/Exception" },
             { "java/lang/ClassNotFoundException", "java/lang/Exception" },
+            { "java/lang/InstantiationException", "java/lang/Exception" },
+            { "java/lang/IllegalAccessException", "java/lang/Exception" },
+            { "java/lang/CloneNotSupportedException", "java/lang/Exception" },
             { "java/lang/VirtualMachineError", "java/lang/Error" },
             { "java/lang/OutOfMemoryError", "java/lang/VirtualMachineError" },
             { "java/lang/StackOverflowError", "java/lang/VirtualMachineError" },
             { "java/io/IOException", "java/lang/Exception" },
             { "java/io/EOFException", "java/io/IOException" },
             { "java/io/UTFDataFormatException", "java/io/IOException" },
+            { "java/io/UnsupportedEncodingException", "java/io/IOException" },
+            { "java/io/FileNotFoundException", "java/io/IOException" },
             { "javax/microedition/io/ConnectionNotFoundException", "java/io/IOException" },
             { "javax/microedition/rms/RecordStoreException", "java/lang/Exception" },
             { "javax/microedition/rms/RecordStoreNotFoundException", "javax/microedition/rms/RecordStoreException" },
@@ -125,12 +138,18 @@ namespace MicroEmu.Interp
             {
                 var sb = new JStringBuilder();
                 if (desc == "(Ljava/lang/String;)V") sb.Sb.Append((string)args[0]);
+                else if (desc == "(Ljava/lang/CharSequence;)V") sb.Sb.Append(args[0] == null ? "null" : Libraries.Str(args[0]));
+                else if (desc == "(I)V") sb.Sb.EnsureCapacity(Vm.AsInt(args[0]));
                 return sb;
             }
             if (IsThrowableName(cls))
             {
-                string msg = desc == "(Ljava/lang/String;)V" ? (string)args[0] : null;
-                return new JThrowable(cls, msg);
+                string msg = null;
+                object cause = null;
+                if (desc == "(Ljava/lang/String;)V") msg = (string)args[0];
+                else if (desc == "(Ljava/lang/Throwable;)V") { cause = args[0]; msg = cause != null ? Libraries.Str(cause) : null; }
+                else if (desc == "(Ljava/lang/String;Ljava/lang/Throwable;)V") { msg = (string)args[0]; cause = args[1]; }
+                return new JThrowable(cls, msg, cause);
             }
             if (M3g.IsM3g(cls)) return M3g.New(cls);
             throw new NotSupportedException("library class not supported yet: " + cls.Replace('/', '.'));
@@ -212,8 +231,13 @@ namespace MicroEmu.Interp
             if (jt != null) return jt.ClassName;
             if (o is char[]) return "[C";
             if (o is byte[]) return "[B";
+            if (o is short[]) return "[S";
             if (o is int[]) return "[I";
+            if (o is long[]) return "[J";
+            if (o is float[]) return "[F";
+            if (o is double[]) return "[D";
             if (o is object[]) return "[Ljava/lang/Object;";
+            if (o is JLambda) return ((JLambda)o).InterfaceName;
             return "java/lang/Object";
         }
 
@@ -226,7 +250,12 @@ namespace MicroEmu.Interp
                 switch (name + desc)
                 {
                     case "getName()Ljava/lang/String;": return cls.DottedName;
-                    case "toString()Ljava/lang/String;": return (cls.IsInterface ? "interface " : "class ") + cls.DottedName;
+                    case "toString()Ljava/lang/String;":
+                    {
+                        var jc = vm != null ? vm.Classes.Get(cls.Name) : null;
+                        bool isIf = cls.IsInterface || (jc != null && jc.IsInterface);
+                        return (isIf ? "interface " : "class ") + cls.DottedName;
+                    }
                     case "hashCode()I": return JavaFormat.StringHash(cls.DottedName);
                     case "equals(Ljava/lang/Object;)Z": return ReferenceEquals(recv, args[0]) || (args[0] is JClassObj && ((JClassObj)args[0]).Name == cls.Name) ? 1 : 0;
                     case "getSimpleName()Ljava/lang/String;":
@@ -245,6 +274,42 @@ namespace MicroEmu.Interp
                         return data == null ? null : (object)new System.IO.MemoryStream(data, false);
                     }
                     case "getResource(Ljava/lang/String;)Ljava/net/URL;": return null;
+                    case "isInterface()Z":
+                    {
+                        var jc = vm != null ? vm.Classes.Get(cls.Name) : null;
+                        return (cls.IsInterface || (jc != null && jc.IsInterface)) ? 1 : 0;
+                    }
+                    case "isArray()Z": return cls.Name.StartsWith("[", StringComparison.Ordinal) ? 1 : 0;
+                    case "isInstance(Ljava/lang/Object;)Z": return args[0] != null && vm.IsInstance(args[0], cls.Name) ? 1 : 0;
+                    case "getSuperclass()Ljava/lang/Class;":
+                    {
+                        var jc = vm.Classes.Get(cls.Name);
+                        if (cls.IsInterface || (jc != null && jc.IsInterface) || cls.Name == "java/lang/Object") return null;
+                        if (jc != null && jc.SuperName != null)
+                        {
+                            var sup = vm.Classes.Get(jc.SuperName);
+                            return new JClassObj(jc.SuperName, sup != null && sup.IsInterface);
+                        }
+                        string parent;
+                        if (ThrowableParent.TryGetValue(cls.Name, out parent) || JavaxParent.TryGetValue(cls.Name, out parent))
+                            return new JClassObj(parent);
+                        return new JClassObj("java/lang/Object");
+                    }
+                    case "isAssignableFrom(Ljava/lang/Class;)Z":
+                    {
+                        var other = args[0] as JClassObj;
+                        if (other == null) throw new NullReferenceException("isAssignableFrom");
+                        if (cls.Name == "java/lang/Object" || other.Name == cls.Name) return 1;
+                        var oc = vm.Classes.Get(other.Name);
+                        if (oc != null) return vm.IsSubclassName(oc, cls.Name) ? 1 : 0;
+                        return LibraryIsA(other.Name, cls.Name) ? 1 : 0;
+                    }
+                    case "newInstance()Ljava/lang/Object;":
+                    {
+                        var jc = vm.Classes.Get(cls.Name);
+                        if (jc != null) return vm.NewInstance(cls.Name, "()V");
+                        return NewLibrary(vm, cls.Name, "()V", new object[0]);
+                    }
                 }
                 throw new MissingMethodException("java/lang/Class." + name + desc);
             }
@@ -274,24 +339,46 @@ namespace MicroEmu.Interp
             var sb = recv as JStringBuilder;
             if (sb != null)
             {
-                switch (name)
+                return InvokeStringBuilder(sb, name, desc, args);
+            }
+
+            if (recv is Array)
+            {
+                switch (name + desc)
                 {
-                    case "append":
-                        AppendTo(sb, desc, args[0]);
-                        return sb;
-                    case "toString":
-                        return sb.Sb.ToString();
-                    case "length":
-                        return sb.Sb.Length;
+                    case "clone()Ljava/lang/Object;": return ((Array)recv).Clone();
+                    case "hashCode()I": return System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(recv);
+                    case "equals(Ljava/lang/Object;)Z": return ReferenceEquals(recv, args[0]) ? 1 : 0;
+                    case "toString()Ljava/lang/String;": return RuntimeClassName(recv) + "@" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(recv).ToString("x");
                 }
-                throw new MissingMethodException("StringBuilder." + name + desc);
+            }
+
+            var lam = recv as JLambda;
+            if (lam != null)
+            {
+                switch (name + desc)
+                {
+                    case "hashCode()I": return System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(recv);
+                    case "equals(Ljava/lang/Object;)Z": return ReferenceEquals(recv, args[0]) ? 1 : 0;
+                    case "toString()Ljava/lang/String;": return lam.InterfaceName.Replace('/', '.') + "$$Lambda@" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(recv).ToString("x");
+                }
             }
 
             var jt = recv as JThrowable;
             if (jt != null)
             {
-                if (name == "getMessage") return jt.Message;
-                if (name == "toString") return jt.ClassName.Replace('/', '.') + (jt.Message != null ? ": " + jt.Message : "");
+                switch (name)
+                {
+                    case "getMessage":
+                    case "getLocalizedMessage": return jt.Message;
+                    case "getCause": return jt.Cause;
+                    case "initCause": jt.Cause = args[0]; return jt;
+                    case "toString": return jt.ClassName.Replace('/', '.') + (jt.Message != null ? ": " + jt.Message : "");
+                    case "printStackTrace":
+                        System.Diagnostics.Debug.WriteLine(jt.ClassName.Replace('/', '.') + (jt.Message != null ? ": " + jt.Message : ""));
+                        return null;
+                    case "fillInStackTrace": return recv;
+                }
                 throw new MissingMethodException(jt.ClassName + "." + name + desc);
             }
 
@@ -311,19 +398,111 @@ namespace MicroEmu.Interp
             throw new MissingMethodException(owner + "." + name + desc);
         }
 
-        private static void AppendTo(JStringBuilder sb, string desc, object v)
+        private static object InvokeStringBuilder(JStringBuilder sb, string name, string desc, object[] args)
+        {
+            switch (name)
+            {
+                case "append":
+                    AppendTo(sb, desc, args);
+                    return sb;
+                case "insert":
+                    InsertTo(sb, desc, args);
+                    return sb;
+                case "delete":
+                {
+                    int start = Vm.AsInt(args[0]), end = Math.Min(Vm.AsInt(args[1]), sb.Sb.Length);
+                    if (start < 0 || start > end) throw new HostJavaException("java/lang/StringIndexOutOfBoundsException", "start " + start);
+                    sb.Sb.Remove(start, end - start);
+                    return sb;
+                }
+                case "deleteCharAt":
+                {
+                    int idx = Vm.AsInt(args[0]);
+                    if (idx < 0 || idx >= sb.Sb.Length) throw new HostJavaException("java/lang/StringIndexOutOfBoundsException", "index " + idx);
+                    sb.Sb.Remove(idx, 1);
+                    return sb;
+                }
+                case "replace":
+                {
+                    int start = Vm.AsInt(args[0]), end = Math.Min(Vm.AsInt(args[1]), sb.Sb.Length);
+                    if (start < 0 || start > end) throw new HostJavaException("java/lang/StringIndexOutOfBoundsException", "start " + start);
+                    sb.Sb.Remove(start, end - start);
+                    sb.Sb.Insert(start, (string)args[2]);
+                    return sb;
+                }
+                case "reverse":
+                {
+                    char[] arr = sb.Sb.ToString().ToCharArray();
+                    Array.Reverse(arr);
+                    sb.Sb.Clear();
+                    sb.Sb.Append(arr);
+                    return sb;
+                }
+                case "toString":
+                    return sb.Sb.ToString();
+                case "length":
+                    return sb.Sb.Length;
+                case "capacity":
+                    return sb.Sb.Capacity;
+                case "ensureCapacity":
+                    sb.Sb.EnsureCapacity(Vm.AsInt(args[0]));
+                    return null;
+                case "setLength":
+                    sb.Sb.Length = Vm.AsInt(args[0]);
+                    return null;
+                case "charAt":
+                    return (int)sb.Sb[Vm.AsInt(args[0])];
+                case "setCharAt":
+                    sb.Sb[Vm.AsInt(args[0])] = (char)Vm.AsInt(args[1]);
+                    return null;
+                case "substring":
+                case "subSequence":
+                {
+                    int start = Vm.AsInt(args[0]);
+                    if (args.Length == 1) return sb.Sb.ToString(start, sb.Sb.Length - start);
+                    int end = Vm.AsInt(args[1]);
+                    return sb.Sb.ToString(start, end - start);
+                }
+                case "indexOf":
+                {
+                    int from = args.Length > 1 ? Vm.AsInt(args[1]) : 0;
+                    return sb.Sb.ToString().IndexOf((string)args[0], Math.Max(0, from), StringComparison.Ordinal);
+                }
+                case "lastIndexOf":
+                {
+                    string s = sb.Sb.ToString();
+                    int from = args.Length > 1 ? Math.Min(Vm.AsInt(args[1]), s.Length - 1) : s.Length - 1;
+                    return from < 0 ? -1 : s.LastIndexOf((string)args[0], from, StringComparison.Ordinal);
+                }
+                case "getChars":
+                    sb.Sb.CopyTo(Vm.AsInt(args[0]), (char[])args[2], Vm.AsInt(args[3]), Vm.AsInt(args[1]) - Vm.AsInt(args[0]));
+                    return null;
+            }
+            throw new MissingMethodException("StringBuilder." + name + desc);
+        }
+
+        private static void AppendTo(JStringBuilder sb, string desc, object[] args)
         {
             // StringBuffer overrides append() with a covariant return type, so javac emits
             // (...)Ljava/lang/StringBuffer; while StringBuilder uses ...StringBuilder;.
             desc = desc.Replace("Ljava/lang/StringBuffer;", "Ljava/lang/StringBuilder;");
+            object v = args[0];
             switch (desc)
             {
                 case "(Ljava/lang/String;)Ljava/lang/StringBuilder;":
                     sb.Sb.Append((string)v ?? "null"); return;
+                case "(Ljava/lang/CharSequence;)Ljava/lang/StringBuilder;":
+                    sb.Sb.Append(v == null ? "null" : Libraries.Str(v)); return;
+                case "(Ljava/lang/CharSequence;II)Ljava/lang/StringBuilder;":
+                {
+                    string cs = v == null ? "null" : Libraries.Str(v);
+                    int s = Vm.AsInt(args[1]), e = Vm.AsInt(args[2]);
+                    sb.Sb.Append(cs, s, e - s); return;
+                }
                 case "(I)Ljava/lang/StringBuilder;":
                     sb.Sb.Append(Vm.AsInt(v)); return;
                 case "(J)Ljava/lang/StringBuilder;":
-                    sb.Sb.Append((long)v); return;
+                    sb.Sb.Append(Vm.AsLong(v)); return;
                 case "(C)Ljava/lang/StringBuilder;":
                     sb.Sb.Append((char)Vm.AsInt(v)); return;
                 case "(Z)Ljava/lang/StringBuilder;":
@@ -331,13 +510,48 @@ namespace MicroEmu.Interp
                 case "(Ljava/lang/Object;)Ljava/lang/StringBuilder;":
                     sb.Sb.Append(Libraries.Str(v)); return;
                 case "(D)Ljava/lang/StringBuilder;":
-                    sb.Sb.Append(JavaFormat.Double(Convert.ToDouble(v))); return;
+                    sb.Sb.Append(JavaFormat.Double(Vm.AsDouble(v))); return;
                 case "(F)Ljava/lang/StringBuilder;":
-                    sb.Sb.Append(JavaFormat.Float(Convert.ToSingle(v))); return;
+                    sb.Sb.Append(JavaFormat.Float(Vm.AsFloat(v))); return;
                 case "([C)Ljava/lang/StringBuilder;":
                     sb.Sb.Append((char[])v); return;
+                case "([CII)Ljava/lang/StringBuilder;":
+                    sb.Sb.Append((char[])v, Vm.AsInt(args[1]), Vm.AsInt(args[2])); return;
             }
             throw new MissingMethodException("StringBuilder.append" + desc);
+        }
+
+        private static void InsertTo(JStringBuilder sb, string desc, object[] args)
+        {
+            int off = Vm.AsInt(args[0]);
+            object v = args[1];
+            desc = desc.Replace("Ljava/lang/StringBuffer;", "Ljava/lang/StringBuilder;");
+            switch (desc)
+            {
+                case "(ILjava/lang/String;)Ljava/lang/StringBuilder;":
+                    sb.Sb.Insert(off, (string)v ?? "null"); return;
+                case "(ILjava/lang/CharSequence;)Ljava/lang/StringBuilder;":
+                    sb.Sb.Insert(off, v == null ? "null" : Libraries.Str(v)); return;
+                case "(ILjava/lang/Object;)Ljava/lang/StringBuilder;":
+                    sb.Sb.Insert(off, Libraries.Str(v)); return;
+                case "(I[C)Ljava/lang/StringBuilder;":
+                    sb.Sb.Insert(off, (char[])v); return;
+                case "(I[CII)Ljava/lang/StringBuilder;":
+                    sb.Sb.Insert(off, new string((char[])v, Vm.AsInt(args[2]), Vm.AsInt(args[3]))); return;
+                case "(IZ)Ljava/lang/StringBuilder;":
+                    sb.Sb.Insert(off, Vm.AsInt(v) != 0 ? "true" : "false"); return;
+                case "(IC)Ljava/lang/StringBuilder;":
+                    sb.Sb.Insert(off, (char)Vm.AsInt(v)); return;
+                case "(II)Ljava/lang/StringBuilder;":
+                    sb.Sb.Insert(off, Vm.AsInt(v)); return;
+                case "(IJ)Ljava/lang/StringBuilder;":
+                    sb.Sb.Insert(off, Vm.AsLong(v)); return;
+                case "(IF)Ljava/lang/StringBuilder;":
+                    sb.Sb.Insert(off, JavaFormat.Float(Vm.AsFloat(v))); return;
+                case "(ID)Ljava/lang/StringBuilder;":
+                    sb.Sb.Insert(off, JavaFormat.Double(Vm.AsDouble(v))); return;
+            }
+            throw new MissingMethodException("StringBuilder.insert" + desc);
         }
 
         public static bool IsHostInstance(object o, string cn)
@@ -371,9 +585,16 @@ namespace MicroEmu.Interp
             if (o is long) return cn == "java/lang/Long" || cn == "java/lang/Number";
             if (o is double) return cn == "java/lang/Double" || cn == "java/lang/Number";
             if (o is float) return cn == "java/lang/Float" || cn == "java/lang/Number";
-            if (o is byte[]) return cn == "[B";
-            if (o is int[]) return cn == "[I";
-            if (o is object[]) return cn == "[Ljava/lang/Object;";
+            if (o is byte[]) return cn == "[B" || cn == "[Z" || cn == "java/lang/Cloneable" || cn == "java/io/Serializable";
+            if (o is char[]) return cn == "[C" || cn == "java/lang/Cloneable" || cn == "java/io/Serializable";
+            if (o is short[]) return cn == "[S" || cn == "java/lang/Cloneable" || cn == "java/io/Serializable";
+            if (o is int[]) return cn == "[I" || cn == "java/lang/Cloneable" || cn == "java/io/Serializable";
+            if (o is long[]) return cn == "[J" || cn == "java/lang/Cloneable" || cn == "java/io/Serializable";
+            if (o is float[]) return cn == "[F" || cn == "java/lang/Cloneable" || cn == "java/io/Serializable";
+            if (o is double[]) return cn == "[D" || cn == "java/lang/Cloneable" || cn == "java/io/Serializable";
+            if (o is object[]) return cn.StartsWith("[", StringComparison.Ordinal) || cn == "java/lang/Cloneable" || cn == "java/io/Serializable";
+            if (o is JLambda) return cn == ((JLambda)o).InterfaceName;
+            if (o is JClassObj) return cn == "java/lang/Class" || cn == "java/io/Serializable";
             return false;
         }
     }

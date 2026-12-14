@@ -39,8 +39,6 @@ namespace MicroEmu.Jar
             {
                 sb.AppendLine("MIDlet: " + m.Name + "  class " + m.ClassName);
             }
-            sb.AppendLine();
-            sb.AppendLine("Bytecode is not run yet: the interpreter is still to be ported.");
             return sb.ToString();
         }
     }

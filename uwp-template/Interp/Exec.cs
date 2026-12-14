@@ -79,6 +79,11 @@ namespace MicroEmu.Interp
             if (t is DivideByZeroException) return new JThrowable("java/lang/ArithmeticException", "/ by zero");
             // .NET range errors come from String operations (substring, getChars, ...), which Java reports this way.
             if (t is ArgumentOutOfRangeException) return new JThrowable("java/lang/StringIndexOutOfBoundsException", t.Message);
+            if (t is ArgumentException) return new JThrowable("java/lang/IllegalArgumentException", t.Message);
+            if (t is FormatException || t is OverflowException) return new JThrowable("java/lang/NumberFormatException", t.Message);
+            if (t is NotSupportedException) return new JThrowable("java/lang/UnsupportedOperationException", t.Message);
+            if (t is System.Threading.SynchronizationLockException) return new JThrowable("java/lang/IllegalMonitorStateException", t.Message);
+            if (t is TypeLoadException) return new JThrowable("java/lang/ClassNotFoundException", t.Message);
             if (t is InvalidCastException) return new JThrowable("java/lang/ClassCastException", t.Message);
             var hj = t as HostJavaException;
             if (hj != null) return new JThrowable(hj.ClassName, hj.Message);
@@ -435,7 +440,7 @@ namespace MicroEmu.Interp
                 }
                 case 167: f.Pc = ipc + S16(c, pc + 1); return;
                 case 168: f.Push(ipc + 3); f.Pc = ipc + S16(c, pc + 1); return;
-                case 169: f.Pc = (int)f.Locals[c[pc + 1] & 0xff]; return;
+                case 169: f.Pc = Vm.AsInt(f.Locals[c[pc + 1] & 0xff]); return;
                 case 170: // tableswitch
                 {
                     int bas = (ipc + 4) & ~3;
@@ -499,7 +504,11 @@ namespace MicroEmu.Interp
                     return;
                 }
                 case 186:
-                    throw new NotSupportedException("invokedynamic (lambda / string concat) not supported yet");
+                {
+                    InvokeDynamic(vm, f, U2(c, pc + 1));
+                    f.Pc += 5;
+                    return;
+                }
                 case 187: // new
                 {
                     ClassRef cr = ClassRefAt(vm, f, U2(c, pc + 1));
@@ -555,15 +564,15 @@ namespace MicroEmu.Interp
                     f.Push((o != null && vm.IsInstance(o, cn)) ? 1 : 0);
                     f.Pc += 3; return;
                 }
-                case 194: // monitorenter: holds block the interpreter lock from yielding (see Vm.MaybeYield)
-                    f.Pop(); Vm.MonitorDepth++; f.Pc++; return;
+                case 194: // monitorenter: acquires object monitor and tracks depth so GIL does not yield
+                    Monitors.Enter(f.Pop()); Vm.MonitorDepth++; f.Pc++; return;
                 case 195: // monitorexit
-                    f.Pop(); if (Vm.MonitorDepth > 0) Vm.MonitorDepth--; f.Pc++; return;
+                    Monitors.Exit(f.Pop()); if (Vm.MonitorDepth > 0) Vm.MonitorDepth--; f.Pc++; return;
                 case 196: // wide
                 {
                     int op2 = c[pc + 1] & 0xff;
                     int idx = U2(c, pc + 2);
-                    if (op2 == 132) { f.Locals[idx] = (int)f.Locals[idx] + S16(c, pc + 4); f.Pc += 6; }
+                    if (op2 == 132) { f.Locals[idx] = Vm.AsInt(f.Locals[idx]) + S16(c, pc + 4); f.Pc += 6; }
                     else if (op2 >= 21 && op2 <= 25) { f.Push(f.Locals[idx]); f.Pc += 4; }
                     else if (op2 >= 54 && op2 <= 58) { f.Locals[idx] = f.Pop(); f.Pc += 4; }
                     else if (op2 == 169) { f.Pc = Vm.AsInt(f.Locals[idx]); }
@@ -719,6 +728,116 @@ namespace MicroEmu.Interp
                 f.M.CpRefs[idx] = r;
             }
             return r;
+        }
+
+        private static void InvokeDynamic(Vm vm, Frame f, int idx)
+        {
+            var indy = (int[])f.Cp[idx];
+            int bsmIdx = indy[0];
+            var nat = (int[])f.Cp[indy[1]];
+            string callName = (string)f.Cp[nat[0]];
+            string callDesc = (string)f.Cp[nat[1]];
+            string[] paramDescs = ClassParser.ParamDescs(callDesc);
+            var args = new object[paramDescs.Length];
+            for (int i = paramDescs.Length - 1; i >= 0; i--) args[i] = f.Pop();
+
+            int[][] bsms = f.M.Owner.BootstrapMethods;
+            if (bsms == null || bsmIdx < 0 || bsmIdx >= bsms.Length)
+                throw new InvalidOperationException("missing BootstrapMethods for invokedynamic");
+            int[] bsm = bsms[bsmIdx];
+            var bsmMh = (int[])f.Cp[bsm[0]];
+            var bsmMr = (int[])f.Cp[bsmMh[1]];
+            var bsmNat = (int[])f.Cp[bsmMr[1]];
+            string bsmOwner = ClassParser.ClassName(f.Cp, bsmMr[0]);
+            string bsmName = (string)f.Cp[bsmNat[0]];
+
+            if (bsmOwner == "java/lang/invoke/StringConcatFactory")
+            {
+                if (bsmName == "makeConcat")
+                {
+                    var sb = new System.Text.StringBuilder();
+                    for (int i = 0; i < args.Length; i++) sb.Append(Libraries.Str(args[i]));
+                    f.Push(sb.ToString());
+                    return;
+                }
+                if (bsmName == "makeConcatWithConstants")
+                {
+                    string recipe = (string)f.Cp[(int)f.Cp[bsm[1]]];
+                    var sb = new System.Text.StringBuilder();
+                    int argI = 0, constI = 2;
+                    for (int i = 0; i < recipe.Length; i++)
+                    {
+                        char ch = recipe[i];
+                        if (ch == '\u0001') sb.Append(Libraries.Str(args[argI++]));
+                        else if (ch == '\u0002') sb.Append(Libraries.Str(ClassParser.Constant(f.Cp, f.Tags, bsm[constI++])));
+                        else sb.Append(ch);
+                    }
+                    f.Push(sb.ToString());
+                    return;
+                }
+            }
+
+            if (bsmOwner == "java/lang/invoke/LambdaMetafactory")
+            {
+                var implMh = (int[])f.Cp[bsm[2]];
+                int refKind = implMh[0];
+                var implMr = (int[])f.Cp[implMh[1]];
+                var implNat = (int[])f.Cp[implMr[1]];
+                string ret = callDesc.Substring(callDesc.IndexOf(')') + 1);
+                string ifaceName = (ret.StartsWith("L", StringComparison.Ordinal) && ret.EndsWith(";", StringComparison.Ordinal))
+                    ? ret.Substring(1, ret.Length - 2) : "java/lang/Object";
+                string samDesc = (string)f.Cp[(int)f.Cp[bsm[1]]];
+                f.Push(new JLambda
+                {
+                    InterfaceName = ifaceName,
+                    SamName = callName,
+                    SamDesc = samDesc,
+                    RefKind = refKind,
+                    TargetOwner = ClassParser.ClassName(f.Cp, implMr[0]),
+                    TargetName = (string)f.Cp[implNat[0]],
+                    TargetDesc = (string)f.Cp[implNat[1]],
+                    Captured = args
+                });
+                return;
+            }
+
+            throw new NotSupportedException("invokedynamic bootstrap not supported: " + bsmOwner + "." + bsmName);
+        }
+    }
+
+    public sealed class JLambda
+    {
+        public string InterfaceName;
+        public string SamName;
+        public string SamDesc;
+        public int RefKind;
+        public string TargetOwner;
+        public string TargetName;
+        public string TargetDesc;
+        public object[] Captured;
+
+        public object Invoke(Vm vm, object[] callArgs)
+        {
+            int capLen = Captured != null ? Captured.Length : 0;
+            int callLen = callArgs != null ? callArgs.Length : 0;
+            var all = new object[capLen + callLen];
+            if (capLen > 0) Array.Copy(Captured, 0, all, 0, capLen);
+            if (callLen > 0) Array.Copy(callArgs, 0, all, capLen, callLen);
+
+            if (RefKind == 6) // REF_invokeStatic
+            {
+                return vm.InvokeStaticInternal(TargetOwner, TargetName, TargetDesc, all);
+            }
+            if (RefKind == 8) // REF_newInvokeSpecial
+            {
+                return vm.NewInstance(TargetOwner, TargetDesc, all);
+            }
+            // REF_invokeVirtual (5), REF_invokeSpecial (7), REF_invokeInterface (9)
+            object recv = all[0];
+            var rest = new object[all.Length - 1];
+            Array.Copy(all, 1, rest, 0, rest.Length);
+            int op = RefKind == 7 ? 183 : (RefKind == 9 ? 185 : 182);
+            return vm.InvokeVirtualInternal(op, recv, TargetOwner, TargetName, TargetDesc, rest);
         }
     }
 }

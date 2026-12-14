@@ -207,16 +207,20 @@ namespace LumiaApp
         // Runs MIDlet-1 from the loaded jar and shows its first screen.
         private void StartFirstMidlet()
         {
-            if (_jarInfo == null || _jarInfo.Midlets.Count == 0) return;
+            if (_jarInfo == null) return;
+            string midletClass = _jarInfo.Midlets.Count > 0 ? _jarInfo.Midlets[0].ClassName : _jarInfo.MidletMainClass;
+            string midletName = _jarInfo.Midlets.Count > 0 ? _jarInfo.Midlets[0].Name : (_jarInfo.Name ?? midletClass);
+            if (string.IsNullOrEmpty(midletClass)) return;
             try
             {
+                Vm.MonitorDepth = 0;
                 var table = JarClassLoader.Load(new MemoryStream(_jarData));
                 var resourceLoader = JarClassLoader.ResourceLoader(_jarData);
                 Connector.ResourceResolver = resourceLoader;
                 Javax.AppProperties = _jarInfo.Attributes;
-                Javax.StartMidlet(table, _jarInfo.Midlets[0].ClassName, resourceLoader);
+                Javax.StartMidlet(table, midletClass, resourceLoader);
                 RenderScreen();
-                TxtJarInfo.Text += "\nRunning " + _jarInfo.Midlets[0].Name + ". Use the arrow keys, Enter and number keys.";
+                TxtJarInfo.Text += "\nRunning " + midletName + ". Use the arrow keys, Enter and number keys.";
             }
             catch (Exception ex)
             {

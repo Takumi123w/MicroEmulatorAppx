@@ -1149,11 +1149,25 @@ namespace MicroEmu.Interp
             }
         }
 
+        private static JClass FindMainClass(ClassTable table, string className)
+        {
+            string name = className.Trim().Replace('\\', '.').Replace('/', '.');
+            while (true)
+            {
+                var c = table.Get(name.Replace('.', '/'));
+                if (c != null) return c;
+                int dot = name.IndexOf('.');
+                if (dot < 0) return null;
+                name = name.Substring(dot + 1);
+            }
+        }
+
         // Runs a MIDlet from a manifest class name (dotted), as the app does for MIDlet-1. Returns the VM.
         public static Vm StartMidlet(ClassTable table, string dottedClassName)
         {
             var vm = new Vm(table);
-            string internalName = dottedClassName.Trim().Replace('.', '/');
+            var cls = FindMainClass(table, dottedClassName);
+            string internalName = cls != null ? cls.Name : dottedClassName.Trim().Replace('.', '/');
             var midlet = vm.NewInstance(internalName, "()V");
             vm.InvokeVirtualInternal(182, midlet, "javax/microedition/midlet/MIDlet", "startApp", "()V", new object[0]);
             return vm;

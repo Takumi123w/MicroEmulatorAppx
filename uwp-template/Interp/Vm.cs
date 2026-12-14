@@ -42,16 +42,17 @@ namespace MicroEmu.Interp
     public sealed class JClassObj
     {
         public readonly string Name;
-        public JClassObj(string internalName) { Name = internalName; }
+        public readonly bool IsInterface;
+        public JClassObj(string internalName, bool isInterface = false) { Name = internalName; IsInterface = isInterface; }
         public string DottedName { get { return Name.Replace('/', '.'); } }
-        public bool IsInterface { get { return false; } }
     }
 
     public sealed class JThrowable
     {
         public readonly string ClassName;
         public string Message;
-        public JThrowable(string className, string message) { ClassName = className; Message = message; }
+        public object Cause;
+        public JThrowable(string className, string message, object cause = null) { ClassName = className; Message = message; Cause = cause; }
     }
 
     public sealed class Vm
@@ -158,6 +159,9 @@ namespace MicroEmu.Interp
         public static long AsLong(object v)
         {
             if (v is long) return (long)v;
+            if (v is int) return (long)(int)v;
+            if (v is float) return (long)(float)v;
+            if (v is double) return (long)(double)v;
             object r = NumberValue(v, "longValue", "()J");
             if (r != null && !ReferenceEquals(r, v) && !(r is int)) return AsLong(r);
             return Convert.ToInt64(AsInt(v));
@@ -166,6 +170,9 @@ namespace MicroEmu.Interp
         public static float AsFloat(object v)
         {
             if (v is float) return (float)v;
+            if (v is double) return (float)(double)v;
+            if (v is long) return (float)(long)v;
+            if (v is int) return (float)(int)v;
             object r = NumberValue(v, "floatValue", "()F");
             if (r != null && !ReferenceEquals(r, v) && !(r is int)) return AsFloat(r);
             return Convert.ToSingle(AsDouble(v));
@@ -174,6 +181,9 @@ namespace MicroEmu.Interp
         public static double AsDouble(object v)
         {
             if (v is double) return (double)v;
+            if (v is float) return (double)(float)v;
+            if (v is long) return (double)(long)v;
+            if (v is int) return (double)(int)v;
             object r = NumberValue(v, "doubleValue", "()D");
             if (r != null && !ReferenceEquals(r, v) && !(r is int)) return AsDouble(r);
             return Convert.ToDouble(AsInt(v));
@@ -290,8 +300,16 @@ namespace MicroEmu.Interp
         // keyed by name+descriptor throughout the interpreter.
         public static string FieldKey(string name, string desc) { return name + ":" + desc; }
 
-        private static JClass StaticOwner(JClass c, string name)
+        private static JClass StaticOwner(JClass c, string name, string desc)
         {
+            if (desc != null)
+            {
+                string key = FieldKey(name, desc);
+                for (var k = c; k != null; k = k.Super)
+                {
+                    if (k.TypedStatics.ContainsKey(key)) return k;
+                }
+            }
             for (var k = c; k != null; k = k.Super)
             {
                 if (k.Statics.ContainsKey(name)) return k;
@@ -308,32 +326,38 @@ namespace MicroEmu.Interp
 
         public object GetStatic(string owner, string name)
         {
-            var c = Classes.Get(owner);
-            if (c == null) return HostBridge.GetStaticField(owner, name);
-            EnsureInit(c);
-            var decl = StaticOwner(c, name);
-            if (decl == null) throw new MissingFieldException(owner + "." + name);
-            return decl.Statics[name];
+            return GetStatic(owner, name, null);
         }
 
         public object GetStatic(string owner, string name, string desc)
         {
-            return GetStatic(owner, name);
+            var c = Classes.Get(owner);
+            if (c == null) return HostBridge.GetStaticField(owner, name);
+            EnsureInit(c);
+            var decl = StaticOwner(c, name, desc);
+            if (decl == null) throw new MissingFieldException(owner + "." + name);
+            if (desc != null)
+            {
+                object v;
+                if (decl.TypedStatics.TryGetValue(FieldKey(name, desc), out v)) return v;
+            }
+            return decl.Statics[name];
         }
 
         public void PutStatic(string owner, string name, object v)
         {
-            var c = Classes.Get(owner);
-            if (c == null) throw new MissingFieldException(owner + "." + name);
-            EnsureInit(c);
-            var decl = StaticOwner(c, name);
-            if (decl == null) throw new MissingFieldException(owner + "." + name);
-            decl.Statics[name] = v;
+            PutStatic(owner, name, null, v);
         }
 
         public void PutStatic(string owner, string name, string desc, object v)
         {
-            PutStatic(owner, name, v);
+            var c = Classes.Get(owner);
+            if (c == null) throw new MissingFieldException(owner + "." + name);
+            EnsureInit(c);
+            var decl = StaticOwner(c, name, desc);
+            if (decl == null) throw new MissingFieldException(owner + "." + name);
+            if (desc != null) decl.TypedStatics[FieldKey(name, desc)] = v;
+            decl.Statics[name] = v;
         }
 
         public static object GetField(object o, string name)
@@ -410,11 +434,11 @@ namespace MicroEmu.Interp
         // Called on method entry: hands the lock to a waiting thread every so often.
         private static void MaybeYield()
         {
-            if (_gilDepth != 1 || MonitorDepth != 0) return;
+            if (_gilDepth <= 0 || MonitorDepth != 0) return;
             if (System.Threading.Volatile.Read(ref _gilWaiting) == 0) return;
             if ((++_yieldCounter & 63) != 0) return;
             Gil.Release();
-            System.Threading.Tasks.Task.Delay(0).Wait();
+            System.Threading.Tasks.Task.Delay(1).Wait();
             WaitGil();
         }
 
@@ -435,6 +459,26 @@ namespace MicroEmu.Interp
 
         private object InvokeStaticCore(string owner, string name, string desc, object[] args)
         {
+            if (owner == "java/lang/Enum" && name == "valueOf" && desc == "(Ljava/lang/Class;Ljava/lang/String;)Ljava/lang/Enum;")
+            {
+                var jcls = args[0] as JClassObj;
+                string ename = args[1] as string;
+                if (jcls == null || ename == null) throw new NullReferenceException("Enum.valueOf");
+                var ec = Classes.Get(jcls.Name);
+                if (ec != null)
+                {
+                    var vals = InvokeStaticCore(jcls.Name, "values", "()[L" + jcls.Name + ";", NoArgs) as object[];
+                    if (vals != null)
+                    {
+                        foreach (var item in vals)
+                        {
+                            if (item != null && string.Equals(InvokeVirtualCore(182, item, "java/lang/Enum", "name", "()Ljava/lang/String;", NoArgs) as string, ename, StringComparison.Ordinal))
+                                return item;
+                        }
+                    }
+                }
+                throw new HostJavaException("java/lang/IllegalArgumentException", "No enum constant " + jcls.DottedName + "." + ename);
+            }
             var c = Classes.Get(owner);
             if (c != null)
             {
@@ -464,8 +508,16 @@ namespace MicroEmu.Interp
         private object InvokeVirtualCore(int op, object recv, string owner, string name, string desc, object[] args)
         {
             if (recv == null) throw new NullReferenceException(owner + "." + name);
-            // getClass() is final in java.lang.Object, so it is answered here for every receiver.
-            if (name == "getClass" && desc == "()Ljava/lang/Class;") return new JClassObj(HostBridge.RuntimeClassName(recv));
+            // getClass() and wait/notify/notifyAll are final in java.lang.Object.
+            if (name == "getClass" && desc == "()Ljava/lang/Class;")
+            {
+                string rcn = HostBridge.RuntimeClassName(recv);
+                var rc = Classes.Get(rcn);
+                return new JClassObj(rcn, rc != null && rc.IsInterface);
+            }
+            if (Monitors.IsMonitorCall(name, desc)) return Monitors.Call(recv, name, args);
+            var lam = recv as JLambda;
+            if (lam != null && name == lam.SamName) return lam.Invoke(this, args);
             var jo = recv as JObject;
             if (jo != null)
             {

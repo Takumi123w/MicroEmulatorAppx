@@ -41,25 +41,51 @@ namespace MicroEmu.Interp
         // these classes unless it defines the same name. Returns null when no runtime is available.
         public static Func<Stream> RuntimeProvider;
 
-        // Image.createImage(String) resolves resources through this delegate.
+        // Image.createImage(String) and Class.getResourceAsStream(String) resolve resources through this delegate.
         public static Func<string, byte[]> ResourceLoader(byte[] jarData)
         {
+            Dictionary<string, byte[]> exact = null;
+            Dictionary<string, byte[]> icase = null;
+            object sync = new object();
             return name =>
             {
-                if (name == null) return null;
-                string entryName = name.StartsWith("/", StringComparison.Ordinal) ? name.Substring(1) : name;
-                using (var ms = new MemoryStream(jarData))
-                using (var zip = new ZipArchive(ms, ZipArchiveMode.Read, false))
+                if (name == null || jarData == null) return null;
+                if (exact == null)
                 {
-                    var entry = zip.GetEntry(entryName);
-                    if (entry == null) return null;
-                    using (var s = entry.Open())
-                    using (var outMs = new MemoryStream())
+                    lock (sync)
                     {
-                        s.CopyTo(outMs);
-                        return outMs.ToArray();
+                        if (exact == null)
+                        {
+                            var map = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+                            var imap = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+                            using (var ms = new MemoryStream(jarData))
+                            using (var zip = new ZipArchive(ms, ZipArchiveMode.Read, false))
+                            {
+                                foreach (var entry in zip.Entries)
+                                {
+                                    if (entry.Length == 0 && entry.FullName.EndsWith("/", StringComparison.Ordinal)) continue;
+                                    string key = entry.FullName.Replace('\\', '/');
+                                    using (var s = entry.Open())
+                                    using (var outMs = new MemoryStream())
+                                    {
+                                        s.CopyTo(outMs);
+                                        byte[] bytes = outMs.ToArray();
+                                        map[key] = bytes;
+                                        if (!imap.ContainsKey(key)) imap[key] = bytes;
+                                    }
+                                }
+                            }
+                            icase = imap;
+                            exact = map;
+                        }
                     }
                 }
+                string entryName = name.Replace('\\', '/');
+                while (entryName.StartsWith("/", StringComparison.Ordinal)) entryName = entryName.Substring(1);
+                byte[] data;
+                if (exact.TryGetValue(entryName, out data)) return data;
+                if (icase.TryGetValue(entryName, out data)) return data;
+                return null;
             };
         }
 
@@ -91,7 +117,10 @@ namespace MicroEmu.Interp
             {
                 foreach (var entry in zip.Entries)
                 {
-                    if (!entry.FullName.EndsWith(".class", StringComparison.Ordinal)) continue;
+                    string full = entry.FullName.Replace('\\', '/');
+                    if (!full.EndsWith(".class", StringComparison.Ordinal)) continue;
+                    if (full.StartsWith("META-INF/", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(full, "module-info.class", StringComparison.OrdinalIgnoreCase)) continue;
                     byte[] bytes;
                     using (var s = entry.Open())
                     using (var ms = new MemoryStream())

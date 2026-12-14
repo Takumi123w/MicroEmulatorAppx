@@ -9,6 +9,7 @@ public class CorpusMain {
         report("GameTests", new Runner() { public String run() { return GameTests.run(); } });
         report("ThreadTests", new Runner() { public String run() { return ThreadTests.run(); } });
         report("LangApiTests", new Runner() { public String run() { return LangApiTests.run(); } });
+        report("JavaLangFullTests", new Runner() { public String run() { return JavaLangFullTests.run(); } });
     }
 
     interface Runner { String run(); }
