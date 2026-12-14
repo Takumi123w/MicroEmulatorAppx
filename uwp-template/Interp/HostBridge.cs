@@ -197,8 +197,8 @@ namespace MicroEmu.Interp
                 if (Javax.IsHost(jo.Host))
                 {
                     // MIDlet hosts do not answer java.lang.Object methods, so answer them here.
-                    object objectResult;
-                    if (jo.Host is MidletState && TryObjectMethod(jo, name + desc, args, out objectResult)) return objectResult;
+                    object midletObjectResult;
+                    if (jo.Host is MidletState && TryObjectMethod(jo, name + desc, args, out midletObjectResult)) return midletObjectResult;
                     return Javax.InvokeOnHost(vm, jo.Host, owner, name, desc, args);
                 }
                 object r;
