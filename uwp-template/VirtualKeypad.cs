@@ -62,15 +62,15 @@ namespace LumiaApp
             body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-            var dpad = DPad(sendKey);
-            dpad.Margin = new Thickness(0, 0, 4, 0);
-            Grid.SetColumn(dpad, 0);
-            body.Children.Add(dpad);
-
             var num = PhonePad(sendKey);
-            num.Margin = new Thickness(4, 0, 0, 0);
-            Grid.SetColumn(num, 1);
+            num.Margin = new Thickness(0, 0, 4, 0);
+            Grid.SetColumn(num, 0);
             body.Children.Add(num);
+
+            var dpad = DPad(sendKey);
+            dpad.Margin = new Thickness(4, 0, 0, 0);
+            Grid.SetColumn(dpad, 1);
+            body.Children.Add(dpad);
 
             Grid.SetRow(body, 1);
             root.Children.Add(body);

@@ -43,7 +43,12 @@
                 <Button x:Name="BtnViewLog" Grid.Column="3" Content="Log" MinWidth="0" Padding="10,6" Click="BtnViewLog_Click"/>
             </Grid>
             <Border Grid.Row="1" Background="#000000" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
-                <Image x:Name="ScreenImage" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                <Image x:Name="ScreenImage" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"
+                       PointerPressed="ScreenImage_PointerPressed"
+                       PointerMoved="ScreenImage_PointerMoved"
+                       PointerReleased="ScreenImage_PointerReleased"
+                       PointerCanceled="ScreenImage_PointerCanceled"
+                       PointerCaptureLost="ScreenImage_PointerCaptureLost"/>
             </Border>
             <StackPanel x:Name="CommandButtonsPanel" Grid.Row="2" Orientation="Horizontal" Margin="0,4,0,0"/>
             <Grid x:Name="KeypadPanel" Grid.Row="3" HorizontalAlignment="Stretch"/>

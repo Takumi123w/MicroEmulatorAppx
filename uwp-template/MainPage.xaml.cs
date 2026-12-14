@@ -53,6 +53,9 @@ namespace LumiaApp
 
         private RecentJarEntry _settingsEntry;
         private string _pendingTileJar;
+        private bool _screenPointerDown;
+        private int _lastPointerX;
+        private int _lastPointerY;
 
         public MainPage()
         {
@@ -1047,6 +1050,110 @@ namespace LumiaApp
             {
                 if (down) Javax.LcduiDisplay.KeyPressed(code);
                 else Javax.LcduiDisplay.KeyReleased(code);
+                RenderScreen();
+            }
+            catch (Exception ex)
+            {
+                AppendLog("\nThe MIDlet stopped: " + ex + "\n", true);
+            }
+        }
+
+        private bool MapScreenPoint(PointerRoutedEventArgs e, out int x, out int y)
+        {
+            x = 0;
+            y = 0;
+            if (ScreenImage == null || ScreenImage.ActualWidth <= 0 || ScreenImage.ActualHeight <= 0) return false;
+            var pos = e.GetCurrentPoint(ScreenImage).Position;
+            int w = MicroEmu.Lcdui.Displayable.ScreenWidth;
+            int h = MicroEmu.Lcdui.Displayable.ScreenHeight;
+            x = Math.Max(0, Math.Min(w - 1, (int)Math.Floor(pos.X * w / ScreenImage.ActualWidth)));
+            y = Math.Max(0, Math.Min(h - 1, (int)Math.Floor(pos.Y * h / ScreenImage.ActualHeight)));
+            return true;
+        }
+
+        private void ScreenImage_PointerPressed(object sender, PointerRoutedEventArgs e)
+        {
+            if (EmulatorPanel == null || EmulatorPanel.Visibility != Visibility.Visible) return;
+            int x, y;
+            if (!MapScreenPoint(e, out x, out y)) return;
+            _screenPointerDown = true;
+            _lastPointerX = x;
+            _lastPointerY = y;
+            ScreenImage.CapturePointer(e.Pointer);
+            e.Handled = true;
+            try
+            {
+                Javax.LcduiDisplay.PointerPressed(x, y);
+                RenderScreen();
+            }
+            catch (Exception ex)
+            {
+                AppendLog("\nThe MIDlet stopped: " + ex + "\n", true);
+            }
+        }
+
+        private void ScreenImage_PointerMoved(object sender, PointerRoutedEventArgs e)
+        {
+            if (!_screenPointerDown) return;
+            var pt = e.GetCurrentPoint(ScreenImage);
+            if (!pt.IsInContact) return;
+            int x, y;
+            if (!MapScreenPoint(e, out x, out y)) return;
+            if (x == _lastPointerX && y == _lastPointerY) return;
+            _lastPointerX = x;
+            _lastPointerY = y;
+            e.Handled = true;
+            try
+            {
+                Javax.LcduiDisplay.PointerDragged(x, y);
+                RenderScreen();
+            }
+            catch (Exception ex)
+            {
+                AppendLog("\nThe MIDlet stopped: " + ex + "\n", true);
+            }
+        }
+
+        private void ScreenImage_PointerReleased(object sender, PointerRoutedEventArgs e)
+        {
+            if (!_screenPointerDown) return;
+            _screenPointerDown = false;
+            int x = _lastPointerX, y = _lastPointerY;
+            MapScreenPoint(e, out x, out y);
+            e.Handled = true;
+            try
+            {
+                Javax.LcduiDisplay.PointerReleased(x, y);
+                RenderScreen();
+            }
+            catch (Exception ex)
+            {
+                AppendLog("\nThe MIDlet stopped: " + ex + "\n", true);
+            }
+        }
+
+        private void ScreenImage_PointerCanceled(object sender, PointerRoutedEventArgs e)
+        {
+            if (!_screenPointerDown) return;
+            _screenPointerDown = false;
+            try
+            {
+                Javax.LcduiDisplay.PointerReleased(_lastPointerX, _lastPointerY);
+                RenderScreen();
+            }
+            catch (Exception ex)
+            {
+                AppendLog("\nThe MIDlet stopped: " + ex + "\n", true);
+            }
+        }
+
+        private void ScreenImage_PointerCaptureLost(object sender, PointerRoutedEventArgs e)
+        {
+            if (!_screenPointerDown) return;
+            _screenPointerDown = false;
+            try
+            {
+                Javax.LcduiDisplay.PointerReleased(_lastPointerX, _lastPointerY);
                 RenderScreen();
             }
             catch (Exception ex)
