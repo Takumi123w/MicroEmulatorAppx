@@ -194,7 +194,13 @@ namespace MicroEmu.Interp
         {
             if (jo.Host != null)
             {
-                if (Javax.IsHost(jo.Host)) return Javax.InvokeOnHost(vm, jo.Host, owner, name, desc, args);
+                if (Javax.IsHost(jo.Host))
+                {
+                    // MIDlet hosts do not answer java.lang.Object methods, so answer them here.
+                    object objectResult;
+                    if (jo.Host is MidletState && TryObjectMethod(jo, name + desc, args, out objectResult)) return objectResult;
+                    return Javax.InvokeOnHost(vm, jo.Host, owner, name, desc, args);
+                }
                 object r;
                 if (Libraries.TryInvokeVirtual(jo.Host, owner, name, desc, args, out r)) return r;
                 throw new MissingMethodException(owner + "." + name + desc + " on host " + jo.Host.GetType().Name);
@@ -206,16 +212,28 @@ namespace MicroEmu.Interp
                 return msg;
             }
             // java.lang.Object's own methods, for classes that do not override them.
-            switch (name + desc)
+            object objectResult;
+            if (TryObjectMethod(jo, name + desc, args, out objectResult)) return objectResult;
+            throw new MissingMethodException(owner + "." + name + desc + " on " + jo.Cls.Name);
+        }
+
+        // java.lang.Object's toString/hashCode/equals for an interpreted object.
+        private static bool TryObjectMethod(JObject jo, string key, object[] args, out object result)
+        {
+            result = null;
+            switch (key)
             {
                 case "toString()Ljava/lang/String;":
-                    return jo.Cls.Name.Replace('/', '.') + "@" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(jo).ToString("x");
+                    result = jo.Cls.Name.Replace('/', '.') + "@" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(jo).ToString("x");
+                    return true;
                 case "hashCode()I":
-                    return System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(jo);
+                    result = System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(jo);
+                    return true;
                 case "equals(Ljava/lang/Object;)Z":
-                    return ReferenceEquals(jo, args[0]) ? 1 : 0;
+                    result = ReferenceEquals(jo, args[0]) ? 1 : 0;
+                    return true;
             }
-            throw new MissingMethodException(owner + "." + name + desc + " on " + jo.Cls.Name);
+            return false;
         }
 
         // Internal (slash) name of the runtime class of any value.
