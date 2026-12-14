@@ -337,12 +337,26 @@ namespace LumiaApp
             }
             if (TxtFullLog != null) TxtFullLog.Text = snapshot;
             if (BtnViewLog != null) BtnViewLog.Content = "Log";
+            if (BtnCopyLog != null) BtnCopyLog.Content = "Copy All";
             if (LogOverlay != null) LogOverlay.Visibility = Visibility.Visible;
         }
 
         private void BtnCloseLog_Click(object sender, RoutedEventArgs e)
         {
             if (LogOverlay != null) LogOverlay.Visibility = Visibility.Collapsed;
+        }
+
+        private void BtnCopyLog_Click(object sender, RoutedEventArgs e)
+        {
+            string snapshot;
+            lock (_logLock)
+            {
+                snapshot = _logBuilder.ToString();
+            }
+            var pkg = new Windows.ApplicationModel.DataTransfer.DataPackage();
+            pkg.SetText(snapshot);
+            Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(pkg);
+            if (BtnCopyLog != null) BtnCopyLog.Content = "Copied";
         }
 
         private void BtnClearLog_Click(object sender, RoutedEventArgs e)
@@ -354,6 +368,7 @@ namespace LumiaApp
             }
             if (TxtFullLog != null) TxtFullLog.Text = "";
             if (BtnViewLog != null) BtnViewLog.Content = "Log";
+            if (BtnCopyLog != null) BtnCopyLog.Content = "Copy All";
         }
     }
 }
