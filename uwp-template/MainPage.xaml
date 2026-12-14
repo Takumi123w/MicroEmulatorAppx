@@ -62,5 +62,58 @@
                 <TextBox x:Name="TxtFullLog" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" FontFamily="Consolas" FontSize="12" Foreground="#DDDDDD" Background="#1A1A1A" BorderThickness="0"/>
             </ScrollViewer>
         </Grid>
+        <Grid x:Name="JarSettingsOverlay" Visibility="Collapsed" Background="#F0111111" Padding="12">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+            <Grid Grid.Row="0" Margin="0,0,0,12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0">
+                    <TextBlock Text="JAR Settings" FontSize="20" FontWeight="Bold" Foreground="#FFFFFF"/>
+                    <TextBlock x:Name="TxtSettingsJarName" FontSize="12" Foreground="#AAAAAA" TextTrimming="CharacterEllipsis"/>
+                </StackPanel>
+                <Button Grid.Column="1" Content="Close" Click="BtnCloseSettings_Click"/>
+            </Grid>
+            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                <StackPanel>
+                    <TextBlock Text="MIDlet to launch" Foreground="#CCCCCC" Margin="0,0,0,4"/>
+                    <ComboBox x:Name="CmbSettingsMidlet" HorizontalAlignment="Stretch" Margin="0,0,0,12"/>
+                    <TextBlock Text="Screen resolution" Foreground="#CCCCCC" Margin="0,0,0,4"/>
+                    <ComboBox x:Name="CmbSettingsResolution" HorizontalAlignment="Stretch" Margin="0,0,0,12">
+                        <ComboBoxItem Content="176 x 220" Tag="176x220"/>
+                        <ComboBoxItem Content="240 x 320 (Default)" Tag="240x320"/>
+                        <ComboBoxItem Content="320 x 240 (Landscape)" Tag="320x240"/>
+                        <ComboBoxItem Content="360 x 640" Tag="360x640"/>
+                        <ComboBoxItem Content="480 x 800" Tag="480x800"/>
+                    </ComboBox>
+                    <TextBlock Text="Display scale" Foreground="#CCCCCC" Margin="0,0,0,4"/>
+                    <ComboBox x:Name="CmbSettingsScale" HorizontalAlignment="Stretch" Margin="0,0,0,12">
+                        <ComboBoxItem Content="1x" Tag="1"/>
+                        <ComboBoxItem Content="1.5x" Tag="1.5"/>
+                        <ComboBoxItem Content="2x" Tag="2"/>
+                    </ComboBox>
+                    <TextBlock Text="On-screen keypad" Foreground="#CCCCCC" Margin="0,0,0,4"/>
+                    <ComboBox x:Name="CmbSettingsKeypad" HorizontalAlignment="Stretch" Margin="0,0,0,16">
+                        <ComboBoxItem Content="Keep current" Tag="keep"/>
+                        <ComboBoxItem Content="Show" Tag="show"/>
+                        <ComboBoxItem Content="Hide" Tag="hide"/>
+                    </ComboBox>
+                    <Button x:Name="BtnSettingsClearRms" Content="Clear Saved Data (RMS)" HorizontalAlignment="Stretch" Margin="0,0,0,12" Click="BtnSettingsClearRms_Click"/>
+                    <TextBlock x:Name="TxtSettingsStatus" Foreground="#88CC88" FontSize="12" Margin="0,0,0,12" Visibility="Collapsed"/>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Button Grid.Column="0" Content="Save" HorizontalAlignment="Stretch" Margin="0,0,6,0" Click="BtnSettingsSave_Click"/>
+                        <Button Grid.Column="1" Content="Save &amp; Launch" HorizontalAlignment="Stretch" Margin="6,0,0,0" Click="BtnSettingsSaveLaunch_Click"/>
+                    </Grid>
+                </StackPanel>
+            </ScrollViewer>
+        </Grid>
     </Grid>
 </Page>

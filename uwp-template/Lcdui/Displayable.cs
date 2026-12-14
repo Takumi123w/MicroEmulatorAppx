@@ -12,8 +12,8 @@ namespace MicroEmu.Lcdui
     public abstract class Displayable
     {
         // Set by the host (DeviceFrame equivalent): usable screen size, in pixels.
-        public const int ScreenWidth = 240;
-        public const int ScreenHeight = 320;
+        public static int ScreenWidth = 240;
+        public static int ScreenHeight = 320;
 
         // Height of the soft key bar drawn at the bottom when there are commands.
         public const int SoftKeyBarPx = 18;

@@ -111,6 +111,7 @@ namespace MicroEmu.Lcdui
 
             int w = Displayable.ScreenWidth;
             int h = Displayable.ScreenHeight;
+            if (Frame.Length != w * h) Frame = new int[w * h];
             for (int i = 0; i < Frame.Length; i++) Frame[i] = unchecked((int)0xFFFFFFFF);
 
             int top = _current.ContentTop;
