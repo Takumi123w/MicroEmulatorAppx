@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Windows.Storage;
@@ -25,6 +26,14 @@ namespace LumiaApp
         private readonly System.Text.StringBuilder _logBuilder = new System.Text.StringBuilder();
         private readonly object _logLock = new object();
         private bool _hasLogError;
+        private readonly List<RecentJarEntry> _recentJars = new List<RecentJarEntry>();
+
+        private sealed class RecentJarEntry
+        {
+            public string FileName;
+            public string DisplayName;
+            public string StoredFile;
+        }
 
         public MainPage()
         {
@@ -54,6 +63,8 @@ namespace LumiaApp
                 if (ChkKeypad != null) ChkKeypad.IsEnabled = false;
             }
             WireRecordStorePersistence();
+            LoadRecentJars();
+            RefreshRecentJarsUi();
         }
 
         // RecordStores live in the app's local folder so saves survive a restart.
@@ -94,7 +105,6 @@ namespace LumiaApp
             _tickTimer = new DispatcherTimer();
             _tickTimer.Interval = TimeSpan.FromMilliseconds(50);
             _tickTimer.Tick += TickTimer_Tick;
-            _tickTimer.Start();
         }
 
         private void TickTimer_Tick(object sender, object e)
@@ -194,19 +204,208 @@ namespace LumiaApp
                     await stream.CopyToAsync(copy);
                     data = copy.ToArray();
                 }
-                JarInfo info;
-                using (var ms = new MemoryStream(data))
-                {
-                    info = JarReader.Read(ms);
-                }
-                _jarData = data;
-                _jarInfo = info;
-                AppendLog("\n" + info.Describe(file.Name) + "\n", false);
-                StartFirstMidlet();
+                LoadAndRunJar(data, file.Name);
             }
             catch (Exception ex)
             {
                 AppendLog("\nCould not read the jar: " + ex + "\n", true);
+            }
+        }
+
+        private void LoadAndRunJar(byte[] data, string fileName)
+        {
+            JarInfo info;
+            using (var ms = new MemoryStream(data))
+            {
+                info = JarReader.Read(ms);
+            }
+            _jarData = data;
+            _jarInfo = info;
+            string midletName = info.Midlets.Count > 0 ? info.Midlets[0].Name : (info.Name ?? fileName);
+            AddRecentJar(fileName, midletName, data);
+            AppendLog("\n" + info.Describe(fileName) + "\n", false);
+            ShowEmulatorPage(midletName);
+            StartFirstMidlet();
+        }
+
+        private void ShowEmulatorPage(string title)
+        {
+            if (TxtEmulatorTitle != null) TxtEmulatorTitle.Text = string.IsNullOrEmpty(title) ? "MicroEmulator" : title;
+            if (StartPagePanel != null) StartPagePanel.Visibility = Visibility.Collapsed;
+            if (EmulatorPanel != null) EmulatorPanel.Visibility = Visibility.Visible;
+            if (_tickTimer != null && !_tickTimer.IsEnabled) _tickTimer.Start();
+        }
+
+        private void BtnBackToStart_Click(object sender, RoutedEventArgs e)
+        {
+            if (_tickTimer != null && _tickTimer.IsEnabled) _tickTimer.Stop();
+            Vm.MonitorDepth = 0;
+            if (EmulatorPanel != null) EmulatorPanel.Visibility = Visibility.Collapsed;
+            if (StartPagePanel != null) StartPagePanel.Visibility = Visibility.Visible;
+            RefreshRecentJarsUi();
+        }
+
+        private static string RecentJarsDir()
+        {
+            string dir = Path.Combine(ApplicationData.Current.LocalFolder.Path, "recent_jars");
+            Directory.CreateDirectory(dir);
+            return dir;
+        }
+
+        private static string SafeRecentFileName(string fileName)
+        {
+            var sb = new System.Text.StringBuilder();
+            foreach (char c in fileName ?? "app.jar")
+                sb.Append(char.IsLetterOrDigit(c) || c == '.' || c == '-' || c == '_' ? c : '_');
+            string s = sb.ToString();
+            if (!s.EndsWith(".jar", StringComparison.OrdinalIgnoreCase)) s += ".jar";
+            return s;
+        }
+
+        private void LoadRecentJars()
+        {
+            _recentJars.Clear();
+            try
+            {
+                string dir = RecentJarsDir();
+                string idxPath = Path.Combine(dir, "index.txt");
+                if (!File.Exists(idxPath)) return;
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (string line in File.ReadAllLines(idxPath))
+                {
+                    if (string.IsNullOrWhiteSpace(line)) continue;
+                    string[] parts = line.Split('\t');
+                    if (parts.Length < 3) continue;
+                    string fileName = parts[0].Trim();
+                    string displayName = parts[1].Trim();
+                    string storedFile = parts[2].Trim();
+                    if (string.IsNullOrEmpty(fileName) || !seen.Add(fileName)) continue;
+                    if (!File.Exists(Path.Combine(dir, storedFile))) continue;
+                    _recentJars.Add(new RecentJarEntry
+                    {
+                        FileName = fileName,
+                        DisplayName = string.IsNullOrEmpty(displayName) ? fileName : displayName,
+                        StoredFile = storedFile
+                    });
+                }
+            }
+            catch (Exception ex)
+            {
+                AppendLog("[Recent] Failed to load recent jars: " + ex.Message + "\n", false);
+            }
+        }
+
+        private void SaveRecentJars()
+        {
+            try
+            {
+                string dir = RecentJarsDir();
+                var lines = new List<string>();
+                foreach (var entry in _recentJars)
+                {
+                    lines.Add((entry.FileName ?? "").Replace("\t", " ") + "\t"
+                        + (entry.DisplayName ?? "").Replace("\t", " ") + "\t"
+                        + (entry.StoredFile ?? ""));
+                }
+                File.WriteAllLines(Path.Combine(dir, "index.txt"), lines.ToArray());
+            }
+            catch (Exception ex)
+            {
+                AppendLog("[Recent] Failed to save recent jars: " + ex.Message + "\n", false);
+            }
+        }
+
+        private void AddRecentJar(string fileName, string displayName, byte[] data)
+        {
+            if (string.IsNullOrEmpty(fileName) || data == null) return;
+            try
+            {
+                string dir = RecentJarsDir();
+                string stored = SafeRecentFileName(fileName);
+                File.WriteAllBytes(Path.Combine(dir, stored), data);
+
+                for (int i = _recentJars.Count - 1; i >= 0; i--)
+                {
+                    if (string.Equals(_recentJars[i].FileName, fileName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        _recentJars.RemoveAt(i);
+                    }
+                }
+                _recentJars.Insert(0, new RecentJarEntry
+                {
+                    FileName = fileName,
+                    DisplayName = string.IsNullOrEmpty(displayName) ? fileName : displayName,
+                    StoredFile = stored
+                });
+                while (_recentJars.Count > 20)
+                {
+                    var removed = _recentJars[_recentJars.Count - 1];
+                    _recentJars.RemoveAt(_recentJars.Count - 1);
+                    bool stillUsed = false;
+                    foreach (var r in _recentJars)
+                    {
+                        if (string.Equals(r.StoredFile, removed.StoredFile, StringComparison.OrdinalIgnoreCase))
+                        {
+                            stillUsed = true;
+                            break;
+                        }
+                    }
+                    if (!stillUsed)
+                    {
+                        string oldPath = Path.Combine(dir, removed.StoredFile);
+                        if (File.Exists(oldPath)) File.Delete(oldPath);
+                    }
+                }
+                SaveRecentJars();
+                RefreshRecentJarsUi();
+            }
+            catch (Exception ex)
+            {
+                AppendLog("[Recent] Could not cache recent jar: " + ex.Message + "\n", false);
+            }
+        }
+
+        private void RefreshRecentJarsUi()
+        {
+            if (RecentJarsPanel == null) return;
+            RecentJarsPanel.Children.Clear();
+            if (TxtNoRecent != null)
+            {
+                TxtNoRecent.Visibility = _recentJars.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            }
+            foreach (var entry in _recentJars)
+            {
+                var item = entry;
+                string label = string.Equals(item.DisplayName, item.FileName, StringComparison.OrdinalIgnoreCase)
+                    ? item.FileName
+                    : item.DisplayName + " (" + item.FileName + ")";
+                var btn = new Button
+                {
+                    Content = label,
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    HorizontalContentAlignment = HorizontalAlignment.Left,
+                    Margin = new Thickness(0, 0, 0, 6),
+                    Tag = item
+                };
+                btn.Click += RecentJarButton_Click;
+                RecentJarsPanel.Children.Add(btn);
+            }
+        }
+
+        private void RecentJarButton_Click(object sender, RoutedEventArgs e)
+        {
+            var btn = sender as Button;
+            var item = btn != null ? btn.Tag as RecentJarEntry : null;
+            if (item == null) return;
+            try
+            {
+                string path = Path.Combine(RecentJarsDir(), item.StoredFile);
+                byte[] data = File.ReadAllBytes(path);
+                LoadAndRunJar(data, item.FileName);
+            }
+            catch (Exception ex)
+            {
+                AppendLog("\nCould not open recent jar " + item.FileName + ": " + ex + "\n", true);
             }
         }
 
@@ -242,6 +441,7 @@ namespace LumiaApp
         private void Page_KeyDown(object sender, KeyRoutedEventArgs e)
         {
             if (LogOverlay != null && LogOverlay.Visibility == Visibility.Visible) return;
+            if (EmulatorPanel == null || EmulatorPanel.Visibility != Visibility.Visible) return;
             int code = MapKey(e.Key);
             if (code == 0) return;
             try
@@ -281,6 +481,7 @@ namespace LumiaApp
         private void Page_KeyUp(object sender, KeyRoutedEventArgs e)
         {
             if (LogOverlay != null && LogOverlay.Visibility == Visibility.Visible) return;
+            if (EmulatorPanel == null || EmulatorPanel.Visibility != Visibility.Visible) return;
             int code = MapKey(e.Key);
             if (code == 0) return;
             Javax.LcduiDisplay.KeyReleased(code);
@@ -314,17 +515,23 @@ namespace LumiaApp
             }
         }
 
+        private void SetLogButtonLabel(string label)
+        {
+            if (BtnViewLog != null) BtnViewLog.Content = label;
+            if (BtnViewLogStart != null) BtnViewLogStart.Content = label;
+        }
+
         private void UpdateLogUi(string snapshot)
         {
             if (LogOverlay != null && LogOverlay.Visibility == Visibility.Visible)
             {
                 if (TxtFullLog != null) TxtFullLog.Text = snapshot;
                 _hasLogError = false;
-                if (BtnViewLog != null) BtnViewLog.Content = "Log";
+                SetLogButtonLabel("Log");
             }
-            else if (_hasLogError && BtnViewLog != null)
+            else if (_hasLogError)
             {
-                BtnViewLog.Content = "Log (!)";
+                SetLogButtonLabel("Log (!)");
             }
         }
 
@@ -337,7 +544,7 @@ namespace LumiaApp
                 snapshot = _logBuilder.ToString();
             }
             if (TxtFullLog != null) TxtFullLog.Text = snapshot;
-            if (BtnViewLog != null) BtnViewLog.Content = "Log";
+            SetLogButtonLabel("Log");
             if (BtnCopyLog != null) BtnCopyLog.Content = "Copy All";
             if (LogOverlay != null) LogOverlay.Visibility = Visibility.Visible;
         }
@@ -368,7 +575,7 @@ namespace LumiaApp
                 _hasLogError = false;
             }
             if (TxtFullLog != null) TxtFullLog.Text = "";
-            if (BtnViewLog != null) BtnViewLog.Content = "Log";
+            SetLogButtonLabel("Log");
             if (BtnCopyLog != null) BtnCopyLog.Content = "Copy All";
         }
     }

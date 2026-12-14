@@ -7,16 +7,33 @@
     mc:Ignorable="d"
     Background="#111111">
     <Grid>
-        <ScrollViewer>
+        <ScrollViewer x:Name="StartPagePanel" Visibility="Visible">
             <StackPanel Margin="12">
-                <TextBlock Text="MicroEmulator" FontSize="26" FontWeight="Bold" Foreground="#FFFFFF" Margin="0,0,0,8"/>
-                <Grid Margin="0,0,0,10">
+                <TextBlock Text="MicroEmulator" FontSize="26" FontWeight="Bold" Foreground="#FFFFFF" Margin="0,0,0,12"/>
+                <Grid Margin="0,0,0,14">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
                     <Button x:Name="BtnOpenJar" Grid.Column="0" Content="Open .jar" HorizontalAlignment="Stretch" Click="BtnOpenJar_Click"/>
-                    <Button x:Name="BtnViewLog" Grid.Column="1" Content="Log" Margin="8,0,0,0" Click="BtnViewLog_Click"/>
+                    <Button x:Name="BtnViewLogStart" Grid.Column="1" Content="Log" Margin="8,0,0,0" Click="BtnViewLog_Click"/>
+                </Grid>
+                <TextBlock Text="Recent JARs" FontSize="16" FontWeight="SemiBold" Foreground="#CCCCCC" Margin="0,0,0,8"/>
+                <TextBlock x:Name="TxtNoRecent" Text="No recent jars." Foreground="#888888" Margin="0,0,0,8"/>
+                <StackPanel x:Name="RecentJarsPanel"/>
+            </StackPanel>
+        </ScrollViewer>
+        <ScrollViewer x:Name="EmulatorPanel" Visibility="Collapsed">
+            <StackPanel Margin="12">
+                <Grid Margin="0,0,0,10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <Button x:Name="BtnBackToStart" Grid.Column="0" Content="Back" Click="BtnBackToStart_Click"/>
+                    <TextBlock x:Name="TxtEmulatorTitle" Grid.Column="1" Text="MicroEmulator" FontSize="18" FontWeight="Bold" Foreground="#FFFFFF" VerticalAlignment="Center" Margin="10,0,10,0" TextTrimming="CharacterEllipsis"/>
+                    <Button x:Name="BtnViewLog" Grid.Column="2" Content="Log" Click="BtnViewLog_Click"/>
                 </Grid>
                 <Image x:Name="ScreenImage" Width="240" Height="320" Stretch="Fill" HorizontalAlignment="Left"/>
                 <StackPanel x:Name="CommandButtonsPanel" Orientation="Horizontal" Margin="0,8,0,0"/>
