@@ -41,13 +41,37 @@ jobs:
             $g.Dispose(); $bmp.Dispose()
           }
 
-      - name: Generate self-signed test certificate
+      - name: Prepare signing certificate
+        shell: pwsh
+        env:
+          APPX_CERT_BASE64: ${{ secrets.APPX_CERT_BASE64 }}
+          APPX_CERT_PASSWORD: ${{ secrets.APPX_CERT_PASSWORD }}
+        run: |
+          $pfxPath = "uwp-template/LumiaBuilder_TempKey.pfx"
+          $cerPath = "uwp-template/LumiaBuilder_TempKey.cer"
+          if (-not [string]::IsNullOrWhiteSpace($env:APPX_CERT_BASE64)) {
+            [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:APPX_CERT_BASE64.Trim()))
+            $cert = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($pfxPath, $env:APPX_CERT_PASSWORD)
+            [IO.File]::WriteAllBytes($cerPath, $cert.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Cert))
+            "CERT_PASSWORD=$($env:APPX_CERT_PASSWORD)" >> $env:GITHUB_ENV
+            Write-Host "Loaded persistent signing certificate (Thumbprint: $($cert.Thumbprint))."
+          } else {
+            $cert = New-SelfSignedCertificate -Type Custom -Subject "CN=LumiaBuilder" -KeyUsage DigitalSignature -FriendlyName "LumiaBuilderTest" -CertStoreLocation "Cert:\CurrentUser\My" -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3", "2.5.29.19={text}")
+            $pwd = ConvertTo-SecureString -String "lumia123" -Force -AsPlainText
+            Export-PfxCertificate -Cert $cert -FilePath $pfxPath -Password $pwd | Out-Null
+            Export-Certificate -Cert $cert -FilePath $cerPath | Out-Null
+            "CERT_PASSWORD=lumia123" >> $env:GITHUB_ENV
+            Write-Host "Generated temporary self-signed certificate (APPX_CERT_BASE64 not set)."
+          }
+
+      - name: Bump Package.appxmanifest version
         shell: pwsh
         run: |
-          $cert = New-SelfSignedCertificate -Type Custom -Subject "CN=LumiaBuilder" -KeyUsage DigitalSignature -FriendlyName "LumiaBuilderTest" -CertStoreLocation "Cert:\CurrentUser\My" -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3", "2.5.29.19={text}")
-          $pwd = ConvertTo-SecureString -String "lumia123" -Force -AsPlainText
-          Export-PfxCertificate -Cert $cert -FilePath "uwp-template/LumiaBuilder_TempKey.pfx" -Password $pwd
-          Export-Certificate -Cert $cert -FilePath "uwp-template/LumiaBuilder_TempKey.cer"
+          $manifestPath = (Resolve-Path "uwp-template/Package.appxmanifest").Path
+          [xml]$xml = Get-Content -Path $manifestPath -Raw -Encoding UTF8
+          $xml.Package.Identity.Version = "1.0.${{ github.run_number }}.0"
+          $xml.Save($manifestPath)
+          Write-Host "Manifest version set to $($xml.Package.Identity.Version)"
 
       - name: Restore NuGet packages
         run: msbuild uwp-template/LumiaApp.csproj /t:Restore /p:Configuration=Release /p:Platform=ARM
@@ -60,7 +84,7 @@ jobs:
           /p:AppxBundle=Never
           /p:UapAppxPackageBuildMode=SideloadOnly
           /p:PackageCertificateKeyFile=LumiaBuilder_TempKey.pfx
-          /p:PackageCertificatePassword=lumia123
+          "/p:PackageCertificatePassword=%CERT_PASSWORD%"
 
       - name: Upload .appx artifact
         uses: actions/upload-artifact@v4
