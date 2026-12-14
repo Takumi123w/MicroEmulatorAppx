@@ -164,6 +164,11 @@ namespace MicroEmu.Interp
                 jo.Host = new InterpCanvas(vm, jo, owner == "javax/microedition/lcdui/game/GameCanvas");
                 return;
             }
+            if (owner.StartsWith("javax/microedition/lcdui/", StringComparison.Ordinal))
+            {
+                jo.Host = Javax.NewLcdui(vm, owner, desc, args);
+                return;
+            }
             if (owner == "javax/microedition/midlet/MIDlet")
             {
                 jo.Host = new MidletState();
@@ -579,6 +584,11 @@ namespace MicroEmu.Interp
             if (o is Displayable) return cn == "javax/microedition/lcdui/Displayable";
             if (o is JRecordStore) return cn == "javax/microedition/rms/RecordStore";
             if (o is JRecordEnumeration) return cn == "javax/microedition/rms/RecordEnumeration";
+            if (o is MicroEmu.Io.IConnection)
+                return cn == "javax/microedition/io/Connection"
+                    || (o is MicroEmu.Io.IInputConnection && (cn == "javax/microedition/io/InputConnection" || cn == "javax/microedition/io/StreamConnection" || cn == "javax/microedition/io/ContentConnection" || cn == "javax/microedition/io/HttpConnection" || cn == "javax/microedition/io/HttpsConnection"))
+                    || (o is MicroEmu.Io.IOutputConnection && cn == "javax/microedition/io/OutputConnection");
+            if (o is System.IO.Stream) return cn == "java/io/InputStream" || cn == "java/io/OutputStream";
             if (o is JVector) return cn == "java/util/Vector" || cn == "java/util/List" || cn == "java/util/Collection";
             if (o is JRandom) return cn == "java/util/Random";
             if (o is JHashtable) return cn == "java/util/Hashtable" || cn == "java/util/Map";

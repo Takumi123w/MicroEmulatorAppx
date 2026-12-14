@@ -1278,6 +1278,23 @@ namespace MicroEmu.Interp
                     result = outp.OpenOutputStream();
                     return true;
                 }
+                case "setRequestMethod(Ljava/lang/String;)V":
+                case "setRequestProperty(Ljava/lang/String;Ljava/lang/String;)V":
+                    return true;
+                case "getResponseCode()I": result = 200; return true;
+                case "getResponseMessage()Ljava/lang/String;": result = "OK"; return true;
+                case "getHeaderField(Ljava/lang/String;)Ljava/lang/String;":
+                case "getHeaderField(I)Ljava/lang/String;":
+                case "getHeaderFieldKey(I)Ljava/lang/String;":
+                case "getEncoding()Ljava/lang/String;":
+                case "getType()Ljava/lang/String;":
+                    result = null; return true;
+                case "getLength()J":
+                {
+                    var mem = conn as MemoryStreamConnection;
+                    result = mem != null ? (long)mem.ToArray().Length : -1L;
+                    return true;
+                }
                 default: return false;
             }
         }
