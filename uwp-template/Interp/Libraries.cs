@@ -844,6 +844,10 @@ namespace MicroEmu.Interp
                 case "createPlayer(Ljava/lang/String;)Ljavax/microedition/media/Player;":
                     result = Manager.CreatePlayer((string)a[0]);
                     return true;
+                case "createPlayer(Ljava/io/InputStream;Ljava/lang/String;)Ljavax/microedition/media/Player;":
+                    if (a[0] == null) throw new NullReferenceException("createPlayer");
+                    result = Manager.CreatePlayer(a[0] as System.IO.Stream ?? System.IO.Stream.Null, (string)a[1]);
+                    return true;
                 case "getSupportedContentTypes(Ljava/lang/String;)[Ljava/lang/String;":
                     result = new object[0];
                     return true;
@@ -1254,6 +1258,11 @@ namespace MicroEmu.Interp
                 case "getMediaTime()J": result = p.GetMediaTime(); return true;
                 case "getDuration()J": result = p.GetDuration(); return true;
                 case "getContentType()Ljava/lang/String;": result = p.ContentType; return true;
+                case "getControl(Ljava/lang/String;)Ljavax/microedition/media/Control;": result = p.GetControl((string)a[0]); return true;
+                case "deallocate()V":
+                case "addPlayerListener(Ljavax/microedition/media/PlayerListener;)V":
+                case "removePlayerListener(Ljavax/microedition/media/PlayerListener;)V":
+                    return true;
                 default: return false;
             }
         }

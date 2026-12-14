@@ -584,6 +584,7 @@ namespace MicroEmu.Interp
             if (o is Displayable) return cn == "javax/microedition/lcdui/Displayable";
             if (o is JRecordStore) return cn == "javax/microedition/rms/RecordStore";
             if (o is JRecordEnumeration) return cn == "javax/microedition/rms/RecordEnumeration";
+            if (o is MicroEmu.Media.Player) return cn == "javax/microedition/media/Player" || cn == "javax/microedition/media/Controllable";
             if (o is MicroEmu.Io.IConnection)
                 return cn == "javax/microedition/io/Connection"
                     || (o is MicroEmu.Io.IInputConnection && (cn == "javax/microedition/io/InputConnection" || cn == "javax/microedition/io/StreamConnection" || cn == "javax/microedition/io/ContentConnection" || cn == "javax/microedition/io/HttpConnection" || cn == "javax/microedition/io/HttpsConnection"))

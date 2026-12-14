@@ -441,7 +441,7 @@ namespace MicroEmu.Interp
             var m = host as MidletState;
             if (m != null) return MidletCall(m, name, desc, a);
 
-            if (host is JDisplay) return DisplayCall(name, desc, a);
+            if (host is JDisplay) return DisplayCall(vm, name, desc, a);
 
             var cmd = host as Command;
             if (cmd != null) return CommandCall(cmd, name, desc);
@@ -646,7 +646,7 @@ namespace MicroEmu.Interp
             throw new MissingMethodException("MIDlet." + name + desc + " is not supported yet");
         }
 
-        private static object DisplayCall(string name, string desc, object[] a)
+        private static object DisplayCall(Vm vm, string name, string desc, object[] a)
         {
             switch (name + desc)
             {
@@ -682,6 +682,14 @@ namespace MicroEmu.Interp
                 case "numColors()I": return 256;
                 case "flashBacklight(I)V":
                 case "vibrate(I)V": return null;
+                case "callSerially(Ljava/lang/Runnable;)V":
+                {
+                    object r = a[0];
+                    if (r == null) throw new NullReferenceException("callSerially");
+                    string owner = r is JObject ? ((JObject)r).Cls.Name : "java/lang/Runnable";
+                    LcduiDisplay.CallSerially(() => vm.InvokeVirtualInternal(182, r, owner, "run", "()V", new object[0]));
+                    return null;
+                }
             }
             throw new MissingMethodException("Display." + name + desc + " is not supported yet");
         }
