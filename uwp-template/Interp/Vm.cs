@@ -114,6 +114,119 @@ namespace MicroEmu.Interp
             for (int i = 0; i < locals.Length; i++) if (ReferenceEquals(locals[i], oldRef)) locals[i] = newRef;
         }
 
+        // ---------- Java value conversion ----------
+
+        private static readonly object[] NoArgs = new object[0];
+
+        // javac unboxes a Number object before passing it to a primitive parameter. Interpreted
+        // Integers are JObjects whose intValue() is itself interpreted, so the host bridges must
+        // ask the VM for the value instead of casting the JObject straight to int.
+        private static object NumberValue(object v, string method, string desc)
+        {
+            var jo = v as JObject;
+            if (jo == null || Current == null) return null;
+            try
+            {
+                return Current.InvokeVirtualInternal(182, jo, "java/lang/Number", method, desc, NoArgs);
+            }
+            catch (MissingMethodException)
+            {
+                return null;
+            }
+        }
+
+        public static int AsInt(object v)
+        {
+            if (v is int) return (int)v;
+            var b = v as JBoxed;
+            if (b != null) return b.Kind == "Boolean" ? (b.Value != 0 ? 1 : 0) : b.Value;
+            var i = v as JInteger;
+            if (i != null) return i.Value;
+            if (v is char) return (int)(char)v;
+            if (v is sbyte) return (int)(sbyte)v;
+            if (v is byte) return (int)(byte)v;
+            if (v is short) return (int)(short)v;
+            if (v is long) return (int)(long)v;
+            if (v is float) return (int)(float)v;
+            if (v is double) return (int)(double)v;
+            object r = NumberValue(v, "intValue", "()I");
+            if (r != null && !ReferenceEquals(r, v)) return AsInt(r);
+            if (v == null) throw new NullReferenceException("unboxing null to int");
+            throw new InvalidCastException("Unable to cast object of type '" + v.GetType().FullName + "' to type 'System.Int32'.");
+        }
+
+        public static long AsLong(object v)
+        {
+            if (v is long) return (long)v;
+            object r = NumberValue(v, "longValue", "()J");
+            if (r != null && !ReferenceEquals(r, v) && !(r is int)) return AsLong(r);
+            return Convert.ToInt64(AsInt(v));
+        }
+
+        public static float AsFloat(object v)
+        {
+            if (v is float) return (float)v;
+            object r = NumberValue(v, "floatValue", "()F");
+            if (r != null && !ReferenceEquals(r, v) && !(r is int)) return AsFloat(r);
+            return Convert.ToSingle(AsDouble(v));
+        }
+
+        public static double AsDouble(object v)
+        {
+            if (v is double) return (double)v;
+            object r = NumberValue(v, "doubleValue", "()D");
+            if (r != null && !ReferenceEquals(r, v) && !(r is int)) return AsDouble(r);
+            return Convert.ToDouble(AsInt(v));
+        }
+
+        // Converts the arguments of a call to the primitive types in its descriptor. Host bridges
+        // cast their arguments directly, so they must never see a JObject where Java declared int.
+        internal static void NormalizeArgs(string desc, object[] args)
+        {
+            if (desc == null || args == null) return;
+            int end = desc.IndexOf(')');
+            if (end < 0) return;
+            int arg = 0;
+            for (int p = 1; p < end && arg < args.Length; )
+            {
+                char c = desc[p];
+                if (c == 'L')
+                {
+                    int semi = desc.IndexOf(';', p);
+                    if (semi < 0) return;
+                    p = semi + 1;
+                    arg++;
+                    continue;
+                }
+                if (c == '[')
+                {
+                    while (p < end && desc[p] == '[') p++;
+                    if (p < end && desc[p] == 'L')
+                    {
+                        int semi = desc.IndexOf(';', p);
+                        if (semi < 0) return;
+                        p = semi + 1;
+                    }
+                    else p++;
+                    arg++;
+                    continue;
+                }
+                p++;
+                switch (c)
+                {
+                    case 'I': case 'B': case 'S': case 'C': case 'Z':
+                        args[arg] = AsInt(args[arg]); break;
+                    case 'J':
+                        args[arg] = AsLong(args[arg]); break;
+                    case 'F':
+                        args[arg] = AsFloat(args[arg]); break;
+                    case 'D':
+                        args[arg] = AsDouble(args[arg]); break;
+                }
+                arg++;
+            }
+        }
+
         // ---------- method lookup ----------
 
         // Walks superclasses, then interfaces for default methods. Results are cached per class.
@@ -307,6 +420,7 @@ namespace MicroEmu.Interp
 
         public object InvokeStaticInternal(string owner, string name, string desc, object[] args)
         {
+            NormalizeArgs(desc, args);
             EnterGil();
             try
             {
@@ -334,6 +448,7 @@ namespace MicroEmu.Interp
 
         public object InvokeVirtualInternal(int op, object recv, string owner, string name, string desc, object[] args)
         {
+            NormalizeArgs(desc, args);
             EnterGil();
             try
             {

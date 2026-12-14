@@ -162,15 +162,15 @@ namespace MicroEmu.Interp
             return (string)cp[(int)cp[idx]];
         }
 
-        // Constant values for ConstantValue attributes and ldc. Class constants (tag 7) are
-        // resolved by the runtime, so they are returned as their internal name here.
+        // Constant values for ConstantValue attributes and ldc. A JVM resolves a class constant
+        // (tag 7) to java.lang.Class, which the interpreter represents with JClassObj.
         public static object Constant(object[] cp, int[] tags, int idx)
         {
             switch (tags[idx])
             {
                 case 3: case 4: case 5: case 6: return cp[idx];
                 case 8: return cp[(int)cp[idx]];
-                case 7: return ClassName(cp, idx);
+                case 7: return new JClassObj(ClassName(cp, idx));
                 default: throw new ClassFormatException("bad ldc constant tag " + tags[idx]);
             }
         }

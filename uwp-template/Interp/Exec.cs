@@ -32,7 +32,7 @@ namespace MicroEmu.Interp
 
         public void Push(object v) { Stack[Sp++] = v; }
         public object Pop() { return Stack[--Sp]; }
-        public int PopI() { return (int)Stack[--Sp]; }
+        public int PopI() { return Vm.AsInt(Stack[--Sp]); }
     }
 
     public static class Exec
@@ -130,14 +130,14 @@ namespace MicroEmu.Interp
                 case 75: case 76: case 77: case 78:
                     l[(op - 59) & 3] = f.Pop(); f.Pc++; return;
                 // array stores
-                case 79: { object v = f.Pop(); int i = f.PopI(); var a = (int[])f.Pop(); a[i] = (int)v; f.Pc++; return; }
-                case 80: { object v = f.Pop(); int i = f.PopI(); var a = (long[])f.Pop(); a[i] = (long)v; f.Pc++; return; }
-                case 81: { object v = f.Pop(); int i = f.PopI(); var a = (float[])f.Pop(); a[i] = (float)v; f.Pc++; return; }
-                case 82: { object v = f.Pop(); int i = f.PopI(); var a = (double[])f.Pop(); a[i] = (double)v; f.Pc++; return; }
+                case 79: { object v = f.Pop(); int i = f.PopI(); var a = (int[])f.Pop(); a[i] = Vm.AsInt(v); f.Pc++; return; }
+                case 80: { object v = f.Pop(); int i = f.PopI(); var a = (long[])f.Pop(); a[i] = Vm.AsLong(v); f.Pc++; return; }
+                case 81: { object v = f.Pop(); int i = f.PopI(); var a = (float[])f.Pop(); a[i] = Vm.AsFloat(v); f.Pc++; return; }
+                case 82: { object v = f.Pop(); int i = f.PopI(); var a = (double[])f.Pop(); a[i] = Vm.AsDouble(v); f.Pc++; return; }
                 case 83: { object v = f.Pop(); int i = f.PopI(); var a = (object[])f.Pop(); a[i] = v; f.Pc++; return; }
-                case 84: { object v = f.Pop(); int i = f.PopI(); var a = (byte[])f.Pop(); a[i] = unchecked((byte)(int)v); f.Pc++; return; }
-                case 85: { object v = f.Pop(); int i = f.PopI(); var a = (char[])f.Pop(); a[i] = unchecked((char)(int)v); f.Pc++; return; }
-                case 86: { object v = f.Pop(); int i = f.PopI(); var a = (short[])f.Pop(); a[i] = unchecked((short)(int)v); f.Pc++; return; }
+                case 84: { object v = f.Pop(); int i = f.PopI(); var a = (byte[])f.Pop(); a[i] = unchecked((byte)Vm.AsInt(v)); f.Pc++; return; }
+                case 85: { object v = f.Pop(); int i = f.PopI(); var a = (char[])f.Pop(); a[i] = unchecked((char)Vm.AsInt(v)); f.Pc++; return; }
+                case 86: { object v = f.Pop(); int i = f.PopI(); var a = (short[])f.Pop(); a[i] = unchecked((short)Vm.AsInt(v)); f.Pc++; return; }
                 // stack manipulation (long and double count as one category-2 entry)
                 case 87: f.Sp--; f.Pc++; return;
                 case 88: { object v = f.Pop(); if (!IsCat2(v)) f.Sp--; f.Pc++; return; }
@@ -205,7 +205,7 @@ namespace MicroEmu.Interp
                     if (op == 132)
                     {
                         int idx = c[pc + 1] & 0xff;
-                        l[idx] = (int)l[idx] + (sbyte)c[pc + 2];
+                        l[idx] = Vm.AsInt(l[idx]) + (sbyte)c[pc + 2];
                         f.Pc += 3; return;
                     }
                     if (op >= 133 && op <= 147)
@@ -226,18 +226,18 @@ namespace MicroEmu.Interp
             int r;
             if (op == 148)
             {
-                long x = (long)a, y = (long)b;
+                long x = Vm.AsLong(a), y = Vm.AsLong(b);
                 r = x < y ? -1 : (x == y ? 0 : 1);
             }
             else if (op == 149 || op == 150)
             {
-                float x = (float)a, y = (float)b;
+                float x = Vm.AsFloat(a), y = Vm.AsFloat(b);
                 if (float.IsNaN(x) || float.IsNaN(y)) r = (op == 149) ? -1 : 1;
                 else r = x < y ? -1 : (x == y ? 0 : 1);
             }
             else
             {
-                double x = (double)a, y = (double)b;
+                double x = Vm.AsDouble(a), y = Vm.AsDouble(b);
                 if (double.IsNaN(x) || double.IsNaN(y)) r = (op == 151) ? -1 : 1;
                 else r = x < y ? -1 : (x == y ? 0 : 1);
             }
@@ -253,7 +253,7 @@ namespace MicroEmu.Interp
             {
                 case 0:
                 {
-                    int x = (int)a, y = (int)b;
+                    int x = Vm.AsInt(a), y = Vm.AsInt(b);
                     switch (k)
                     {
                         case 0: return unchecked(x + y);
@@ -265,7 +265,7 @@ namespace MicroEmu.Interp
                 }
                 case 1:
                 {
-                    long x = (long)a, y = (long)b;
+                    long x = Vm.AsLong(a), y = Vm.AsLong(b);
                     switch (k)
                     {
                         case 0: return unchecked(x + y);
@@ -277,7 +277,7 @@ namespace MicroEmu.Interp
                 }
                 case 2:
                 {
-                    float x = (float)a, y = (float)b;
+                    float x = Vm.AsFloat(a), y = Vm.AsFloat(b);
                     switch (k)
                     {
                         case 0: return x + y;
@@ -289,7 +289,7 @@ namespace MicroEmu.Interp
                 }
                 default:
                 {
-                    double x = (double)a, y = (double)b;
+                    double x = Vm.AsDouble(a), y = Vm.AsDouble(b);
                     switch (k)
                     {
                         case 0: return x + y;
@@ -306,10 +306,10 @@ namespace MicroEmu.Interp
         {
             switch (t)
             {
-                case 0: return unchecked(-(int)a);
-                case 1: return unchecked(-(long)a);
-                case 2: return -(float)a;
-                default: return -(double)a;
+                case 0: return unchecked(-Vm.AsInt(a));
+                case 1: return unchecked(-Vm.AsLong(a));
+                case 2: return -Vm.AsFloat(a);
+                default: return -Vm.AsDouble(a);
             }
         }
 
@@ -318,7 +318,7 @@ namespace MicroEmu.Interp
         {
             if (t == 0)
             {
-                int x = (int)a;
+                int x = Vm.AsInt(a);
                 switch (kind)
                 {
                     case 0: return x << s;
@@ -326,7 +326,7 @@ namespace MicroEmu.Interp
                     default: return (int)((uint)x >> s);
                 }
             }
-            long lx = (long)a;
+            long lx = Vm.AsLong(a);
             switch (kind)
             {
                 case 0: return lx << s;
@@ -340,7 +340,7 @@ namespace MicroEmu.Interp
         {
             if (t == 0)
             {
-                int x = (int)a, y = (int)b;
+                int x = Vm.AsInt(a), y = Vm.AsInt(b);
                 switch (kind)
                 {
                     case 0: return x & y;
@@ -348,7 +348,7 @@ namespace MicroEmu.Interp
                     default: return x ^ y;
                 }
             }
-            long lx = (long)a, ly = (long)b;
+            long lx = Vm.AsLong(a), ly = Vm.AsLong(b);
             switch (kind)
             {
                 case 0: return lx & ly;
@@ -361,21 +361,21 @@ namespace MicroEmu.Interp
         {
             switch (op)
             {
-                case 133: return (long)(int)v;
-                case 134: return (float)(int)v;
-                case 135: return (double)(int)v;
-                case 136: return unchecked((int)(long)v);
-                case 137: return (float)(long)v;
-                case 138: return (double)(long)v;
-                case 139: return JavaF2I((float)v);
-                case 140: return JavaF2L((float)v);
-                case 141: return (double)(float)v;
-                case 142: return JavaD2I((double)v);
-                case 143: return JavaD2L((double)v);
-                case 144: return (float)(double)v;
-                case 145: return (int)unchecked((sbyte)(int)v);
-                case 146: return (int)unchecked((char)(int)v);
-                case 147: return (int)unchecked((short)(int)v);
+                case 133: return (long)Vm.AsInt(v);
+                case 134: return (float)Vm.AsInt(v);
+                case 135: return (double)Vm.AsInt(v);
+                case 136: return unchecked((int)Vm.AsLong(v));
+                case 137: return (float)Vm.AsLong(v);
+                case 138: return (double)Vm.AsLong(v);
+                case 139: return JavaF2I(Vm.AsFloat(v));
+                case 140: return JavaF2L(Vm.AsFloat(v));
+                case 141: return (double)Vm.AsFloat(v);
+                case 142: return JavaD2I(Vm.AsDouble(v));
+                case 143: return JavaD2L(Vm.AsDouble(v));
+                case 144: return (float)Vm.AsDouble(v);
+                case 145: return (int)unchecked((sbyte)Vm.AsInt(v));
+                case 146: return (int)unchecked((char)Vm.AsInt(v));
+                case 147: return (int)unchecked((short)Vm.AsInt(v));
                 default: throw new InvalidOperationException("bad conversion " + op);
             }
         }
@@ -566,7 +566,7 @@ namespace MicroEmu.Interp
                     if (op2 == 132) { f.Locals[idx] = (int)f.Locals[idx] + S16(c, pc + 4); f.Pc += 6; }
                     else if (op2 >= 21 && op2 <= 25) { f.Push(f.Locals[idx]); f.Pc += 4; }
                     else if (op2 >= 54 && op2 <= 58) { f.Locals[idx] = f.Pop(); f.Pc += 4; }
-                    else if (op2 == 169) { f.Pc = (int)f.Locals[idx]; }
+                    else if (op2 == 169) { f.Pc = Vm.AsInt(f.Locals[idx]); }
                     else throw new InvalidOperationException("bad wide opcode " + op2);
                     return;
                 }

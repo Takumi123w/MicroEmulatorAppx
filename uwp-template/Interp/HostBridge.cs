@@ -101,7 +101,7 @@ namespace MicroEmu.Interp
                 var src = (Array)args[0];
                 var dst = (Array)args[2];
                 if (src == null || dst == null) throw new NullReferenceException("arraycopy");
-                int sp = (int)args[1], dp = (int)args[3], n = (int)args[4];
+                int sp = Vm.AsInt(args[1]), dp = Vm.AsInt(args[3]), n = Vm.AsInt(args[4]);
                 if (sp < 0 || dp < 0 || n < 0 || sp > src.Length - n || dp > dst.Length - n)
                     throw new HostJavaException("java/lang/ArrayIndexOutOfBoundsException", "arraycopy: length " + n + " out of bounds");
                 Array.Copy(src, sp, dst, dp, n);
@@ -115,6 +115,7 @@ namespace MicroEmu.Interp
         // `new` of a library class, then its <init> (called once the Uninit placeholder is replaced).
         public static object NewLibrary(Vm vm, string cls, string desc, object[] args)
         {
+            Vm.NormalizeArgs(desc, args);
             if (cls.StartsWith("javax/microedition/lcdui/", StringComparison.Ordinal))
                 return Javax.NewLcdui(vm, cls, desc, args);
             object lib = Libraries.New(vm, cls, desc, args);
@@ -256,7 +257,7 @@ namespace MicroEmu.Interp
                     case "length()I": return s.Length;
                     case "charAt(I)C":
                         {
-                            int ci = (int)args[0];
+                            int ci = Vm.AsInt(args[0]);
                             if (ci < 0 || ci >= s.Length) throw new HostJavaException("java/lang/StringIndexOutOfBoundsException", "index " + ci + ", length " + s.Length);
                             return (int)s[ci];
                         }
@@ -320,13 +321,13 @@ namespace MicroEmu.Interp
                 case "(Ljava/lang/String;)Ljava/lang/StringBuilder;":
                     sb.Sb.Append((string)v ?? "null"); return;
                 case "(I)Ljava/lang/StringBuilder;":
-                    sb.Sb.Append((int)v); return;
+                    sb.Sb.Append(Vm.AsInt(v)); return;
                 case "(J)Ljava/lang/StringBuilder;":
                     sb.Sb.Append((long)v); return;
                 case "(C)Ljava/lang/StringBuilder;":
-                    sb.Sb.Append((char)(int)v); return;
+                    sb.Sb.Append((char)Vm.AsInt(v)); return;
                 case "(Z)Ljava/lang/StringBuilder;":
-                    sb.Sb.Append((int)v != 0 ? "true" : "false"); return;
+                    sb.Sb.Append(Vm.AsInt(v) != 0 ? "true" : "false"); return;
                 case "(Ljava/lang/Object;)Ljava/lang/StringBuilder;":
                     sb.Sb.Append(Libraries.Str(v)); return;
                 case "(D)Ljava/lang/StringBuilder;":

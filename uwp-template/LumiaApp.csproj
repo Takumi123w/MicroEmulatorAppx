@@ -87,6 +87,7 @@
     <Compile Include="Interp\HostBridge.cs" />
     <Compile Include="Interp\Javax.cs" />
     <Compile Include="Interp\Libraries.cs" />
+    <Compile Include="Interp\JavaCollections.cs" />
     <Compile Include="Interp\JavaFormat.cs" />
     <EmbeddedResource Include="Runtime\rt.jar">
       <LogicalName>MicroEmu.rt.jar</LogicalName>

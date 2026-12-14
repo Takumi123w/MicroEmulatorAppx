@@ -48,12 +48,16 @@ namespace MicroEmu.Interp
         public readonly int Value;
         public JBoxed(string kind, int v) { Kind = kind; Value = v; }
         public string ClassName { get { return "java/lang/" + Kind; } }
+        public override bool Equals(object o) { var b = o as JBoxed; return b != null && b.Kind == Kind && b.Value == Value; }
+        public override int GetHashCode() { return Value; }
     }
 
     public sealed class JInteger
     {
         public int Value;
         public JInteger(int v) { Value = v; }
+        public override bool Equals(object o) { var i = o as JInteger; return i != null && i.Value == Value; }
+        public override int GetHashCode() { return Value; }
     }
 
     // A thread created by interpreted code. start() runs the target's run() on a background thread;
@@ -121,13 +125,7 @@ namespace MicroEmu.Interp
         internal static readonly JBoxed BooleanFalse = new JBoxed("Boolean", 0);
         internal static readonly JRuntime RuntimeInstance = new JRuntime();
 
-        private static int I(object v)
-        {
-            if (v is int) return (int)v;
-            var b = v as JBoxed;
-            if (b != null) return b.Kind == "Boolean" ? (b.Value != 0 ? 1 : 0) : b.Value;
-            return Convert.ToInt32(v);
-        }
+        private static int I(object v) { return Vm.AsInt(v); }
         private static long J(object v) { return v is long ? (long)v : Convert.ToInt64(I(v)); }
         private static double D(object v)
         {
@@ -238,7 +236,7 @@ namespace MicroEmu.Interp
                 case "java/lang/String":
                     return NewString(a, desc);
                 default:
-                    return null;
+                    return JavaCollections.New(cls, desc, a);
             }
         }
 
@@ -648,6 +646,7 @@ namespace MicroEmu.Interp
                     default: return false;
                 }
             }
+            if (JavaCollections.TryInvoke(recv, name, desc, a, out result)) return true;
             var v = recv as JVector;
             if (v != null) return VectorCall(v, name, desc, a, out result);
             var r = recv as JRandom;

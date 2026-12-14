@@ -73,9 +73,16 @@ namespace MicroEmu.Interp
                     if (rt != null) AddClasses(table, rt);
                 }
             }
+            AddJar(table, jarStream);
+            return table;
+        }
+
+        // Adds another jar to an existing class table. Classes in later jars replace earlier ones of
+        // the same name, so a full runtime jar can be layered under the MIDlet jar that uses it.
+        public static void AddJar(ClassTable table, Stream jarStream)
+        {
             AddClasses(table, jarStream);
             table.ResolveSupers();
-            return table;
         }
 
         private static void AddClasses(ClassTable table, Stream jarStream)
