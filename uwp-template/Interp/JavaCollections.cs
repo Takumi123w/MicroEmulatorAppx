@@ -31,6 +31,19 @@ namespace MicroEmu.Interp
         public void Remove() { if (_last >= 0) { Items.RemoveAt(_last); Index--; _last = -1; } }
     }
 
+    public sealed class JEnumeration
+    {
+        public readonly List<object> Items;
+        public int Index;
+        public JEnumeration(IEnumerable<object> items) { Items = new List<object>(items); }
+        public bool HasMoreElements() { return Index < Items.Count; }
+        public object NextElement()
+        {
+            if (Index >= Items.Count) throw new HostJavaException("java/util/NoSuchElementException", "no more elements");
+            return Items[Index++];
+        }
+    }
+
     // java.lang.ThreadLocal: MicroEmulator keeps per-thread MIDlet contexts here. A single active
     // MIDlet per session means one shared slot is enough for now.
     public sealed class JThreadLocal
@@ -169,6 +182,16 @@ namespace MicroEmu.Interp
                     case "hasNext": result = it.Index < it.Items.Count ? 1 : 0; return true;
                     case "next": result = it.Next(); return true;
                     case "remove": it.Remove(); return true;
+                    default: return false;
+                }
+            }
+            var en = recv as JEnumeration;
+            if (en != null)
+            {
+                switch (name)
+                {
+                    case "hasMoreElements": result = en.HasMoreElements() ? 1 : 0; return true;
+                    case "nextElement": result = en.NextElement(); return true;
                     default: return false;
                 }
             }

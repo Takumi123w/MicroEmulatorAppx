@@ -63,6 +63,8 @@ namespace LumiaApp
                 if (ChkKeypad != null) ChkKeypad.IsEnabled = false;
             }
             WireRecordStorePersistence();
+            Connector.FileRootDir = Path.Combine(ApplicationData.Current.LocalFolder.Path, "files");
+            Connector.EnsureDefaultRoot();
             LoadRecentJars();
             RefreshRecentJarsUi();
         }

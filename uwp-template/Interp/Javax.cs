@@ -262,7 +262,7 @@ namespace MicroEmu.Interp
             {
                 return MicroEmu.Lcdui.Image.CreateRGBImage((int[])args[0], (int)args[1], (int)args[2], (int)args[3] != 0);
             }
-            if (owner == "javax/microedition/media/Manager" || owner == "javax/microedition/io/Connector" || owner == "javax/microedition/rms/RecordStore")
+            if (owner == "javax/microedition/media/Manager" || owner == "javax/microedition/io/Connector" || owner == "javax/microedition/io/file/FileSystemRegistry" || owner == "javax/microedition/rms/RecordStore")
             {
                 object libResult;
                 if (Libraries.TryInvokeStatic(owner, name, desc, args, out libResult))

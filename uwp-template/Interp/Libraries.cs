@@ -440,6 +440,7 @@ namespace MicroEmu.Interp
                 case "javax/microedition/rms/RecordStore": return RmsCall(name, desc, a, out result);
                 case "javax/microedition/media/Manager": return MediaManagerCall(name, desc, a, out result);
                 case "javax/microedition/io/Connector": return ConnectorCall(name, desc, a, out result);
+                case "javax/microedition/io/file/FileSystemRegistry": return FileSystemRegistryCall(name, desc, a, out result);
                 default: return false;
             }
         }
@@ -859,6 +860,25 @@ namespace MicroEmu.Interp
                     return true;
                 case "getSupportedContentTypes(Ljava/lang/String;)[Ljava/lang/String;":
                     result = new object[0];
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        private static bool FileSystemRegistryCall(string name, string desc, object[] a, out object result)
+        {
+            result = null;
+            switch (name + desc)
+            {
+                case "listRoots()Ljava/util/Enumeration;":
+                    Vm.Log("[File] FileSystemRegistry.listRoots()");
+                    Connector.EnsureDefaultRoot();
+                    result = new JEnumeration(new object[] { "C:/" });
+                    return true;
+                case "addFileSystemListener(Ljavax/microedition/io/file/FileSystemListener;)Z":
+                case "removeFileSystemListener(Ljavax/microedition/io/file/FileSystemListener;)Z":
+                    result = 1;
                     return true;
                 default:
                     return false;
@@ -1285,6 +1305,41 @@ namespace MicroEmu.Interp
         private static bool ConnectionCall(IConnection conn, string name, string desc, object[] a, out object result)
         {
             result = null;
+            var fc = conn as JFileConnection;
+            if (fc != null)
+            {
+                switch (name + desc)
+                {
+                    case "isOpen()Z": result = Bool(fc.IsOpen); return true;
+                    case "exists()Z": result = Bool(fc.Exists()); return true;
+                    case "isDirectory()Z": result = Bool(fc.IsDirectory()); return true;
+                    case "canRead()Z": result = Bool(fc.CanRead()); return true;
+                    case "canWrite()Z": result = Bool(fc.CanWrite()); return true;
+                    case "isHidden()Z": result = 0; return true;
+                    case "setHidden(Z)V":
+                    case "setReadable(Z)V":
+                    case "setWritable(Z)V":
+                        return true;
+                    case "create()V": fc.Create(); return true;
+                    case "mkdir()V": fc.Mkdir(); return true;
+                    case "delete()V": fc.Delete(); return true;
+                    case "rename(Ljava/lang/String;)V": fc.Rename((string)a[0]); return true;
+                    case "truncate(J)V": fc.Truncate(J(a[0])); return true;
+                    case "fileSize()J": result = fc.FileSize(); return true;
+                    case "directorySize(Z)J": result = fc.DirectorySize(Z(a[0])); return true;
+                    case "availableSize()J": result = 1024L * 1024L * 1024L; return true;
+                    case "totalSize()J": result = 4L * 1024L * 1024L * 1024L; return true;
+                    case "usedSize()J": result = 0L; return true;
+                    case "lastModified()J": result = fc.LastModified(); return true;
+                    case "getName()Ljava/lang/String;": result = fc.GetName(); return true;
+                    case "getPath()Ljava/lang/String;": result = fc.VirtualPath; return true;
+                    case "getURL()Ljava/lang/String;": result = fc.Url; return true;
+                    case "list()Ljava/util/Enumeration;": result = new JEnumeration(fc.List(null, false)); return true;
+                    case "list(Ljava/lang/String;Z)Ljava/util/Enumeration;": result = new JEnumeration(fc.List((string)a[0], Z(a[1]))); return true;
+                    case "setFileConnection(Ljava/lang/String;)V": fc.SetFileConnection((string)a[0]); return true;
+                    case "openOutputStream(J)Ljava/io/OutputStream;": result = fc.OpenOutputStream(J(a[0])); return true;
+                }
+            }
             switch (name + desc)
             {
                 case "close()V": conn.Close(); return true;
@@ -1295,11 +1350,25 @@ namespace MicroEmu.Interp
                     result = inp.OpenInputStream();
                     return true;
                 }
+                case "openDataInputStream()Ljava/io/DataInputStream;":
+                {
+                    var inp = conn as IInputConnection;
+                    if (inp == null) return false;
+                    result = Vm.Current.NewInstance("java/io/DataInputStream", "(Ljava/io/InputStream;)V", inp.OpenInputStream());
+                    return true;
+                }
                 case "openOutputStream()Ljava/io/OutputStream;":
                 {
                     var outp = conn as IOutputConnection;
                     if (outp == null) return false;
                     result = outp.OpenOutputStream();
+                    return true;
+                }
+                case "openDataOutputStream()Ljava/io/DataOutputStream;":
+                {
+                    var outp = conn as IOutputConnection;
+                    if (outp == null) return false;
+                    result = Vm.Current.NewInstance("java/io/DataOutputStream", "(Ljava/io/OutputStream;)V", outp.OpenOutputStream());
                     return true;
                 }
                 case "setRequestMethod(Ljava/lang/String;)V":

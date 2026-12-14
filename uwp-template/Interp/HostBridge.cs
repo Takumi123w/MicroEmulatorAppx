@@ -588,9 +588,11 @@ namespace MicroEmu.Interp
             if (o is MicroEmu.Media.Player) return cn == "javax/microedition/media/Player" || cn == "javax/microedition/media/Controllable";
             if (o is MicroEmu.Io.IConnection)
                 return cn == "javax/microedition/io/Connection"
+                    || (o is MicroEmu.Io.JFileConnection && cn == "javax/microedition/io/file/FileConnection")
                     || (o is MicroEmu.Io.IInputConnection && (cn == "javax/microedition/io/InputConnection" || cn == "javax/microedition/io/StreamConnection" || cn == "javax/microedition/io/ContentConnection" || cn == "javax/microedition/io/HttpConnection" || cn == "javax/microedition/io/HttpsConnection"))
                     || (o is MicroEmu.Io.IOutputConnection && cn == "javax/microedition/io/OutputConnection");
             if (o is System.IO.Stream) return cn == "java/io/InputStream" || cn == "java/io/OutputStream";
+            if (o is JEnumeration) return cn == "java/util/Enumeration";
             if (o is JVector) return cn == "java/util/Vector" || cn == "java/util/List" || cn == "java/util/Collection";
             if (o is JRandom) return cn == "java/util/Random";
             if (o is JHashtable) return cn == "java/util/Hashtable" || cn == "java/util/Map";
