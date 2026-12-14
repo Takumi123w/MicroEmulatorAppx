@@ -566,7 +566,9 @@ namespace MicroEmu.Interp
             {
                 case "getWidth()I": return c.Width;
                 case "getHeight()I": return c.Height;
-                case "repaint()V": c.Repaint(); return null;
+                case "repaint()V":
+                case "repaint(IIII)V":
+                    c.Repaint(); return null;
                 case "serviceRepaints()V": return null;
                 case "setFullScreenMode(Z)V": c.SetFullScreenMode((int)a[0] != 0); return null;
                 case "getGameAction(I)I": return c.GetGameAction((int)a[0]);

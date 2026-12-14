@@ -66,33 +66,40 @@ namespace MicroEmu.Lcdui
                 slice = new byte[length];
                 Buffer.BlockCopy(data, offset, slice, 0, length);
             }
-            return System.Threading.Tasks.Task.Run(() =>
+            try
             {
-                using (var ras = new Windows.Storage.Streams.InMemoryRandomAccessStream())
+                return System.Threading.Tasks.Task.Run(() =>
                 {
-                    using (var writer = new Windows.Storage.Streams.DataWriter(ras.GetOutputStreamAt(0)))
+                    using (var ras = new Windows.Storage.Streams.InMemoryRandomAccessStream())
                     {
-                        writer.WriteBytes(slice);
-                        writer.StoreAsync().AsTask().GetAwaiter().GetResult();
-                        writer.DetachStream();
+                        using (var writer = new Windows.Storage.Streams.DataWriter(ras.GetOutputStreamAt(0)))
+                        {
+                            writer.WriteBytes(slice);
+                            writer.StoreAsync().AsTask().GetAwaiter().GetResult();
+                            writer.DetachStream();
+                        }
+                        ras.Seek(0);
+                        var decoder = Windows.Graphics.Imaging.BitmapDecoder.CreateAsync(ras).AsTask().GetAwaiter().GetResult();
+                        var pixelData = decoder.GetPixelDataAsync(
+                            Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8,
+                            Windows.Graphics.Imaging.BitmapAlphaMode.Straight,
+                            new Windows.Graphics.Imaging.BitmapTransform(),
+                            Windows.Graphics.Imaging.ExifOrientationMode.RespectExifOrientation,
+                            Windows.Graphics.Imaging.ColorManagementMode.DoNotColorManage
+                        ).AsTask().GetAwaiter().GetResult();
+                        byte[] bgra = pixelData.DetachPixelData();
+                        int w = (int)decoder.PixelWidth;
+                        int h = (int)decoder.PixelHeight;
+                        int[] pixels = new int[w * h];
+                        Buffer.BlockCopy(bgra, 0, pixels, 0, Math.Min(bgra.Length, pixels.Length * 4));
+                        return new Image(w, h, pixels, false);
                     }
-                    ras.Seek(0);
-                    var decoder = Windows.Graphics.Imaging.BitmapDecoder.CreateAsync(ras).AsTask().GetAwaiter().GetResult();
-                    var pixelData = decoder.GetPixelDataAsync(
-                        Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8,
-                        Windows.Graphics.Imaging.BitmapAlphaMode.Straight,
-                        new Windows.Graphics.Imaging.BitmapTransform(),
-                        Windows.Graphics.Imaging.ExifOrientationMode.RespectExifOrientation,
-                        Windows.Graphics.Imaging.ColorManagementMode.DoNotColorManage
-                    ).AsTask().GetAwaiter().GetResult();
-                    byte[] bgra = pixelData.DetachPixelData();
-                    int w = (int)decoder.PixelWidth;
-                    int h = (int)decoder.PixelHeight;
-                    int[] pixels = new int[w * h];
-                    Buffer.BlockCopy(bgra, 0, pixels, 0, Math.Min(bgra.Length, pixels.Length * 4));
-                    return new Image(w, h, pixels, false);
-                }
-            }).GetAwaiter().GetResult();
+                }).GetAwaiter().GetResult();
+            }
+            catch (Exception ex)
+            {
+                throw new ArgumentException("unsupported or invalid image data: " + ex.Message, ex);
+            }
         }
 #endif
 
