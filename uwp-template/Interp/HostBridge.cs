@@ -276,6 +276,7 @@ namespace MicroEmu.Interp
                             ? MicroEmu.Lcdui.Image.ResourceLoader(name2) : null;
                         if (data == null && name2 != null && name2.StartsWith("/", StringComparison.Ordinal))
                             data = MicroEmu.Lcdui.Image.ResourceLoader(name2.Substring(1));
+                        if (data == null) Vm.Log("[Res] Resource not found: " + name2);
                         return data == null ? null : (object)new System.IO.MemoryStream(data, false);
                     }
                     case "getResource(Ljava/lang/String;)Ljava/net/URL;": return null;

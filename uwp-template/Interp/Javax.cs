@@ -655,6 +655,7 @@ namespace MicroEmu.Interp
                     Displayable target = ExtractDisplayable(a[0]);
                     if (a[0] != null && target == null)
                         throw new NotSupportedException("unsupported Displayable: " + DescribeTarget(a[0]));
+                    Vm.Log("[LCDUI] Display.setCurrent -> " + DescribeTarget(a[0]));
                     LcduiDisplay.SetCurrent(target);
                     return null;
                 }
@@ -666,6 +667,7 @@ namespace MicroEmu.Interp
                         throw new NotSupportedException("unsupported Alert: " + DescribeTarget(a[0]));
                     if (a[1] != null && next == null)
                         throw new NotSupportedException("unsupported next Displayable: " + DescribeTarget(a[1]));
+                    Vm.Log("[LCDUI] Display.setCurrent(Alert) -> " + DescribeTarget(a[0]) + ", next=" + DescribeTarget(a[1]));
                     LcduiDisplay.SetCurrent(alert, next);
                     return null;
                 }
@@ -1178,8 +1180,11 @@ namespace MicroEmu.Interp
             var vm = new Vm(table);
             var cls = FindMainClass(table, dottedClassName);
             string internalName = cls != null ? cls.Name : dottedClassName.Trim().Replace('.', '/');
+            Vm.Log("[VM] Instantiate " + internalName);
             var midlet = vm.NewInstance(internalName, "()V");
+            Vm.Log("[VM] Calling " + internalName + ".startApp()");
             vm.InvokeVirtualInternal(182, midlet, "javax/microedition/midlet/MIDlet", "startApp", "()V", new object[0]);
+            Vm.Log("[VM] startApp() returned");
             return vm;
         }
 

@@ -67,13 +67,25 @@ namespace MicroEmu.Interp
             return f.Ret;
         }
 
+        private static readonly System.Collections.Generic.HashSet<string> _loggedVmWarnings = new System.Collections.Generic.HashSet<string>();
+
+        private static void LogOnce(string tag, string msg)
+        {
+            string key = tag + msg;
+            lock (_loggedVmWarnings)
+            {
+                if (_loggedVmWarnings.Count > 256 || !_loggedVmWarnings.Add(key)) return;
+            }
+            Vm.Log(tag + msg);
+        }
+
         // Converts a .NET exception to the Java exception object the bytecode sees.
         private static object ExceptionValue(Exception t)
         {
             var jt = t as JavaThrow;
             if (jt != null) return jt.Obj;
             // A library member this interpreter does not implement yet: catchable, so a program can continue.
-            if (t is MissingMethodException) return new JThrowable("java/lang/NoSuchMethodError", t.Message);
+            if (t is MissingMethodException) { LogOnce("[VM] NoSuchMethod: ", t.Message); return new JThrowable("java/lang/NoSuchMethodError", t.Message); }
             if (t is NullReferenceException) return new JThrowable("java/lang/NullPointerException", null);
             if (t is IndexOutOfRangeException) return new JThrowable("java/lang/ArrayIndexOutOfBoundsException", t.Message);
             if (t is DivideByZeroException) return new JThrowable("java/lang/ArithmeticException", "/ by zero");
@@ -81,7 +93,7 @@ namespace MicroEmu.Interp
             if (t is ArgumentOutOfRangeException) return new JThrowable("java/lang/StringIndexOutOfBoundsException", t.Message);
             if (t is ArgumentException) return new JThrowable("java/lang/IllegalArgumentException", t.Message);
             if (t is FormatException || t is OverflowException) return new JThrowable("java/lang/NumberFormatException", t.Message);
-            if (t is NotSupportedException) return new JThrowable("java/lang/UnsupportedOperationException", t.Message);
+            if (t is NotSupportedException) { LogOnce("[VM] Unsupported: ", t.Message); return new JThrowable("java/lang/UnsupportedOperationException", t.Message); }
             if (t is System.Threading.SynchronizationLockException) return new JThrowable("java/lang/IllegalMonitorStateException", t.Message);
             if (t is TypeLoadException) return new JThrowable("java/lang/ClassNotFoundException", t.Message);
             if (t is System.IO.FileNotFoundException) return new JThrowable("java/io/FileNotFoundException", t.Message);

@@ -127,6 +127,7 @@ namespace MicroEmu.Interp
             object target = _target ?? (object)_self;
             if (target == null) return;
             string owner = target is JObject ? ((JObject)target).Cls.Name : "java/lang/Runnable";
+            Vm.Log("[Thread] Start " + _name + " -> " + owner + ".run()");
             // UWP has no System.Threading.Thread, so the MIDlet thread runs on the thread pool.
             _task = System.Threading.Tasks.Task.Run(() =>
             {
@@ -139,6 +140,10 @@ namespace MicroEmu.Interp
                 {
                     System.Diagnostics.Debug.WriteLine("MIDlet thread stopped: " + e.Message);
                     Libraries.LogLine("MIDlet thread stopped: " + e);
+                }
+                finally
+                {
+                    Vm.Log("[Thread] Exit " + _name + " (" + owner + ")");
                 }
             });
         }
@@ -824,8 +829,10 @@ namespace MicroEmu.Interp
             switch (name + desc)
             {
                 case "openRecordStore(Ljava/lang/String;Z)Ljavax/microedition/rms/RecordStore;":
+                    Vm.Log("[RMS] openRecordStore(" + a[0] + ", create=" + Z(a[1]) + ")");
                     result = Rms.Open((string)a[0], Z(a[1])); return true;
                 case "openRecordStore(Ljava/lang/String;ZZ)Ljavax/microedition/rms/RecordStore;":
+                    Vm.Log("[RMS] openRecordStore(" + a[0] + ", create=" + Z(a[1]) + ")");
                     result = Rms.Open((string)a[0], Z(a[1])); return true;
                 case "listRecordStores()[Ljava/lang/String;": result = Rms.List(); return true;
                 case "deleteRecordStore(Ljava/lang/String;)V": Rms.Delete((string)a[0]); return true;
@@ -842,10 +849,12 @@ namespace MicroEmu.Interp
                     Manager.PlayTone(I(a[0]), I(a[1]), I(a[2]));
                     return true;
                 case "createPlayer(Ljava/lang/String;)Ljavax/microedition/media/Player;":
+                    Vm.Log("[Media] createPlayer(" + a[0] + ")");
                     result = Manager.CreatePlayer((string)a[0]);
                     return true;
                 case "createPlayer(Ljava/io/InputStream;Ljava/lang/String;)Ljavax/microedition/media/Player;":
                     if (a[0] == null) throw new NullReferenceException("createPlayer");
+                    Vm.Log("[Media] createPlayer(stream, " + a[1] + ")");
                     result = Manager.CreatePlayer(a[0] as System.IO.Stream ?? System.IO.Stream.Null, (string)a[1]);
                     return true;
                 case "getSupportedContentTypes(Ljava/lang/String;)[Ljava/lang/String;":
@@ -859,6 +868,7 @@ namespace MicroEmu.Interp
         private static bool ConnectorCall(string name, string desc, object[] a, out object result)
         {
             result = null;
+            if (a.Length > 0 && a[0] != null) Vm.Log("[Net] Connector." + name + "(" + a[0] + ")");
             Vm.ReleaseGilWhileBlocked();
             try
             {
@@ -882,6 +892,11 @@ namespace MicroEmu.Interp
                     default:
                         return false;
                 }
+            }
+            catch (Exception ex)
+            {
+                Vm.Log("[Net] Connector." + name + " failed: " + ex.Message);
+                throw;
             }
             finally
             {

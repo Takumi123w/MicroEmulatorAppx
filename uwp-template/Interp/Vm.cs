@@ -65,6 +65,12 @@ namespace MicroEmu.Interp
         public static Vm Current;
         public static Action<string> LogSink;
 
+        public static void Log(string msg)
+        {
+            var sink = LogSink;
+            if (sink != null && msg != null) sink(msg + "\n");
+        }
+
         public Vm(ClassTable classes)
         {
             Classes = classes;

@@ -149,6 +149,7 @@ namespace LumiaApp
 
             try
             {
+                AppendLog("[LCDUI] Command: " + (string.IsNullOrEmpty(cmd.Label) ? "Command" : cmd.Label) + "\n", false);
                 if (cur.CommandListener != null)
                 {
                     cur.CommandListener.CommandAction(cmd, cur);

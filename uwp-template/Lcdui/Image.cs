@@ -114,6 +114,7 @@ namespace MicroEmu.Lcdui
                 // Real jars sometimes ship without an optional resource. Instead of killing the
                 // MIDlet, supply a blank screen-sized image so the app can keep running.
                 System.Diagnostics.Debug.WriteLine("missing jar resource: " + name);
+                MicroEmu.Interp.Vm.Log("[Image] Missing jar resource: " + name);
                 Image blank = CreateImage(Displayable.ScreenWidth, Displayable.ScreenHeight);
                 int white = unchecked((int)0xFFFFFFFF);
                 for (int i = 0; i < blank.Pixels.Length; i++) blank.Pixels[i] = white;
