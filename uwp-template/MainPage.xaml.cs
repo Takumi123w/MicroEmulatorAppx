@@ -264,7 +264,7 @@ namespace LumiaApp
             int[] frame = Javax.LcduiDisplay.Frame;
             if (frame == null || frame.Length < w * h) return;
             byte[] bytes = new byte[w * h * 4];
-            Buffer.BlockCopy(frame, 0, bytes, 0, bytes.Length);
+            System.Buffer.BlockCopy(frame, 0, bytes, 0, bytes.Length);
             using (Stream s = _bitmap.PixelBuffer.AsStream())
             {
                 s.Seek(0, SeekOrigin.Begin);
@@ -606,7 +606,7 @@ namespace LumiaApp
                         Margin = new Thickness(0, 0, 10, 0),
                         Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 42, 42, 42)),
                         CornerRadius = new CornerRadius(4),
-                        Child = new SymbolIcon(Symbol.Application)
+                        Child = new SymbolIcon(Symbol.Document)
                     };
                     contentPanel.Children.Add(placeholder);
                 }
