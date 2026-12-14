@@ -438,6 +438,11 @@ namespace MicroEmu.Interp
                     if (name == "activeCount" && desc == "()I") { result = 1; return true; }
                     return false;
                 case "javax/microedition/rms/RecordStore": return RmsCall(name, desc, a, out result);
+                case "com/nokia/mid/ui/VirtualKeyboard":
+                    // Nokia S40/Series 40 vendor API. The host draws its own on-screen keypad
+                    // (VirtualKeypad.cs), so there is no native keypad to hide or show.
+                    if (name == "hideOpenKeypadCommand" && desc == "(Z)V") { return true; }
+                    return false;
                 case "javax/microedition/media/Manager": return MediaManagerCall(name, desc, a, out result);
                 case "javax/microedition/io/Connector": return ConnectorCall(name, desc, a, out result);
                 case "javax/microedition/io/file/FileSystemRegistry": return FileSystemRegistryCall(name, desc, a, out result);
