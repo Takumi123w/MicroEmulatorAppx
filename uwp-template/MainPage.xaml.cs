@@ -67,14 +67,42 @@ namespace LumiaApp
             RefreshRecentJarsUi();
         }
 
-        // RecordStores live in the app's local folder so saves survive a restart.
-        private static string RmsFile(string name)
+        private static string _currentRmsScope = "default";
+
+        private static string SanitizeSegment(string s)
         {
             var sb = new System.Text.StringBuilder();
-            foreach (char c in name)
+            foreach (char c in s ?? "")
                 sb.Append(char.IsLetterOrDigit(c) ? c : '_');
-            string dir = Path.Combine(ApplicationData.Current.LocalFolder.Path, "rms");
-            return Path.Combine(dir, sb.ToString() + ".dat");
+            return sb.Length > 0 ? sb.ToString() : "app";
+        }
+
+        private static string ComputeRmsScope(JarInfo info, string fallbackName)
+        {
+            string midletClass = info != null && info.Midlets.Count > 0 ? info.Midlets[0].ClassName : (info != null ? info.MidletMainClass : "");
+            string raw = (info != null ? (info.Name ?? "") : "") + "|" + (info != null ? (info.Vendor ?? "") : "") + "|" + (midletClass ?? "") + "|" + (fallbackName ?? "");
+            uint hash = 2166136261u;
+            foreach (char ch in raw)
+            {
+                hash ^= ch;
+                hash *= 16777619u;
+            }
+            string prefix = SanitizeSegment(info != null && !string.IsNullOrEmpty(info.Name) ? info.Name : fallbackName);
+            if (prefix.Length > 24) prefix = prefix.Substring(0, 24);
+            return prefix + "_" + hash.ToString("x8");
+        }
+
+        private static string CurrentRmsDir()
+        {
+            string dir = Path.Combine(ApplicationData.Current.LocalFolder.Path, "rms", _currentRmsScope);
+            Directory.CreateDirectory(dir);
+            return dir;
+        }
+
+        // RecordStores live in a per-JAR subfolder so different JARs with the same store name never overwrite each other.
+        private static string RmsFile(string name)
+        {
+            return Path.Combine(CurrentRmsDir(), SanitizeSegment(name) + ".dat");
         }
 
         private static void WireRecordStorePersistence()
@@ -91,6 +119,19 @@ namespace LumiaApp
                 string path = RmsFile(name);
                 if (data == null) { if (File.Exists(path)) File.Delete(path); }
                 else File.WriteAllBytes(path, data);
+            };
+            Rms.ListPersisted = () =>
+            {
+                try
+                {
+                    string dir = CurrentRmsDir();
+                    var files = Directory.GetFiles(dir, "*.dat");
+                    var names = new string[files.Length];
+                    for (int i = 0; i < files.Length; i++)
+                        names[i] = Path.GetFileNameWithoutExtension(files[i]);
+                    return names;
+                }
+                catch { return new string[0]; }
             };
         }
 
@@ -222,8 +263,10 @@ namespace LumiaApp
             _jarData = data;
             _jarInfo = info;
             string midletName = info.Midlets.Count > 0 ? info.Midlets[0].Name : (info.Name ?? fileName);
+            _currentRmsScope = ComputeRmsScope(info, fileName);
+            Rms.Reset();
             AddRecentJar(fileName, midletName, data);
-            AppendLog("\n" + info.Describe(fileName) + "\n", false);
+            AppendLog("\n" + info.Describe(fileName) + "\n[RMS] Scope: " + _currentRmsScope + "\n", false);
             ShowEmulatorPage(midletName);
             StartFirstMidlet();
         }

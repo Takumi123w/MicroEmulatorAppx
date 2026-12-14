@@ -194,6 +194,12 @@ namespace MicroEmu.Interp
         // Installed by the host to persist stores between sessions.
         public static Func<string, byte[]> Load;
         public static Action<string, byte[]> Save;
+        public static Func<string[]> ListPersisted;
+
+        public static void Reset()
+        {
+            Stores.Clear();
+        }
 
         public static JRecordStore Open(string name, bool createIfNecessary)
         {
@@ -202,10 +208,11 @@ namespace MicroEmu.Interp
             JRecordStore s;
             if (!Stores.TryGetValue(name, out s))
             {
-                if (!createIfNecessary)
+                byte[] saved = Load != null ? Load(name) : null;
+                if (saved == null && !createIfNecessary)
                     throw new JavaThrow(new JThrowable("javax/microedition/rms/RecordStoreNotFoundException", name));
                 s = new JRecordStore(name);
-                if (Load != null) s.Deserialize(Load(name));
+                if (saved != null) s.Deserialize(saved);
                 Stores[name] = s;
             }
             return s;
@@ -213,14 +220,27 @@ namespace MicroEmu.Interp
 
         public static string[] List()
         {
-            var names = new string[Stores.Count];
-            Stores.Keys.CopyTo(names, 0);
+            var all = new HashSet<string>(Stores.Keys, StringComparer.Ordinal);
+            if (ListPersisted != null)
+            {
+                string[] disk = ListPersisted();
+                if (disk != null)
+                {
+                    foreach (string n in disk)
+                    {
+                        if (!string.IsNullOrEmpty(n)) all.Add(n);
+                    }
+                }
+            }
+            var names = new string[all.Count];
+            all.CopyTo(names);
             return names;
         }
 
         public static void Delete(string name)
         {
-            if (!Stores.Remove(name))
+            bool existed = Stores.Remove(name);
+            if (!existed && (Load == null || Load(name) == null))
                 throw new JavaThrow(new JThrowable("javax/microedition/rms/RecordStoreNotFoundException", name));
             if (Save != null) Save(name, null);
         }
