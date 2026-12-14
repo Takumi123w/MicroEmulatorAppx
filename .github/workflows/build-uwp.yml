@@ -41,42 +41,6 @@ jobs:
             $g.Dispose(); $bmp.Dispose()
           }
 
-      - name: Prepare signing certificate
-        shell: pwsh
-        env:
-          APPX_CERT_BASE64: ${{ secrets.APPX_CERT_BASE64 }}
-          APPX_CERT_PASSWORD: ${{ secrets.APPX_CERT_PASSWORD }}
-        run: |
-          $pfxPath = "uwp-template/LumiaBuilder_TempKey.pfx"
-          $cerPath = "uwp-template/LumiaBuilder_TempKey.cer"
-          if (-not [string]::IsNullOrWhiteSpace($env:APPX_CERT_BASE64)) {
-            $b64 = $env:APPX_CERT_BASE64 -replace '-----BEGIN[^-]+-----', '' -replace '-----END[^-]+-----', ''
-            $b64 = ($b64 -replace '\s+', '').Trim('"', "'")
-            $b64 = $b64.Replace('-', '+').Replace('_', '/')
-            if ($b64.Length % 4 -ne 0) {
-              $b64 = $b64.PadRight($b64.Length + (4 - ($b64.Length % 4)), '=')
-            }
-            try {
-              [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($b64))
-            } catch {
-              $badChars = ([regex]::Matches($b64, '[^A-Za-z0-9+/=]')).Value | Select-Object -Unique
-              $eqCount = ([regex]::Matches($b64, '=')).Count
-              Write-Error "Invalid APPX_CERT_BASE64 (len=$($b64.Length), '=' count=$eqCount, non-b64 chars='$($badChars -join ',')'). Re-encode with: base64 -w 0 your.pfx"
-              exit 1
-            }
-            $cert = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($pfxPath, $env:APPX_CERT_PASSWORD)
-            [IO.File]::WriteAllBytes($cerPath, $cert.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Cert))
-            "CERT_PASSWORD=$($env:APPX_CERT_PASSWORD)" >> $env:GITHUB_ENV
-            Write-Host "Loaded persistent signing certificate (Thumbprint: $($cert.Thumbprint))."
-          } else {
-            $cert = New-SelfSignedCertificate -Type Custom -Subject "CN=LumiaBuilder" -KeyUsage DigitalSignature -FriendlyName "LumiaBuilderTest" -CertStoreLocation "Cert:\CurrentUser\My" -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3", "2.5.29.19={text}")
-            $pwd = ConvertTo-SecureString -String "lumia123" -Force -AsPlainText
-            Export-PfxCertificate -Cert $cert -FilePath $pfxPath -Password $pwd | Out-Null
-            Export-Certificate -Cert $cert -FilePath $cerPath | Out-Null
-            "CERT_PASSWORD=lumia123" >> $env:GITHUB_ENV
-            Write-Host "Generated temporary self-signed certificate (APPX_CERT_BASE64 not set)."
-          }
-
       - name: Bump Package.appxmanifest version
         shell: pwsh
         run: |
@@ -90,15 +54,14 @@ jobs:
         run: msbuild uwp-template/LumiaApp.csproj /t:Restore /p:Configuration=Release /p:Platform=ARM
 
       - name: Build ARM .appx package
-        shell: pwsh
-        run: |
-          msbuild uwp-template/LumiaApp.csproj `
-            /p:Configuration=Release `
-            /p:Platform=ARM `
-            /p:AppxBundle=Never `
-            /p:UapAppxPackageBuildMode=SideloadOnly `
-            /p:PackageCertificateKeyFile=LumiaBuilder_TempKey.pfx `
-            "/p:PackageCertificatePassword=$($env:CERT_PASSWORD)"
+        run: >
+          msbuild uwp-template/LumiaApp.csproj
+          /p:Configuration=Release
+          /p:Platform=ARM
+          /p:AppxBundle=Never
+          /p:UapAppxPackageBuildMode=SideloadOnly
+          /p:PackageCertificateKeyFile=LumiaBuilder_TempKey.pfx
+          /p:PackageCertificatePassword=lumia123
 
       - name: Upload .appx artifact
         uses: actions/upload-artifact@v4

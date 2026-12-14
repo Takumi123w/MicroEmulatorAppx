@@ -4,7 +4,5 @@ tests/**/*.dll
 uwp-template/bin/
 uwp-template/obj/
 uwp-template/AppPackages/
-uwp-template/*.pfx
-uwp-template/*.cer
 # Locally supplied corpus of real NetBeans J2ME projects/jars (not part of this repository)
 NetBeansProjects/
