@@ -375,8 +375,12 @@ namespace MicroEmu.Interp
                     case "initCause": jt.Cause = args[0]; return jt;
                     case "toString": return jt.ClassName.Replace('/', '.') + (jt.Message != null ? ": " + jt.Message : "");
                     case "printStackTrace":
-                        System.Diagnostics.Debug.WriteLine(jt.ClassName.Replace('/', '.') + (jt.Message != null ? ": " + jt.Message : ""));
+                    {
+                        string msg = jt.ClassName.Replace('/', '.') + (jt.Message != null ? ": " + jt.Message : "");
+                        System.Diagnostics.Debug.WriteLine(msg);
+                        Libraries.LogLine(msg);
                         return null;
+                    }
                     case "fillInStackTrace": return recv;
                 }
                 throw new MissingMethodException(jt.ClassName + "." + name + desc);

@@ -33,8 +33,16 @@ namespace MicroEmu.Interp
     public sealed class JPrintStream
     {
         // UWP has no System.Console; Debug output shows in the debugger and the Visual Studio output window.
-        public void Print(string s) { System.Diagnostics.Debug.Write(s); }
-        public void Println(string s) { System.Diagnostics.Debug.WriteLine(s); }
+        public void Print(string s)
+        {
+            System.Diagnostics.Debug.Write(s);
+            Libraries.Log(s ?? "null");
+        }
+        public void Println(string s)
+        {
+            System.Diagnostics.Debug.WriteLine(s);
+            Libraries.LogLine(s ?? "null");
+        }
     }
 
     // java.lang.Runtime: enough of the memory API for CLDC apps that check free memory at startup.
@@ -130,6 +138,7 @@ namespace MicroEmu.Interp
                 catch (Exception e)
                 {
                     System.Diagnostics.Debug.WriteLine("MIDlet thread stopped: " + e.Message);
+                    Libraries.LogLine("MIDlet thread stopped: " + e);
                 }
             });
         }
@@ -151,6 +160,17 @@ namespace MicroEmu.Interp
 
     internal static class Libraries
     {
+        internal static void Log(string s)
+        {
+            var sink = Vm.LogSink;
+            if (sink != null && s != null) sink(s);
+        }
+
+        internal static void LogLine(string s)
+        {
+            Log((s ?? "") + "\n");
+        }
+
         // Returned by TryGetStaticField when the owner/field is not handled here.
         internal static readonly object Unhandled = new object();
         internal static readonly JPrintStream StandardOut = new JPrintStream();

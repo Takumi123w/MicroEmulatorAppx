@@ -63,6 +63,7 @@ namespace MicroEmu.Interp
         // The most recently created VM. Library code that must call back into interpreted code
         // (String.valueOf on an object, for example) uses it; the runtime runs one VM at a time.
         public static Vm Current;
+        public static Action<string> LogSink;
 
         public Vm(ClassTable classes)
         {

@@ -22,10 +22,15 @@ namespace LumiaApp
 
         private byte[] _jarData;
         private JarInfo _jarInfo;
+        private readonly System.Text.StringBuilder _logBuilder = new System.Text.StringBuilder();
+        private readonly object _logLock = new object();
+        private bool _hasLogError;
 
         public MainPage()
         {
             this.InitializeComponent();
+            Vm.LogSink = msg => AppendLog(msg, false);
+            AppendLog("No jar loaded.\n", false);
             // The CLDC runtime written in Java (java.util, java.io, StringBuffer) ships as an embedded jar.
             JarClassLoader.RuntimeProvider = () => System.Reflection.IntrospectionExtensions
                 .GetTypeInfo(typeof(MainPage)).Assembly.GetManifestResourceStream("MicroEmu.rt.jar");
@@ -102,7 +107,7 @@ namespace LumiaApp
             catch (Exception ex)
             {
                 _tickTimer.Stop();
-                TxtJarInfo.Text += "\nThe MIDlet stopped: " + ex.Message;
+                AppendLog("\nThe MIDlet stopped: " + ex + "\n", true);
             }
         }
 
@@ -152,7 +157,7 @@ namespace LumiaApp
             }
             catch (Exception ex)
             {
-                TxtJarInfo.Text += "\nThe MIDlet stopped: " + ex.Message;
+                AppendLog("\nThe MIDlet stopped: " + ex + "\n", true);
             }
         }
 
@@ -195,12 +200,12 @@ namespace LumiaApp
                 }
                 _jarData = data;
                 _jarInfo = info;
-                TxtJarInfo.Text = info.Describe(file.Name);
+                AppendLog("\n" + info.Describe(file.Name) + "\n", false);
                 StartFirstMidlet();
             }
             catch (Exception ex)
             {
-                TxtJarInfo.Text = "Could not read the jar: " + ex.Message;
+                AppendLog("\nCould not read the jar: " + ex + "\n", true);
             }
         }
 
@@ -220,11 +225,11 @@ namespace LumiaApp
                 Javax.AppProperties = _jarInfo.Attributes;
                 Javax.StartMidlet(table, midletClass, resourceLoader);
                 RenderScreen();
-                TxtJarInfo.Text += "\nRunning " + midletName + ". Use the arrow keys, Enter and number keys.";
+                AppendLog("Running " + midletName + ". Use the arrow keys, Enter and number keys.\n", false);
             }
             catch (Exception ex)
             {
-                TxtJarInfo.Text += "\nThe MIDlet stopped: " + ex.Message;
+                AppendLog("\nThe MIDlet stopped: " + ex + "\n", true);
             }
         }
 
@@ -235,6 +240,7 @@ namespace LumiaApp
 
         private void Page_KeyDown(object sender, KeyRoutedEventArgs e)
         {
+            if (LogOverlay != null && LogOverlay.Visibility == Visibility.Visible) return;
             int code = MapKey(e.Key);
             if (code == 0) return;
             try
@@ -244,7 +250,7 @@ namespace LumiaApp
             }
             catch (Exception ex)
             {
-                TxtJarInfo.Text += "\nThe MIDlet stopped: " + ex.Message;
+                AppendLog("\nThe MIDlet stopped: " + ex + "\n", true);
             }
             e.Handled = true;
         }
@@ -260,7 +266,7 @@ namespace LumiaApp
             }
             catch (Exception ex)
             {
-                TxtJarInfo.Text += "\nThe MIDlet stopped: " + ex.Message;
+                AppendLog("\nThe MIDlet stopped: " + ex + "\n", true);
             }
         }
 
@@ -273,11 +279,81 @@ namespace LumiaApp
 
         private void Page_KeyUp(object sender, KeyRoutedEventArgs e)
         {
+            if (LogOverlay != null && LogOverlay.Visibility == Visibility.Visible) return;
             int code = MapKey(e.Key);
             if (code == 0) return;
             Javax.LcduiDisplay.KeyReleased(code);
             RenderScreen();
             e.Handled = true;
+        }
+
+        private void AppendLog(string text, bool isError)
+        {
+            if (string.IsNullOrEmpty(text)) return;
+            string snapshot;
+            lock (_logLock)
+            {
+                _logBuilder.Append(text);
+                if (_logBuilder.Length > 65536)
+                {
+                    _logBuilder.Remove(0, _logBuilder.Length - 32768);
+                }
+                if (isError) _hasLogError = true;
+                snapshot = _logBuilder.ToString();
+            }
+            var disp = this.Dispatcher;
+            if (disp == null) return;
+            if (disp.HasThreadAccess)
+            {
+                UpdateLogUi(snapshot);
+            }
+            else
+            {
+                var _ = disp.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, () => UpdateLogUi(snapshot));
+            }
+        }
+
+        private void UpdateLogUi(string snapshot)
+        {
+            if (LogOverlay != null && LogOverlay.Visibility == Visibility.Visible)
+            {
+                if (TxtFullLog != null) TxtFullLog.Text = snapshot;
+                _hasLogError = false;
+                if (BtnViewLog != null) BtnViewLog.Content = "Log";
+            }
+            else if (_hasLogError && BtnViewLog != null)
+            {
+                BtnViewLog.Content = "Log (!)";
+            }
+        }
+
+        private void BtnViewLog_Click(object sender, RoutedEventArgs e)
+        {
+            string snapshot;
+            lock (_logLock)
+            {
+                _hasLogError = false;
+                snapshot = _logBuilder.ToString();
+            }
+            if (TxtFullLog != null) TxtFullLog.Text = snapshot;
+            if (BtnViewLog != null) BtnViewLog.Content = "Log";
+            if (LogOverlay != null) LogOverlay.Visibility = Visibility.Visible;
+        }
+
+        private void BtnCloseLog_Click(object sender, RoutedEventArgs e)
+        {
+            if (LogOverlay != null) LogOverlay.Visibility = Visibility.Collapsed;
+        }
+
+        private void BtnClearLog_Click(object sender, RoutedEventArgs e)
+        {
+            lock (_logLock)
+            {
+                _logBuilder.Clear();
+                _hasLogError = false;
+            }
+            if (TxtFullLog != null) TxtFullLog.Text = "";
+            if (BtnViewLog != null) BtnViewLog.Content = "Log";
         }
     }
 }

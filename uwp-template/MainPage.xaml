@@ -6,15 +6,42 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d"
     Background="#111111">
-    <ScrollViewer>
-        <StackPanel Margin="12">
-            <TextBlock Text="MicroEmulator" FontSize="26" FontWeight="Bold" Foreground="#FFFFFF" Margin="0,0,0,8"/>
-            <Button x:Name="BtnOpenJar" Content="Open .jar" HorizontalAlignment="Stretch" Click="BtnOpenJar_Click"/>
-            <TextBlock x:Name="TxtJarInfo" Text="No jar loaded." TextWrapping="Wrap" Foreground="#DDDDDD" Margin="0,12,0,12"/>
-            <Image x:Name="ScreenImage" Width="240" Height="320" Stretch="Fill" HorizontalAlignment="Left"/>
-            <StackPanel x:Name="CommandButtonsPanel" Orientation="Horizontal" Margin="0,8,0,0"/>
-            <CheckBox x:Name="ChkKeypad" Content="Show keypad" IsChecked="True" Margin="0,12,0,0"/>
-            <StackPanel x:Name="KeypadPanel"/>
-        </StackPanel>
-    </ScrollViewer>
+    <Grid>
+        <ScrollViewer>
+            <StackPanel Margin="12">
+                <TextBlock Text="MicroEmulator" FontSize="26" FontWeight="Bold" Foreground="#FFFFFF" Margin="0,0,0,8"/>
+                <Grid Margin="0,0,0,10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <Button x:Name="BtnOpenJar" Grid.Column="0" Content="Open .jar" HorizontalAlignment="Stretch" Click="BtnOpenJar_Click"/>
+                    <Button x:Name="BtnViewLog" Grid.Column="1" Content="Log" Margin="8,0,0,0" Click="BtnViewLog_Click"/>
+                </Grid>
+                <Image x:Name="ScreenImage" Width="240" Height="320" Stretch="Fill" HorizontalAlignment="Left"/>
+                <StackPanel x:Name="CommandButtonsPanel" Orientation="Horizontal" Margin="0,8,0,0"/>
+                <CheckBox x:Name="ChkKeypad" Content="Show keypad" IsChecked="True" Margin="0,12,0,0"/>
+                <StackPanel x:Name="KeypadPanel"/>
+            </StackPanel>
+        </ScrollViewer>
+        <Grid x:Name="LogOverlay" Visibility="Collapsed" Background="#F0111111" Padding="12">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+            <Grid Grid.Row="0" Margin="0,0,0,8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0" Text="Full Log" FontSize="20" FontWeight="Bold" Foreground="#FFFFFF" VerticalAlignment="Center"/>
+                <Button Grid.Column="1" Content="Clear" Margin="0,0,8,0" Click="BtnClearLog_Click"/>
+                <Button Grid.Column="2" Content="Close" Click="BtnCloseLog_Click"/>
+            </Grid>
+            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                <TextBox x:Name="TxtFullLog" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" FontFamily="Consolas" FontSize="12" Foreground="#DDDDDD" Background="#1A1A1A" BorderThickness="0"/>
+            </ScrollViewer>
+        </Grid>
+    </Grid>
 </Page>
