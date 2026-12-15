@@ -176,11 +176,15 @@ public static class M3gTest
         vb.Positions = pos;
         vb.DefaultColor = unchecked((int)0xFFFF0000); // red
         var ib = new M3gTriangleStripArray(0, new int[] { 3 });
-        var app = new M3gAppearance();
+        var app = new M3gAppearance { UserId = 777 };
         var pm = new M3gPolygonMode { Culling = M3g.POLY_CULL_NONE };
         app.PolygonMode = pm;
         var mesh = new M3gMesh { Vertices = vb, Submeshes = new M3gIndexBuffer[] { ib }, Appearances = new M3gAppearance[] { app } };
         loadedWorld.AddChild(mesh);
+        Check("World.find(777) finds Mesh Appearance", ReferenceEquals(loadedWorld.Find(777), app));
+        var dupMesh = (M3gMesh)mesh.Duplicate();
+        dupMesh.PostRotate(90f, 0f, 1f, 0f);
+        Check("Duplicate mesh has independent OrientMat", !ReferenceEquals(dupMesh.OrientMat, mesh.OrientMat) && mesh.OrientMat[0] == 1f);
 
         M3g.InvokeVirtual(null, g3d, "bindTarget", "(Ljava/lang/Object;)V", new object[] { jg });
         M3g.InvokeVirtual(null, g3d, "setViewport", "(IIII)V", new object[] { 0, 0, 64, 64 });

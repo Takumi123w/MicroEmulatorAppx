@@ -17,7 +17,7 @@ namespace MicroEmu.Interp
     {
         public int UserId;
         public object UserObject;
-        public readonly List<M3gAnimationTrack> AnimationTracks = new List<M3gAnimationTrack>();
+        public List<M3gAnimationTrack> AnimationTracks = new List<M3gAnimationTrack>();
 
         public M3gObject3D(string className) : base(className) { }
 
@@ -44,18 +44,37 @@ namespace MicroEmu.Interp
         public virtual M3gObject3D Find(int userId)
         {
             if (UserId == userId) return this;
+            for (int i = 0; i < AnimationTracks.Count; i++)
+            {
+                var r = AnimationTracks[i] != null ? AnimationTracks[i].Find(userId) : null;
+                if (r != null) return r;
+            }
             return null;
         }
 
         public virtual M3gObject3D Duplicate()
         {
             var copy = (M3gObject3D)MemberwiseClone();
+            copy.AnimationTracks = new List<M3gAnimationTrack>(AnimationTracks);
             return copy;
         }
 
-        public virtual int GetReferences(object[] refs)
+        protected virtual void CollectRefs(List<M3gObject3D> list)
         {
-            return 0;
+            for (int i = 0; i < AnimationTracks.Count; i++)
+                if (AnimationTracks[i] != null) list.Add(AnimationTracks[i]);
+        }
+
+        public int GetReferences(object[] refs)
+        {
+            var list = new List<M3gObject3D>();
+            CollectRefs(list);
+            if (refs != null)
+            {
+                int n = Math.Min(refs.Length, list.Count);
+                for (int i = 0; i < n; i++) refs[i] = list[i];
+            }
+            return list.Count;
         }
     }
 
@@ -308,8 +327,41 @@ namespace MicroEmu.Interp
             float ry = OrientMat[2] - OrientMat[8];
             float rz = OrientMat[4] - OrientMat[1];
             float len = (float)Math.Sqrt(rx * rx + ry * ry + rz * rz);
-            if (len < 1e-6f) { angleAxis[0] = 0; angleAxis[1] = 0; angleAxis[2] = 0; angleAxis[3] = 1; }
+            if (len < 1e-5f)
+            {
+                if (trace < 0f)
+                {
+                    float xx = (OrientMat[0] + 1f) * 0.5f;
+                    float yy = (OrientMat[5] + 1f) * 0.5f;
+                    float zz = (OrientMat[10] + 1f) * 0.5f;
+                    if (xx >= yy && xx >= zz)
+                    {
+                        float x = (float)Math.Sqrt(Math.Max(0f, xx));
+                        angleAxis[0] = 180f; angleAxis[1] = x; angleAxis[2] = x > 1e-6f ? OrientMat[1] / (2f * x) : 0f; angleAxis[3] = x > 1e-6f ? OrientMat[2] / (2f * x) : 0f;
+                    }
+                    else if (yy >= zz)
+                    {
+                        float y = (float)Math.Sqrt(Math.Max(0f, yy));
+                        angleAxis[0] = 180f; angleAxis[1] = y > 1e-6f ? OrientMat[1] / (2f * y) : 0f; angleAxis[2] = y; angleAxis[3] = y > 1e-6f ? OrientMat[6] / (2f * y) : 0f;
+                    }
+                    else
+                    {
+                        float z = (float)Math.Sqrt(Math.Max(0f, zz));
+                        angleAxis[0] = 180f; angleAxis[1] = z > 1e-6f ? OrientMat[2] / (2f * z) : 0f; angleAxis[2] = z > 1e-6f ? OrientMat[6] / (2f * z) : 0f; angleAxis[3] = z;
+                    }
+                    return;
+                }
+                angleAxis[0] = 0; angleAxis[1] = 0; angleAxis[2] = 0; angleAxis[3] = 1;
+            }
             else { angleAxis[0] = angle; angleAxis[1] = rx / len; angleAxis[2] = ry / len; angleAxis[3] = rz / len; }
+        }
+
+        public override M3gObject3D Duplicate()
+        {
+            var copy = (M3gTransformable)base.Duplicate();
+            copy.OrientMat = (float[])OrientMat.Clone();
+            copy.ExtraTransform = ExtraTransform != null ? new M3gTransform(ExtraTransform) : null;
+            return copy;
         }
 
         public void GetCompositeTransform(M3gTransform dst)
@@ -402,7 +454,7 @@ namespace MicroEmu.Interp
 
     public class M3gGroup : M3gNode
     {
-        public readonly List<M3gNode> Children = new List<M3gNode>();
+        public List<M3gNode> Children = new List<M3gNode>();
 
         public M3gGroup(string className = "javax/microedition/m3g/Group") : base(className) { }
 
@@ -430,13 +482,35 @@ namespace MicroEmu.Interp
 
         public override M3gObject3D Find(int userId)
         {
-            if (UserId == userId) return this;
+            var r = base.Find(userId);
+            if (r != null) return r;
             for (int i = 0; i < Children.Count; i++)
             {
-                var r = Children[i].Find(userId);
+                r = Children[i].Find(userId);
                 if (r != null) return r;
             }
             return null;
+        }
+
+        public override M3gObject3D Duplicate()
+        {
+            var copy = (M3gGroup)base.Duplicate();
+            copy.Parent = null;
+            copy.Children = new List<M3gNode>(Children.Count);
+            for (int i = 0; i < Children.Count; i++)
+            {
+                var cc = (M3gNode)Children[i].Duplicate();
+                cc.Parent = copy;
+                copy.Children.Add(cc);
+            }
+            return copy;
+        }
+
+        protected override void CollectRefs(List<M3gObject3D> list)
+        {
+            base.CollectRefs(list);
+            for (int i = 0; i < Children.Count; i++)
+                if (Children[i] != null) list.Add(Children[i]);
         }
     }
 
@@ -446,6 +520,22 @@ namespace MicroEmu.Interp
         public M3gBackground Background;
 
         public M3gWorld() : base("javax/microedition/m3g/World") { }
+
+        public override M3gObject3D Find(int userId)
+        {
+            var r = base.Find(userId);
+            if (r != null) return r;
+            if (ActiveCamera != null) { r = ActiveCamera.Find(userId); if (r != null) return r; }
+            if (Background != null) { r = Background.Find(userId); if (r != null) return r; }
+            return null;
+        }
+
+        protected override void CollectRefs(List<M3gObject3D> list)
+        {
+            base.CollectRefs(list);
+            if (ActiveCamera != null) list.Add(ActiveCamera);
+            if (Background != null) list.Add(Background);
+        }
     }
 
     public sealed class M3gCamera : M3gNode
@@ -544,6 +634,19 @@ namespace MicroEmu.Interp
         public int CropX, CropY, CropW, CropH;
 
         public M3gBackground() : base("javax/microedition/m3g/Background") { }
+
+        public override M3gObject3D Find(int userId)
+        {
+            var r = base.Find(userId);
+            if (r != null) return r;
+            return Image != null ? Image.Find(userId) : null;
+        }
+
+        protected override void CollectRefs(List<M3gObject3D> list)
+        {
+            base.CollectRefs(list);
+            if (Image != null) list.Add(Image);
+        }
 
         protected override void ApplyAnimatedProperty(int prop, float[] val, float weight)
         {
@@ -663,6 +766,19 @@ namespace MicroEmu.Interp
         public int BlendColor = 0;
 
         public M3gTexture2D(M3gImage2D image = null) : base("javax/microedition/m3g/Texture2D") { Image = image; }
+
+        public override M3gObject3D Find(int userId)
+        {
+            var r = base.Find(userId);
+            if (r != null) return r;
+            return Image != null ? Image.Find(userId) : null;
+        }
+
+        protected override void CollectRefs(List<M3gObject3D> list)
+        {
+            base.CollectRefs(list);
+            if (Image != null) list.Add(Image);
+        }
     }
 
     public sealed class M3gMaterial : M3gObject3D
@@ -718,9 +834,39 @@ namespace MicroEmu.Interp
         public M3gCompositingMode CompositingMode;
         public M3gMaterial Material;
         public M3gFog Fog;
-        public readonly M3gTexture2D[] Textures = new M3gTexture2D[4];
+        public M3gTexture2D[] Textures = new M3gTexture2D[4];
 
         public M3gAppearance() : base("javax/microedition/m3g/Appearance") { }
+
+        public override M3gObject3D Find(int userId)
+        {
+            var r = base.Find(userId);
+            if (r != null) return r;
+            if (PolygonMode != null) { r = PolygonMode.Find(userId); if (r != null) return r; }
+            if (CompositingMode != null) { r = CompositingMode.Find(userId); if (r != null) return r; }
+            if (Material != null) { r = Material.Find(userId); if (r != null) return r; }
+            if (Fog != null) { r = Fog.Find(userId); if (r != null) return r; }
+            for (int i = 0; i < Textures.Length; i++)
+                if (Textures[i] != null) { r = Textures[i].Find(userId); if (r != null) return r; }
+            return null;
+        }
+
+        public override M3gObject3D Duplicate()
+        {
+            var copy = (M3gAppearance)base.Duplicate();
+            copy.Textures = (M3gTexture2D[])Textures.Clone();
+            return copy;
+        }
+
+        protected override void CollectRefs(List<M3gObject3D> list)
+        {
+            base.CollectRefs(list);
+            if (PolygonMode != null) list.Add(PolygonMode);
+            if (CompositingMode != null) list.Add(CompositingMode);
+            if (Material != null) list.Add(Material);
+            if (Fog != null) list.Add(Fog);
+            for (int i = 0; i < Textures.Length; i++) if (Textures[i] != null) list.Add(Textures[i]);
+        }
     }
 
     public sealed class M3gVertexArray : M3gObject3D
@@ -792,6 +938,27 @@ namespace MicroEmu.Interp
                 return 0;
             }
         }
+
+        public override M3gObject3D Find(int userId)
+        {
+            var r = base.Find(userId);
+            if (r != null) return r;
+            if (Positions != null) { r = Positions.Find(userId); if (r != null) return r; }
+            if (Normals != null) { r = Normals.Find(userId); if (r != null) return r; }
+            if (Colors != null) { r = Colors.Find(userId); if (r != null) return r; }
+            for (int i = 0; i < TexCoords.Length; i++)
+                if (TexCoords[i] != null) { r = TexCoords[i].Find(userId); if (r != null) return r; }
+            return null;
+        }
+
+        protected override void CollectRefs(List<M3gObject3D> list)
+        {
+            base.CollectRefs(list);
+            if (Positions != null) list.Add(Positions);
+            if (Normals != null) list.Add(Normals);
+            if (Colors != null) list.Add(Colors);
+            for (int i = 0; i < TexCoords.Length; i++) if (TexCoords[i] != null) list.Add(TexCoords[i]);
+        }
     }
 
     public class M3gIndexBuffer : M3gObject3D
@@ -829,6 +996,35 @@ namespace MicroEmu.Interp
         public M3gAppearance[] Appearances = new M3gAppearance[0];
 
         public M3gMesh(string className = "javax/microedition/m3g/Mesh") : base(className) { }
+
+        public override M3gObject3D Find(int userId)
+        {
+            var r = base.Find(userId);
+            if (r != null) return r;
+            if (Vertices != null) { r = Vertices.Find(userId); if (r != null) return r; }
+            for (int i = 0; i < Submeshes.Length; i++)
+                if (Submeshes[i] != null) { r = Submeshes[i].Find(userId); if (r != null) return r; }
+            for (int i = 0; i < Appearances.Length; i++)
+                if (Appearances[i] != null) { r = Appearances[i].Find(userId); if (r != null) return r; }
+            return null;
+        }
+
+        public override M3gObject3D Duplicate()
+        {
+            var copy = (M3gMesh)base.Duplicate();
+            copy.Parent = null;
+            copy.Submeshes = (M3gIndexBuffer[])Submeshes.Clone();
+            copy.Appearances = (M3gAppearance[])Appearances.Clone();
+            return copy;
+        }
+
+        protected override void CollectRefs(List<M3gObject3D> list)
+        {
+            base.CollectRefs(list);
+            if (Vertices != null) list.Add(Vertices);
+            for (int i = 0; i < Submeshes.Length; i++) if (Submeshes[i] != null) list.Add(Submeshes[i]);
+            for (int i = 0; i < Appearances.Length; i++) if (Appearances[i] != null) list.Add(Appearances[i]);
+        }
     }
 
     public sealed class M3gSkinnedMesh : M3gMesh
@@ -862,6 +1058,22 @@ namespace MicroEmu.Interp
         public int CropX, CropY, CropW, CropH;
 
         public M3gSprite3D() : base("javax/microedition/m3g/Sprite3D") { }
+
+        public override M3gObject3D Find(int userId)
+        {
+            var r = base.Find(userId);
+            if (r != null) return r;
+            if (Image != null) { r = Image.Find(userId); if (r != null) return r; }
+            if (Appearance != null) { r = Appearance.Find(userId); if (r != null) return r; }
+            return null;
+        }
+
+        protected override void CollectRefs(List<M3gObject3D> list)
+        {
+            base.CollectRefs(list);
+            if (Image != null) list.Add(Image);
+            if (Appearance != null) list.Add(Appearance);
+        }
     }
 
     public sealed class M3gAnimationController : M3gObject3D
@@ -958,6 +1170,21 @@ namespace MicroEmu.Interp
             }
             float alpha = (t - Times[k0]) / (Times[k1] - Times[k0]);
             int o0 = k0 * ComponentCount, o1 = k1 * ComponentCount;
+            if ((Interpolation == M3g.KF_SLERP || Interpolation == M3g.KF_SQUAD) && ComponentCount == 4)
+            {
+                float x0 = Values[o0], y0 = Values[o0 + 1], z0 = Values[o0 + 2], w0 = Values[o0 + 3];
+                float x1 = Values[o1], y1 = Values[o1 + 1], z1 = Values[o1 + 2], w1 = Values[o1 + 3];
+                float dot = x0 * x1 + y0 * y1 + z0 * z1 + w0 * w1;
+                if (dot < 0f) { x1 = -x1; y1 = -y1; z1 = -z1; w1 = -w1; }
+                float rx = x0 + (x1 - x0) * alpha;
+                float ry = y0 + (y1 - y0) * alpha;
+                float rz = z0 + (z1 - z0) * alpha;
+                float rw = w0 + (w1 - w0) * alpha;
+                float len = (float)Math.Sqrt(rx * rx + ry * ry + rz * rz + rw * rw);
+                if (len > 1e-6f) { rx /= len; ry /= len; rz /= len; rw /= len; }
+                res[0] = rx; res[1] = ry; res[2] = rz; res[3] = rw;
+                return res;
+            }
             for (int c = 0; c < ComponentCount; c++)
                 res[c] = Values[o0 + c] + (Values[o1 + c] - Values[o0 + c]) * alpha;
             return res;
@@ -973,6 +1200,22 @@ namespace MicroEmu.Interp
         public M3gAnimationTrack(M3gKeyframeSequence seq, int prop) : base("javax/microedition/m3g/AnimationTrack")
         {
             Sequence = seq; TargetProperty = prop;
+        }
+
+        public override M3gObject3D Find(int userId)
+        {
+            var r = base.Find(userId);
+            if (r != null) return r;
+            if (Sequence != null) { r = Sequence.Find(userId); if (r != null) return r; }
+            if (Controller != null) { r = Controller.Find(userId); if (r != null) return r; }
+            return null;
+        }
+
+        protected override void CollectRefs(List<M3gObject3D> list)
+        {
+            base.CollectRefs(list);
+            if (Sequence != null) list.Add(Sequence);
+            if (Controller != null) list.Add(Controller);
         }
     }
 
