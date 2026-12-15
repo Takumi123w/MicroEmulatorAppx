@@ -188,6 +188,28 @@ namespace MicroEmu.Lcdui
             return true;
         }
 
+        // Applies text from a host soft keyboard, filtering disallowed characters and clamping to MaxSize.
+        // Returns true when the text changed.
+        public bool ApplyHostText(string raw, int caretPos)
+        {
+            if ((Constraints & UNEDITABLE) != 0) return false;
+            var sb = new System.Text.StringBuilder();
+            if (raw != null)
+            {
+                foreach (char c in raw)
+                {
+                    if (Allowed(c) && sb.Length < MaxSize) sb.Append(c);
+                }
+            }
+            string filtered = sb.ToString();
+            int clampedCaret = Math.Max(0, Math.Min(filtered.Length, caretPos));
+            bool textChanged = !string.Equals(Text, filtered, StringComparison.Ordinal);
+            Text = filtered;
+            Caret = clampedCaret;
+            ResetTap();
+            return textChanged;
+        }
+
         // Shown text: asterisks for PASSWORD.
         public string Display
         {

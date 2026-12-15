@@ -182,6 +182,33 @@ namespace MicroEmu.Lcdui
             if (!focused) _popupOpen = false;
         }
 
+        internal override void HandleTap(int localX, int localBodyY, int width)
+        {
+            if (_elements.Count == 0) return;
+            if (_type == POPUP && !_popupOpen)
+            {
+                _popupOpen = true;
+                Changed();
+                return;
+            }
+            int rowTop = 0;
+            for (int i = 0; i < _elements.Count; i++)
+            {
+                int rh = RowHeight(_elements[i]);
+                if (localBodyY >= rowTop && localBodyY < rowTop + rh)
+                {
+                    _focus = i;
+                    if (_type == MULTIPLE) _elements[i].Selected = !_elements[i].Selected;
+                    else SetSelectedIndex(i, true);
+                    if (_type == POPUP) _popupOpen = false;
+                    NotifyStateChanged();
+                    Changed();
+                    return;
+                }
+                rowTop += rh;
+            }
+        }
+
         internal override bool HandleKey(int keyCode)
         {
             int ga = GameAction.FromKeyCode(keyCode);

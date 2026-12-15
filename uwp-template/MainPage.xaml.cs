@@ -61,6 +61,8 @@ namespace LumiaApp
         private Displayable _lastCmdDisplayable;
         private string _lastCmdSig;
         private volatile bool _logOverlayOpen;
+        private object _activeTextInput;
+        private bool _syncingHiddenInput;
 
         public MainPage()
         {
@@ -192,6 +194,8 @@ namespace LumiaApp
             _bitmap = new WriteableBitmap(MicroEmu.Lcdui.Displayable.ScreenWidth, MicroEmu.Lcdui.Displayable.ScreenHeight);
             ScreenImage.Source = _bitmap;
             Javax.LcduiDisplay.FrameReady += CopyFrameToBitmap;
+            Javax.LcduiDisplay.TextInputRequested += OnTextInputRequested;
+            Javax.LcduiDisplay.TextInputDismissed += OnTextInputDismissed;
             Javax.LcduiDisplay.SetCurrent(new MicroEmu.Lcdui.DemoScreen());
             RenderScreen();
 
@@ -376,6 +380,7 @@ namespace LumiaApp
 
         private void BtnBackToStart_Click(object sender, RoutedEventArgs e)
         {
+            HideTextInput();
             if (_tickTimer != null && _tickTimer.IsEnabled) _tickTimer.Stop();
             if (_mediaSink != null) _mediaSink.StopAll();
             Vm.MonitorDepth = 0;
@@ -1076,6 +1081,7 @@ namespace LumiaApp
             if (LogOverlay != null && LogOverlay.Visibility == Visibility.Visible) return;
             if (JarSettingsOverlay != null && JarSettingsOverlay.Visibility == Visibility.Visible) return;
             if (EmulatorPanel == null || EmulatorPanel.Visibility != Visibility.Visible) return;
+            if (HiddenInputBox != null && FocusManager.GetFocusedElement() == HiddenInputBox) return;
             int code = MapKey(e.Key);
             if (code == 0) return;
             try
@@ -1097,11 +1103,199 @@ namespace LumiaApp
             {
                 if (down) Javax.LcduiDisplay.KeyPressed(code);
                 else Javax.LcduiDisplay.KeyReleased(code);
+                if (down && _activeTextInput != null) SyncHiddenInputFromTarget();
                 RenderScreen();
             }
             catch (Exception ex)
             {
                 AppendLog("\nThe MIDlet stopped: " + ex + "\n", true);
+            }
+        }
+
+        private void OnTextInputRequested(object target)
+        {
+            if (target == null) return;
+            var disp = this.Dispatcher;
+            if (disp != null && !disp.HasThreadAccess)
+            {
+                var _ = disp.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, () => ShowTextInputFor(target));
+                return;
+            }
+            ShowTextInputFor(target);
+        }
+
+        private void OnTextInputDismissed()
+        {
+            var disp = this.Dispatcher;
+            if (disp != null && !disp.HasThreadAccess)
+            {
+                var _ = disp.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, HideTextInput);
+                return;
+            }
+            HideTextInput();
+        }
+
+        private static InputScope BuildInputScope(int constraints)
+        {
+            var scope = new InputScope();
+            var name = new InputScopeName();
+            switch (constraints & MicroEmu.Lcdui.TextField.CONSTRAINT_MASK)
+            {
+                case MicroEmu.Lcdui.TextField.NUMERIC:
+                case MicroEmu.Lcdui.TextField.DECIMAL:
+                    name.NameValue = InputScopeNameValue.Number;
+                    break;
+                case MicroEmu.Lcdui.TextField.PHONENUMBER:
+                    name.NameValue = InputScopeNameValue.TelephoneNumber;
+                    break;
+                case MicroEmu.Lcdui.TextField.EMAILADDR:
+                    name.NameValue = InputScopeNameValue.EmailSmtpAddress;
+                    break;
+                case MicroEmu.Lcdui.TextField.URL:
+                    name.NameValue = InputScopeNameValue.Url;
+                    break;
+                default:
+                    name.NameValue = InputScopeNameValue.Default;
+                    break;
+            }
+            scope.Names.Add(name);
+            return scope;
+        }
+
+        private void SyncHiddenInputFromTarget()
+        {
+            if (HiddenInputBox == null || _activeTextInput == null) return;
+            string text = "";
+            int caret = 0;
+            int maxSize = 0;
+            int constraints = 0;
+            bool acceptsReturn = false;
+
+            var tf = _activeTextInput as MicroEmu.Lcdui.TextField;
+            if (tf != null)
+            {
+                text = tf.GetString() ?? "";
+                caret = tf.GetCaretPosition();
+                maxSize = tf.GetMaxSize();
+                constraints = tf.GetConstraints();
+            }
+            else
+            {
+                var tb = _activeTextInput as MicroEmu.Lcdui.TextBox;
+                if (tb == null) return;
+                text = tb.GetString() ?? "";
+                caret = tb.GetCaretPosition();
+                maxSize = tb.GetMaxSize();
+                constraints = tb.GetConstraints();
+                acceptsReturn = true;
+            }
+
+            _syncingHiddenInput = true;
+            try
+            {
+                HiddenInputBox.MaxLength = maxSize > 0 ? maxSize : 0;
+                HiddenInputBox.AcceptsReturn = acceptsReturn;
+                HiddenInputBox.InputScope = BuildInputScope(constraints);
+                HiddenInputBox.Text = text;
+                int clamped = Math.Max(0, Math.Min(text.Length, caret));
+                HiddenInputBox.SelectionStart = clamped;
+                HiddenInputBox.SelectionLength = 0;
+            }
+            finally
+            {
+                _syncingHiddenInput = false;
+            }
+        }
+
+        private void ShowTextInputFor(object target)
+        {
+            if (HiddenInputBox == null) return;
+            _activeTextInput = target;
+            SyncHiddenInputFromTarget();
+            HiddenInputBox.Focus(FocusState.Programmatic);
+            try
+            {
+                Windows.UI.ViewManagement.InputPane.GetForCurrentView().TryShow();
+            }
+            catch { }
+        }
+
+        private void HideTextInput()
+        {
+            _activeTextInput = null;
+            try
+            {
+                Windows.UI.ViewManagement.InputPane.GetForCurrentView().TryHide();
+            }
+            catch { }
+            if (HiddenInputBox != null && FocusManager.GetFocusedElement() == HiddenInputBox)
+            {
+                HiddenInputBox.IsEnabled = false;
+                HiddenInputBox.IsEnabled = true;
+            }
+        }
+
+        private void HiddenInputBox_TextChanged(object sender, TextChangedEventArgs e)
+        {
+            if (_syncingHiddenInput || _activeTextInput == null || HiddenInputBox == null) return;
+            string raw = HiddenInputBox.Text ?? "";
+            int caret = HiddenInputBox.SelectionStart;
+
+            string sanitized = raw;
+            int newCaret = caret;
+            var tf = _activeTextInput as MicroEmu.Lcdui.TextField;
+            if (tf != null)
+            {
+                tf.ApplyHostText(raw, caret);
+                sanitized = tf.GetString() ?? "";
+                newCaret = tf.GetCaretPosition();
+            }
+            else
+            {
+                var tb = _activeTextInput as MicroEmu.Lcdui.TextBox;
+                if (tb == null) return;
+                tb.ApplyHostText(raw, caret);
+                sanitized = tb.GetString() ?? "";
+                newCaret = tb.GetCaretPosition();
+            }
+
+            if (!string.Equals(sanitized, raw, StringComparison.Ordinal))
+            {
+                _syncingHiddenInput = true;
+                try
+                {
+                    HiddenInputBox.Text = sanitized;
+                    HiddenInputBox.SelectionStart = Math.Max(0, Math.Min(sanitized.Length, newCaret));
+                }
+                finally
+                {
+                    _syncingHiddenInput = false;
+                }
+            }
+            RenderScreen();
+        }
+
+        private void HiddenInputBox_KeyDown(object sender, KeyRoutedEventArgs e)
+        {
+            if (e.Key == VirtualKey.Escape)
+            {
+                e.Handled = true;
+                HideTextInput();
+                return;
+            }
+            if (e.Key == VirtualKey.Enter && _activeTextInput is MicroEmu.Lcdui.TextField)
+            {
+                e.Handled = true;
+                HideTextInput();
+            }
+        }
+
+        private void HiddenInputBox_LostFocus(object sender, RoutedEventArgs e)
+        {
+            // Keep _activeTextInput null when focus leaves the hidden box unless re-requested.
+            if (!_syncingHiddenInput)
+            {
+                _activeTextInput = null;
             }
         }
 
@@ -1221,6 +1415,7 @@ namespace LumiaApp
             if (LogOverlay != null && LogOverlay.Visibility == Visibility.Visible) return;
             if (JarSettingsOverlay != null && JarSettingsOverlay.Visibility == Visibility.Visible) return;
             if (EmulatorPanel == null || EmulatorPanel.Visibility != Visibility.Visible) return;
+            if (HiddenInputBox != null && FocusManager.GetFocusedElement() == HiddenInputBox) return;
             int code = MapKey(e.Key);
             if (code == 0) return;
             Javax.LcduiDisplay.KeyReleased(code);
@@ -1278,6 +1473,7 @@ namespace LumiaApp
 
         private void BtnViewLog_Click(object sender, RoutedEventArgs e)
         {
+            HideTextInput();
             string snapshot;
             lock (_logLock)
             {

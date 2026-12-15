@@ -43,12 +43,23 @@
                 <Button x:Name="BtnViewLog" Grid.Column="3" Content="Log" MinWidth="0" Padding="10,6" Click="BtnViewLog_Click"/>
             </Grid>
             <Border Grid.Row="1" Background="#000000" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
-                <Image x:Name="ScreenImage" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"
-                       PointerPressed="ScreenImage_PointerPressed"
-                       PointerMoved="ScreenImage_PointerMoved"
-                       PointerReleased="ScreenImage_PointerReleased"
-                       PointerCanceled="ScreenImage_PointerCanceled"
-                       PointerCaptureLost="ScreenImage_PointerCaptureLost"/>
+                <Grid>
+                    <TextBox x:Name="HiddenInputBox"
+                             Width="1" Height="1"
+                             Opacity="0"
+                             IsTabStop="False"
+                             IsHitTestVisible="False"
+                             HorizontalAlignment="Left" VerticalAlignment="Top"
+                             TextChanged="HiddenInputBox_TextChanged"
+                             KeyDown="HiddenInputBox_KeyDown"
+                             LostFocus="HiddenInputBox_LostFocus"/>
+                    <Image x:Name="ScreenImage" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"
+                           PointerPressed="ScreenImage_PointerPressed"
+                           PointerMoved="ScreenImage_PointerMoved"
+                           PointerReleased="ScreenImage_PointerReleased"
+                           PointerCanceled="ScreenImage_PointerCanceled"
+                           PointerCaptureLost="ScreenImage_PointerCaptureLost"/>
+                </Grid>
             </Border>
             <StackPanel x:Name="CommandButtonsPanel" Grid.Row="2" Orientation="Horizontal" Margin="0,4,0,0"/>
             <Grid x:Name="KeypadPanel" Grid.Row="3" HorizontalAlignment="Stretch"/>

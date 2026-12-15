@@ -110,6 +110,11 @@ namespace MicroEmu.Lcdui
             return true;
         }
 
+        protected internal override void OnPointerReleased(int x, int y)
+        {
+            if (_timeout == FOREVER) Dismiss();
+        }
+
         private void Dismiss()
         {
             if (Next != null && CurrentDisplay != null) CurrentDisplay.SetCurrent(Next);

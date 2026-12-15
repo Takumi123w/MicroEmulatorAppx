@@ -61,6 +61,10 @@ namespace MicroEmu.Lcdui
             return true;
         }
 
+        internal void DispatchPointerPressed(int x, int y) { PointerPressed(x, y); }
+        internal void DispatchPointerDragged(int x, int y) { PointerDragged(x, y); }
+        internal void DispatchPointerReleased(int x, int y) { PointerReleased(x, y); }
+
         internal override int BodyHeight(int width)
         {
             int pref = GetPrefContentHeight(width);

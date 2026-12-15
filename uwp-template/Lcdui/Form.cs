@@ -13,6 +13,14 @@ namespace MicroEmu.Lcdui
         private int _scroll;
         private int _focus = -1;
         private ItemStateListener _itemStateListener;
+        private int _pointerDownX;
+        private int _pointerDownY;
+        private int _dragStartScroll;
+        private bool _dragging;
+        private Item _pointerItem;
+        private int _pointerItemX;
+        private int _pointerItemY;
+        private int _pointerItemW;
 
         private struct Placed
         {
@@ -288,10 +296,106 @@ namespace MicroEmu.Lcdui
             if (listener != null) listener.CommandAction(c, item);
         }
 
+        protected internal override void OnPointerPressed(int x, int y)
+        {
+            _pointerDownX = x;
+            _pointerDownY = y;
+            _dragStartScroll = _scroll;
+            _dragging = false;
+            _pointerItem = null;
+
+            int contentY = y + _scroll;
+            foreach (Placed p in Layout())
+            {
+                if (x >= p.X && x < p.X + p.W && contentY >= p.Y && contentY < p.Y + p.H)
+                {
+                    _pointerItem = p.Item;
+                    _pointerItemX = p.X;
+                    _pointerItemY = p.Y;
+                    _pointerItemW = p.W;
+                    var ci = p.Item as CustomItem;
+                    if (ci != null && contentY >= p.Y + p.Item.LabelHeight)
+                        ci.DispatchPointerPressed(x - p.X, contentY - (p.Y + p.Item.LabelHeight));
+                    break;
+                }
+            }
+        }
+
+        protected internal override void OnPointerDragged(int x, int y)
+        {
+            var ci = _pointerItem as CustomItem;
+            if (ci != null)
+            {
+                ci.DispatchPointerDragged(x - _pointerItemX, (y + _scroll) - (_pointerItemY + _pointerItem.LabelHeight));
+                return;
+            }
+            var gauge = _pointerItem as Gauge;
+            if (gauge != null && gauge.Interactive && Math.Abs(x - _pointerDownX) > Math.Abs(y - _pointerDownY) && Math.Abs(x - _pointerDownX) > 4)
+            {
+                _dragging = true;
+                gauge.HandleTap(x - _pointerItemX, 0, _pointerItemW);
+                return;
+            }
+            if (!_dragging && Math.Abs(y - _pointerDownY) > 4) _dragging = true;
+            if (_dragging)
+            {
+                _scroll = _dragStartScroll - (y - _pointerDownY);
+                ClampScroll(Layout());
+                Repaint();
+            }
+        }
+
+        protected internal override void OnPointerReleased(int x, int y)
+        {
+            var ci = _pointerItem as CustomItem;
+            if (ci != null)
+            {
+                ci.DispatchPointerReleased(x - _pointerItemX, (y + _scroll) - (_pointerItemY + _pointerItem.LabelHeight));
+                _pointerItem = null;
+                return;
+            }
+            if (_dragging)
+            {
+                _dragging = false;
+                _pointerItem = null;
+                return;
+            }
+            _pointerItem = null;
+
+            System.Collections.Generic.List<Placed> placed = Layout();
+            int contentY = y + _scroll;
+            foreach (Placed p in placed)
+            {
+                if (x < p.X || x >= p.X + p.W || contentY < p.Y || contentY >= p.Y + p.H) continue;
+                int localX = x - p.X;
+                int localBodyY = contentY - (p.Y + p.Item.LabelHeight);
+                if (p.Item.Interactive)
+                {
+                    int idx = _items.IndexOf(p.Item);
+                    if (idx >= 0) SetFocusIndex(idx);
+                    p.Item.HandleTap(localX, localBodyY, p.W);
+                    var tf = p.Item as TextField;
+                    if (tf != null && tf.IsEditable) RequestTextInput(tf);
+                    else DismissTextInput();
+                    if (p.Item.DefaultCommand != null && !(p.Item is TextField) && !(p.Item is ChoiceGroup) && !(p.Item is Gauge) && !(p.Item is DateField))
+                        DispatchItemCommand(p.Item, p.Item.DefaultCommand);
+                    EnsureFocusVisible(placed);
+                    Repaint();
+                }
+                else
+                {
+                    DismissTextInput();
+                    if (p.Item.DefaultCommand != null)
+                        DispatchItemCommand(p.Item, p.Item.DefaultCommand);
+                }
+                return;
+            }
+            DismissTextInput();
+        }
+
         protected internal override void Paint(Graphics g)
         {
             System.Collections.Generic.List<Placed> placed = Layout();
-            EnsureFocusVisible(placed);
             ClampScroll(placed);
             foreach (Placed p in placed)
             {

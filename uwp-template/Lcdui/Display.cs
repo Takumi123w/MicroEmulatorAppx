@@ -23,6 +23,24 @@ namespace MicroEmu.Lcdui
         // Raised on the thread that calls Render() when a new frame is ready.
         public event Action FrameReady;
 
+        // Raised when a non-Canvas text input (TextField or TextBox) is tapped/activated.
+        public event Action<object> TextInputRequested;
+
+        // Raised when text input should be dismissed (e.g. screen changed or non-text area tapped).
+        public event Action TextInputDismissed;
+
+        internal void NotifyTextInputRequested(object target)
+        {
+            var handler = TextInputRequested;
+            if (handler != null) handler(target);
+        }
+
+        internal void NotifyTextInputDismissed()
+        {
+            var handler = TextInputDismissed;
+            if (handler != null) handler();
+        }
+
         public Display()
         {
             Frame = new int[Displayable.ScreenWidth * Displayable.ScreenHeight];
@@ -43,6 +61,7 @@ namespace MicroEmu.Lcdui
         public void SetCurrent(Displayable next)
         {
             if (_current == next) return;
+            NotifyTextInputDismissed();
             if (_current != null) _current.HideNotifyInternal();
             _current = next;
             _paintedOnce = false;
@@ -195,20 +214,26 @@ namespace MicroEmu.Lcdui
 
         public void PointerPressed(int x, int y)
         {
+            if (_current == null) return;
             var c = _current as Canvas;
             if (c != null) c.DispatchPointerPressed(x, y);
+            else _current.HandlePointerPressed(x, y);
         }
 
         public void PointerReleased(int x, int y)
         {
+            if (_current == null) return;
             var c = _current as Canvas;
             if (c != null) c.DispatchPointerReleased(x, y);
+            else _current.HandlePointerReleased(x, y);
         }
 
         public void PointerDragged(int x, int y)
         {
+            if (_current == null) return;
             var c = _current as Canvas;
             if (c != null) c.DispatchPointerDragged(x, y);
+            else _current.HandlePointerDragged(x, y);
         }
     }
 }

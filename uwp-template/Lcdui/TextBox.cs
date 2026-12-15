@@ -82,6 +82,41 @@ namespace MicroEmu.Lcdui
             // Input modes are chosen by the host keyboard; the request is accepted and ignored.
         }
 
+        internal bool IsEditable { get { return (_editor.Constraints & UNEDITABLE) == 0; } }
+
+        internal bool ApplyHostText(string text, int caret)
+        {
+            bool changed = _editor.ApplyHostText(text, caret);
+            Repaint();
+            return changed;
+        }
+
+        protected internal override void OnPointerReleased(int x, int y)
+        {
+            Font font = Font.DefaultFont;
+            string shown = _editor.Display;
+            var lines = TextLayout.Wrap(shown, font, Width - 2 * Padding);
+            int row = Math.Max(0, Math.Min(lines.Count - 1, (y - (Padding + 1)) / font.Height));
+            int offset = 0;
+            for (int r = 0; r < row; r++) offset += lines[r].Length;
+            string line = lines.Count > 0 ? lines[row] : "";
+            int targetX = x - (Padding + 1);
+            int bestCol = 0;
+            int bestDist = Math.Abs(targetX);
+            for (int i = 1; i <= line.Length; i++)
+            {
+                int dist = Math.Abs(font.StringWidth(line.Substring(0, i)) - targetX);
+                if (dist <= bestDist)
+                {
+                    bestDist = dist;
+                    bestCol = i;
+                }
+            }
+            _editor.SetCaret(Math.Min(shown.Length, offset + bestCol));
+            Repaint();
+            if (IsEditable) RequestTextInput(this);
+        }
+
         internal override bool HandleKey(int keyCode)
         {
             // Only the arrow keys move the caret. Keypad digits 2/4/6/8 also act as game actions

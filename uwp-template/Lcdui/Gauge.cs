@@ -74,6 +74,19 @@ namespace MicroEmu.Lcdui
 
         internal override bool Interactive { get { return _interactive; } }
 
+        internal override void HandleTap(int localX, int localBodyY, int width)
+        {
+            if (!_interactive || _maxValue == INDEFINITE) return;
+            int barW = Math.Max(1, width - 2);
+            int clampedX = Math.Max(0, Math.Min(barW, localX - 1));
+            int newVal = (int)Math.Round((double)clampedX * _maxValue / barW);
+            if (newVal != _value)
+            {
+                SetValue(newVal);
+                NotifyStateChanged();
+            }
+        }
+
         internal override bool HandleKey(int keyCode)
         {
             if (!_interactive || _maxValue == INDEFINITE) return false;

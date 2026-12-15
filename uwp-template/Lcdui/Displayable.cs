@@ -26,6 +26,7 @@ namespace MicroEmu.Lcdui
         private bool _menuOpen;
         private int _menuFocus;
         private List<Command> _menuCommands = new List<Command>();
+        private bool _pointerInChrome;
 
         internal Display CurrentDisplay;
         protected bool FullScreenMode;
@@ -141,6 +142,75 @@ namespace MicroEmu.Lcdui
 
         // Key input for screens that are not Canvases. Returns true when the key was used.
         internal virtual bool HandleKey(int keyCode) { return false; }
+
+        // Pointer input for screens that are not Canvases (in content coordinates, origin at ContentTop).
+        protected internal virtual void OnPointerPressed(int x, int y) { }
+        protected internal virtual void OnPointerDragged(int x, int y) { }
+        protected internal virtual void OnPointerReleased(int x, int y) { }
+
+        internal void RequestTextInput(object target)
+        {
+            if (CurrentDisplay != null) CurrentDisplay.NotifyTextInputRequested(target);
+        }
+
+        internal void DismissTextInput()
+        {
+            if (CurrentDisplay != null) CurrentDisplay.NotifyTextInputDismissed();
+        }
+
+        internal void HandlePointerPressed(int x, int y)
+        {
+            if (_menuOpen || (SoftKeyBarShown && y >= ScreenHeight - SoftKeyBarPx))
+            {
+                _pointerInChrome = true;
+                return;
+            }
+            _pointerInChrome = false;
+            int cy = y - ContentTop;
+            if (cy >= 0 && cy < Height) OnPointerPressed(x, cy);
+        }
+
+        internal void HandlePointerDragged(int x, int y)
+        {
+            if (_pointerInChrome) return;
+            OnPointerDragged(x, y - ContentTop);
+        }
+
+        internal void HandlePointerReleased(int x, int y)
+        {
+            if (_pointerInChrome)
+            {
+                _pointerInChrome = false;
+                if (_menuOpen)
+                {
+                    int barY = ScreenHeight - SoftKeyBarPx;
+                    Font font = Font.DefaultFont;
+                    int rowH = font.Height + MenuRowPadding;
+                    int top = barY - (_menuCommands.Count * rowH + MenuRowPadding);
+                    if (y >= top && y < barY)
+                    {
+                        int idx = (y - (top + MenuRowPadding / 2)) / rowH;
+                        if (idx >= 0 && idx < _menuCommands.Count)
+                        {
+                            Command picked = _menuCommands[idx];
+                            CloseMenu();
+                            DispatchCommand(picked);
+                            return;
+                        }
+                    }
+                    CloseMenu();
+                    return;
+                }
+                if (SoftKeyBarShown && y >= ScreenHeight - SoftKeyBarPx)
+                {
+                    if (x < ScreenWidth / 2) HandleCommandKey(GameAction.CODE_SOFT1);
+                    else HandleCommandKey(GameAction.CODE_SOFT2);
+                }
+                return;
+            }
+            int cy = y - ContentTop;
+            if (cy >= 0 && cy < Height) OnPointerReleased(x, cy);
+        }
 
         // Called from Display.Tick with the milliseconds since the last tick.
         internal virtual void OnTick(long ms) { }

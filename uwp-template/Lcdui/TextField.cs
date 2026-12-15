@@ -98,6 +98,39 @@ namespace MicroEmu.Lcdui
 
         internal override bool Interactive { get { return true; } }
 
+        internal bool IsEditable { get { return (_editor.Constraints & UNEDITABLE) == 0; } }
+
+        internal bool ApplyHostText(string text, int caret)
+        {
+            bool changed = _editor.ApplyHostText(text, caret);
+            if (changed) NotifyStateChanged();
+            Changed();
+            return changed;
+        }
+
+        internal override void HandleTap(int localX, int localBodyY, int width)
+        {
+            Font font = Font.DefaultFont;
+            string shown = _editor.Display;
+            int caretX = font.StringWidth(shown.Substring(0, Math.Min(_editor.Caret, shown.Length)));
+            int inner = width - 2 * Padding - 2;
+            int offset = Math.Max(0, caretX - inner + 2);
+            int targetX = localX - (Padding - offset);
+            int bestPos = 0;
+            int bestDist = Math.Abs(targetX);
+            for (int i = 1; i <= shown.Length; i++)
+            {
+                int dist = Math.Abs(font.StringWidth(shown.Substring(0, i)) - targetX);
+                if (dist <= bestDist)
+                {
+                    bestDist = dist;
+                    bestPos = i;
+                }
+            }
+            _editor.SetCaret(bestPos);
+            Changed();
+        }
+
         internal override void SetFocused(bool focused)
         {
             _focused = focused;

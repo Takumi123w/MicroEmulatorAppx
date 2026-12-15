@@ -145,6 +145,9 @@ namespace MicroEmu.Lcdui
         // Handles a key while focused. Returns true when the item used the key.
         internal virtual bool HandleKey(int keyCode) { return false; }
 
+        // Handles a touch tap inside the item's body (coordinates relative to body top-left).
+        internal virtual void HandleTap(int localX, int localBodyY, int width) { }
+
         // Called from Display.Tick with the milliseconds since the last tick.
         internal virtual void OnTick(long ms) { }
 

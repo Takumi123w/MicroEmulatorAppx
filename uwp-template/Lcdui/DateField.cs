@@ -53,6 +53,33 @@ namespace MicroEmu.Lcdui
 
         internal override bool Interactive { get { return true; } }
 
+        internal override void HandleTap(int localX, int localBodyY, int width)
+        {
+            Font font = Font.DefaultFont;
+            string text = Text;
+            int best = _field;
+            int bestDist = int.MaxValue;
+            for (int i = 0; i < FieldCount; i++)
+            {
+                int start = FieldStart(text, i);
+                int end = start + FieldLength(text, i);
+                int x0 = Padding + 1 + font.StringWidth(text.Substring(0, start));
+                int x1 = Padding + 1 + font.StringWidth(text.Substring(0, end));
+                int mid = (x0 + x1) / 2;
+                int dist = Math.Abs(localX - mid);
+                if (dist < bestDist)
+                {
+                    bestDist = dist;
+                    best = i;
+                }
+            }
+            if (best != _field)
+            {
+                _field = best;
+                Changed();
+            }
+        }
+
         internal override bool HandleKey(int keyCode)
         {
             int ga = GameAction.FromKeyCode(keyCode);

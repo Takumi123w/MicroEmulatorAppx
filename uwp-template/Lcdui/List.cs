@@ -26,6 +26,10 @@ namespace MicroEmu.Lcdui
         private readonly System.Collections.Generic.List<Element> _elements = new System.Collections.Generic.List<Element>();
         private readonly int _type;
         private int _focus;
+        private int _scroll;
+        private int _pointerDownY;
+        private int _dragStartScroll;
+        private bool _dragging;
         private int _fitPolicy = FitPolicy.TEXT_WRAP_DEFAULT;
 
         public List(string title, int listType) : base(title)
@@ -178,16 +182,42 @@ namespace MicroEmu.Lcdui
             return Math.Max(textH, imgH) + RowPadding;
         }
 
+        private int ContentHeight()
+        {
+            int h = 0;
+            foreach (Element e in _elements) h += RowHeight(e);
+            return h;
+        }
+
+        private void ClampScroll()
+        {
+            int max = Math.Max(0, ContentHeight() - Height);
+            _scroll = Math.Max(0, Math.Min(max, _scroll));
+        }
+
+        private void EnsureFocusVisible()
+        {
+            if (_elements.Count == 0 || _focus < 0 || _focus >= _elements.Count) return;
+            int y = 0;
+            for (int i = 0; i < _focus; i++) y += RowHeight(_elements[i]);
+            int h = RowHeight(_elements[_focus]);
+            if (y < _scroll) _scroll = y;
+            else if (y + h > _scroll + Height) _scroll = y + h - Height;
+            ClampScroll();
+        }
+
         internal override bool HandleKey(int keyCode)
         {
             int ga = GameAction.FromKeyCode(keyCode);
             if (ga == GameAction.UP)
             {
                 if (_focus > 0) _focus--;
+                EnsureFocusVisible();
             }
             else if (ga == GameAction.DOWN)
             {
                 if (_focus < _elements.Count - 1) _focus++;
+                EnsureFocusVisible();
             }
             else if (ga == GameAction.FIRE)
             {
@@ -201,20 +231,53 @@ namespace MicroEmu.Lcdui
             return true;
         }
 
-        protected internal override void Paint(Graphics g)
+        protected internal override void OnPointerPressed(int x, int y)
         {
-            // Scroll so the focused row is visible.
-            int y = 0;
-            int focusTop = 0;
+            _pointerDownY = y;
+            _dragStartScroll = _scroll;
+            _dragging = false;
+        }
+
+        protected internal override void OnPointerDragged(int x, int y)
+        {
+            if (!_dragging && Math.Abs(y - _pointerDownY) > 4) _dragging = true;
+            if (_dragging)
+            {
+                _scroll = _dragStartScroll - (y - _pointerDownY);
+                ClampScroll();
+                Repaint();
+            }
+        }
+
+        protected internal override void OnPointerReleased(int x, int y)
+        {
+            if (_dragging)
+            {
+                _dragging = false;
+                return;
+            }
+            int contentY = y + _scroll;
+            int top = 0;
             for (int i = 0; i < _elements.Count; i++)
             {
-                if (i == _focus) { focusTop = y; break; }
-                y += RowHeight(_elements[i]);
+                int rh = RowHeight(_elements[i]);
+                if (contentY >= top && contentY < top + rh)
+                {
+                    _focus = i;
+                    if (_type == MULTIPLE) _elements[i].Selected = !_elements[i].Selected;
+                    else SetSelectedIndex(i, true);
+                    if (_type == IMPLICIT) DispatchCommand(SELECT_COMMAND);
+                    Repaint();
+                    return;
+                }
+                top += rh;
             }
-            int focusBottom = focusTop + (_elements.Count > 0 ? RowHeight(_elements[_focus]) : 0);
-            int scroll = focusBottom > Height ? focusBottom - Height : 0;
+        }
 
-            y = -scroll;
+        protected internal override void Paint(Graphics g)
+        {
+            ClampScroll();
+            int y = -_scroll;
             for (int i = 0; i < _elements.Count; i++)
             {
                 Element e = _elements[i];
