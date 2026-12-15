@@ -185,17 +185,35 @@ namespace MicroEmu.Lcdui
         // Copies ARGB pixels into the target (MIDP drawRGB). processAlpha=false ignores alpha.
         public void DrawRGB(int[] rgbData, int offset, int scanlength, int x, int y, int width, int height, bool processAlpha)
         {
-            for (int row = 0; row < height; row++)
+            if (rgbData == null || width <= 0 || height <= 0) return;
+            int dstX0 = x + _translateX;
+            int dstY0 = y + _translateY;
+            int xStart = Math.Max(_clipX, dstX0);
+            int yStart = Math.Max(_clipY, dstY0);
+            int xEnd = Math.Min(_clipX + _clipW, dstX0 + width);
+            int yEnd = Math.Min(_clipY + _clipH, dstY0 + height);
+            if (xStart >= xEnd || yStart >= yEnd) return;
+            int rowStart = yStart - dstY0;
+            int rowEnd = yEnd - dstY0;
+            int colStart = xStart - dstX0;
+            int colEnd = xEnd - dstX0;
+            for (int row = rowStart; row < rowEnd; row++)
             {
-                for (int col = 0; col < width; col++)
+                int srcBase = offset + row * scanlength;
+                int dstRow = (dstY0 + row) * _bufferWidth + dstX0;
+                for (int col = colStart; col < colEnd; col++)
                 {
-                    int src = rgbData[offset + row * scanlength + col];
-                    int px = x + col + _translateX;
-                    int py = y + row + _translateY;
-                    if (px < _clipX || py < _clipY || px >= _clipX + _clipW || py >= _clipY + _clipH) continue;
-                    int alpha = (src >> 24) & 0xFF;
-                    if (processAlpha && alpha == 0) continue;
-                    _buffer[py * _bufferWidth + px] = processAlpha ? src : (unchecked((int)0xFF000000) | (src & 0x00FFFFFF));
+                    int src = rgbData[srcBase + col];
+                    if (processAlpha)
+                    {
+                        int alpha = (src >> 24) & 0xFF;
+                        if (alpha == 0) continue;
+                        _buffer[dstRow + col] = src;
+                    }
+                    else
+                    {
+                        _buffer[dstRow + col] = unchecked((int)0xFF000000) | (src & 0x00FFFFFF);
+                    }
                 }
             }
         }
@@ -300,6 +318,44 @@ namespace MicroEmu.Lcdui
             else if ((anchor & RIGHT) != 0) left -= dw;
             if ((anchor & VCENTER) != 0) top -= dh / 2;
             else if ((anchor & BOTTOM) != 0) top -= dh;
+
+            if (transform == 0)
+            {
+                int dstX0 = left + _translateX;
+                int dstY0 = top + _translateY;
+                int xStart = Math.Max(_clipX, dstX0);
+                int yStart = Math.Max(_clipY, dstY0);
+                int xEnd = Math.Min(_clipX + _clipW, dstX0 + dw);
+                int yEnd = Math.Min(_clipY + _clipH, dstY0 + dh);
+                int sxOff = xs - dstX0;
+                int syOff = ys - dstY0;
+                if (xStart + sxOff < 0) xStart = -sxOff;
+                if (yStart + syOff < 0) yStart = -syOff;
+                if (xEnd + sxOff > img.Width) xEnd = img.Width - sxOff;
+                if (yEnd + syOff > img.Height) yEnd = img.Height - syOff;
+                if (xStart >= xEnd || yStart >= yEnd) return;
+
+                int[] srcPixels = img.Pixels;
+                int srcStride = img.Width;
+                for (int py = yStart; py < yEnd; py++)
+                {
+                    int srcRow = (py + syOff) * srcStride + sxOff;
+                    int dstRow = py * _bufferWidth;
+                    for (int px = xStart; px < xEnd; px++)
+                    {
+                        int src = srcPixels[srcRow + px];
+                        int sa = (src >> 24) & 0xFF;
+                        if (sa == 0) continue;
+                        if (sa == 255)
+                        {
+                            _buffer[dstRow + px] = unchecked((int)0xFF000000) | (src & 0x00FFFFFF);
+                            continue;
+                        }
+                        Blend(src, dstRow + px);
+                    }
+                }
+                return;
+            }
 
             for (int dy = 0; dy < dh; dy++)
             {

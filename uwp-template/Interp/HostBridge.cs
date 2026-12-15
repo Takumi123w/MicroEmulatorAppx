@@ -266,7 +266,7 @@ namespace MicroEmu.Interp
 
         public static object InvokeVirtual(Vm vm, object recv, string owner, string name, string desc, object[] args)
         {
-            if (recv is JM3GObject) return M3g.DefaultReturn(desc);
+            if (recv is JM3GObject) return M3g.InvokeVirtual((JM3GObject)recv, name, desc, args);
             var cls = recv as JClassObj;
             if (cls != null)
             {

@@ -81,7 +81,7 @@ namespace MicroEmu.Interp
             try
             {
                 object unused;
-                return _vm.TryInvokeVirtualInternal(15, 182, _self, "javax/microedition/lcdui/Canvas",
+                return _vm.TryInvokeVirtualInternal(4, 182, _self, "javax/microedition/lcdui/Canvas",
                     "paint", "(Ljavax/microedition/lcdui/Graphics;)V", new object[] { new JGraphics(g) }, out unused);
             }
             finally
