@@ -107,7 +107,8 @@ namespace MicroEmu.Interp
 
         public static object InvokeStatic(Vm vm, string owner, string name, string desc, object[] args)
         {
-            if (owner.StartsWith("javax/", StringComparison.Ordinal)) return Javax.InvokeStatic(vm, owner, name, desc, args);
+            if (owner.StartsWith("javax/", StringComparison.Ordinal) || owner.StartsWith("com/nokia/", StringComparison.Ordinal))
+                return Javax.InvokeStatic(vm, owner, name, desc, args);
             string key = owner + "." + name + desc;
             if (key == "java/lang/System.arraycopy(Ljava/lang/Object;ILjava/lang/Object;II)V")
             {
