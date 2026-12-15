@@ -1489,6 +1489,15 @@ namespace MicroEmu.Interp
                     finally { if (mayBlock) Vm.ReacquireGilAfterBlocking(); }
                     return true;
                 }
+                case "flush()V":
+                    if (mayBlock) Vm.ReleaseGilWhileBlocked();
+                    try { s.Flush(); }
+                    finally { if (mayBlock) Vm.ReacquireGilAfterBlocking(); }
+                    return true;
+                case "available()I":
+                    // java.io.InputStream.available: bytes left without blocking; 0 when unknown.
+                    result = s.CanSeek ? (int)Math.Min((long)int.MaxValue, Math.Max(0L, s.Length - s.Position)) : 0;
+                    return true;
                 case "close()V": s.Dispose(); return true;
                 default: return false;
             }
