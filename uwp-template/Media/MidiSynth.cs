@@ -412,6 +412,40 @@ namespace MicroEmu.Media
             return ToneSynth.WrapPcm16MonoWav(pcm, SampleRate);
         }
 
+        /// <summary>
+        /// Some MIDlets pass a bare MIDI event stream (no MThd/MTrk) as audio/midi.
+        /// Wrap it in a minimal format-0 SMF so it can go through the normal decoder.
+        /// </summary>
+        public static byte[] ConvertHeadlessToWav(byte[] events, int offset, int maxSeconds = 90)
+        {
+            if (events == null || offset < 0 || offset >= events.Length) return null;
+            int len = events.Length - offset;
+            if (len < 2) return null;
+
+            var smf = new MemoryStream(14 + len + 4);
+            Action<int> be32 = v =>
+            {
+                smf.WriteByte((byte)(v >> 24)); smf.WriteByte((byte)(v >> 16));
+                smf.WriteByte((byte)(v >> 8)); smf.WriteByte((byte)v);
+            };
+            Action<int> be16 = v =>
+            {
+                smf.WriteByte((byte)(v >> 8)); smf.WriteByte((byte)v);
+            };
+
+            smf.Write(new byte[] { (byte)'M', (byte)'T', (byte)'h', (byte)'d' }, 0, 4);
+            be32(6);
+            be16(0);   // format 0
+            be16(1);   // one track
+            be16(96);  // ticks per quarter note
+            smf.Write(new byte[] { (byte)'M', (byte)'T', (byte)'r', (byte)'k' }, 0, 4);
+            be32(len + 4);
+            smf.Write(events, offset, len);
+            smf.Write(new byte[] { 0, 0xFF, 0x2F, 0 }, 0, 4); // end of track
+
+            return ConvertToWav(smf.ToArray(), maxSeconds);
+        }
+
         private static void AllocVoice(Voice[] voices, int channel, int note, int velocity)
         {
             int slot = -1;

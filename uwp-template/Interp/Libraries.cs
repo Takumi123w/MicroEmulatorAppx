@@ -1367,7 +1367,25 @@ namespace MicroEmu.Interp
                     return true;
                 }
                 case "deallocate()V":
+                    return true;
                 case "addPlayerListener(Ljavax/microedition/media/PlayerListener;)V":
+                {
+                    // Games such as Gameloft's wait for PlayerListener.started /
+                    // endOfMedia before driving the next sound. Dispatch those
+                    // events back into the interpreted listener.
+                    var jo = a[0] as JObject;
+                    if (jo != null)
+                    {
+                        var vm = Vm.Current;
+                        if (vm != null)
+                            p.AddEventListener(ev => Javax.LcduiDisplay.CallSerially(() =>
+                                vm.InvokeVirtualInternal(185, jo,
+                                    "javax/microedition/media/PlayerListener", "playerUpdate",
+                                    "(Ljavax/microedition/media/Player;Ljava/lang/String;Ljava/lang/Object;)V",
+                                    new object[] { p, ev, null })));
+                    }
+                    return true;
+                }
                 case "removePlayerListener(Ljavax/microedition/media/PlayerListener;)V":
                     return true;
                 default: return false;

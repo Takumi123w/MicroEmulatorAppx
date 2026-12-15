@@ -109,6 +109,8 @@ namespace MicroEmu.Media
         private readonly DefaultVolumeControl _volume = new DefaultVolumeControl();
         private readonly DefaultToneControl _toneControl = new DefaultToneControl();
         private byte[] _cachedData;
+        private readonly System.Collections.Generic.List<System.Action<string>> _listeners =
+            new System.Collections.Generic.List<System.Action<string>>();
 
         public int State { get; private set; }
         public long MediaTimeMicros { get; private set; }
@@ -134,6 +136,27 @@ namespace MicroEmu.Media
         }
 
         public string ContentType { get { return _contentType; } }
+
+        /// <summary>Registers a host callback for JSR-135 PlayerListener events.</summary>
+        public void AddEventListener(System.Action<string> listener)
+        {
+            if (listener == null) return;
+            lock (_listeners)
+            {
+                if (!_listeners.Contains(listener)) _listeners.Add(listener);
+            }
+        }
+
+        public void RaiseEvent(string eventName)
+        {
+            System.Action<string>[] snapshot;
+            lock (_listeners) snapshot = _listeners.ToArray();
+            for (int i = 0; i < snapshot.Length; i++)
+            {
+                try { snapshot[i](eventName); }
+                catch { } // a broken listener must not break playback
+            }
+        }
 
         private byte[] EnsureStreamData()
         {
@@ -172,7 +195,11 @@ namespace MicroEmu.Media
         public void Realize()
         {
             if (State == CLOSED) throw new InvalidOperationException("Player is closed");
-            if (State < REALIZED) State = REALIZED;
+            if (State < REALIZED)
+            {
+                State = REALIZED;
+                RaiseEvent("opened");
+            }
         }
 
         public void Prefetch()
@@ -183,6 +210,7 @@ namespace MicroEmu.Media
             {
                 EnsureStreamData();
                 State = PREFETCHED;
+                RaiseEvent("prefetched");
             }
         }
 
@@ -202,6 +230,7 @@ namespace MicroEmu.Media
                 Stream s = data != null ? new MemoryStream(data, false) : _stream;
                 Manager.Sink.StartStream(s, _locator, _contentType);
             }
+            RaiseEvent("started");
         }
 
         public void Stop()
@@ -213,6 +242,7 @@ namespace MicroEmu.Media
                 var ps = Manager.Sink as IPlayerMediaSink;
                 if (ps != null) ps.StopPlayer(this);
                 else Manager.Sink.StopStream();
+                RaiseEvent("stopped");
             }
         }
 

@@ -99,6 +99,25 @@ class AudioFormatTest
           "ADTS AAC repackaged into MP4");
         C(r != null && BoxTreeValid(r.Bytes), "MP4 box sizes are consistent");
 
+        // Format scanning: a vendor prefix before MThd must be skipped, and a
+        // stream merely declared audio/midi must be decoded as bare MIDI events.
+        int off;
+        byte[] prefixed = new byte[4 + midi.Length];
+        prefixed[0] = 0x12; prefixed[1] = 0x34; prefixed[2] = 0x56; prefixed[3] = 0x78;
+        Buffer.BlockCopy(midi, 0, prefixed, 4, midi.Length);
+        C(AudioFormatScanner.Scan(prefixed, "audio/midi", out off) == AudioKind.Midi && off == 4,
+          "Scanner finds MThd after a vendor prefix");
+        r = AudioConverter.Convert(prefixed, "audio/wav", "audio/midi");
+        C(r != null && r.Format == "midi" && AudioConverter.IsWav(r.Bytes),
+          "Prefixed MIDI converted to WAV");
+
+        byte[] rawMidi = { 0x00, 0x90, 60, 100, 0x60, 0x80, 60, 0 };
+        C(AudioFormatScanner.Scan(rawMidi, "audio/midi", out off) == AudioKind.RawMidi,
+          "Headerless stream declared audio/midi is scanned as raw MIDI");
+        r = AudioConverter.Convert(rawMidi, "audio/midi", "audio/midi");
+        C(r != null && r.Format == "raw-midi" && AudioConverter.IsWav(r.Bytes),
+          "Headerless MIDI converted to WAV instead of being passed through");
+
         // Vorbis detection and graceful failure on malformed streams.
         C(VorbisDecoder.IsVorbis(new byte[] { (byte)'O', (byte)'g', (byte)'g', (byte)'S' }, null),
           "Ogg Vorbis detected by magic bytes");
@@ -106,6 +125,22 @@ class AudioFormatTest
           "Malformed Ogg does not throw");
         C(AudioConverter.Convert(null, null, null) == null && AudioConverter.Convert(new byte[0], null, null) == null,
           "Empty input is ignored");
+
+        // PlayerListener events (games gate playback on these).
+        var p = MicroEmu.Media.Manager.CreatePlayer(new MemoryStream(wav), "audio/wav");
+        string lastEvent = null;
+        p.AddEventListener(e => lastEvent = e);
+        p.Realize();
+        C(lastEvent == "opened", "Player fires opened on realize");
+        p.Prefetch();
+        C(lastEvent == "prefetched", "Player fires prefetched on prefetch");
+        p.Start();
+        C(lastEvent == "started", "Player fires started on start");
+        p.Stop();
+        C(lastEvent == "stopped", "Player fires stopped on stop");
+        p.RaiseEvent("endOfMedia");
+        C(lastEvent == "endOfMedia", "Player can dispatch endOfMedia");
+        p.Close();
 
         Console.WriteLine(fails == 0 ? "ALL PASS" : fails + " FAILED");
     }

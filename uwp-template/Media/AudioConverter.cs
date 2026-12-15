@@ -42,44 +42,68 @@ namespace MicroEmu.Media
             if (string.IsNullOrEmpty(hint)) hint = detectedMime;
             if (hint == null) hint = "";
 
-            // JSR-135 tone sequences and Standard MIDI files are synthesized to WAV.
-            if (ToneSeqSynth.IsToneSequence(data, hint) || ToneSeqSynth.IsToneSequence(data, detectedMime))
+            int offset;
+            AudioKind kind = AudioFormatScanner.Scan(data, hint, out offset);
+            byte[] payload = data;
+            if (offset > 0)
             {
-                byte[] wav = ToneSeqSynth.ConvertToWav(data);
-                return wav != null ? new AudioConversionResult(wav, MimeWav, "tone-seq") : null;
-            }
-            if (MidiSynth.IsMidi(data, hint) || MidiSynth.IsMidi(data, detectedMime))
-            {
-                byte[] wav = MidiSynth.ConvertToWav(data);
-                return wav != null ? new AudioConversionResult(wav, MimeWav, "midi") : null;
+                payload = new byte[data.Length - offset];
+                Buffer.BlockCopy(data, offset, payload, 0, payload.Length);
             }
 
-            // AMR-NB voice / streaming: repackage into 3GP, which W10M decodes natively.
-            if (Amr3gpMuxer.IsAmr(data, hint))
+            switch (kind)
             {
-                byte[] threeGp = Amr3gpMuxer.Wrap(data);
-                return threeGp != null ? new AudioConversionResult(threeGp, "video/3gpp", "amr") : null;
+                case AudioKind.ToneSeq:
+                {
+                    byte[] wav = ToneSeqSynth.ConvertToWav(payload);
+                    return wav != null ? new AudioConversionResult(wav, MimeWav, "tone-seq") : null;
+                }
+                case AudioKind.Midi:
+                {
+                    byte[] wav = MidiSynth.ConvertToWav(payload);
+                    return wav != null ? new AudioConversionResult(wav, MimeWav, "midi") : null;
+                }
+                case AudioKind.RawMidi:
+                {
+                    // The stream was declared audio/midi but has no SMF header.
+                    // Treat it as a bare event stream rather than silently passing
+                    // unplayable MIDI bytes to MediaElement.
+                    byte[] wav = MidiSynth.ConvertHeadlessToWav(payload, 0);
+                    return wav != null ? new AudioConversionResult(wav, MimeWav, "raw-midi") : null;
+                }
+                case AudioKind.Amr:
+                {
+                    byte[] threeGp = Amr3gpMuxer.Wrap(payload);
+                    return threeGp != null ? new AudioConversionResult(threeGp, "video/3gpp", "amr") : null;
+                }
+                case AudioKind.Vorbis:
+                {
+                    byte[] wav = VorbisDecoder.DecodeToWav(payload);
+                    return wav != null ? new AudioConversionResult(wav, MimeWav, "vorbis") : null;
+                }
+                case AudioKind.Adts:
+                {
+                    byte[] mp4 = AdtsMp4Muxer.Wrap(payload);
+                    return mp4 != null ? new AudioConversionResult(mp4, MimeMp4, "aac") : null;
+                }
+                case AudioKind.Pcm:
+                {
+                    // Headerless PCM: J2ME games that use this typically mean
+                    // 8 kHz, 16-bit, mono samples.
+                    short[] pcm = new short[payload.Length / 2];
+                    for (int i = 0; i < pcm.Length; i++)
+                        pcm[i] = (short)(payload[i * 2] | (payload[i * 2 + 1] << 8));
+                    byte[] wav = PcmToWav(pcm, 8000, 1);
+                    return wav != null ? new AudioConversionResult(wav, MimeWav, "pcm") : null;
+                }
+                case AudioKind.Wav:
+                    return new AudioConversionResult(payload, MimeWav, "wav");
+                case AudioKind.Mp3:
+                    return new AudioConversionResult(payload, MimeMp3, "mp3");
+                default:
+                    // Unknown format: let the platform try it with the detected MIME.
+                    return null;
             }
-            if (VorbisDecoder.IsVorbis(data, hint))
-            {
-                byte[] wav = VorbisDecoder.DecodeToWav(data);
-                return wav != null ? new AudioConversionResult(wav, MimeWav, "vorbis") : null;
-            }
-
-            // Raw ADTS AAC: no decoding needed, just repackage in an MP4 container
-            // (AAC in MP4 is playable on Windows 10 Mobile, raw ADTS is not).
-            if (AdtsMp4Muxer.IsAdts(data, hint))
-            {
-                byte[] mp4 = AdtsMp4Muxer.Wrap(data);
-                return mp4 != null ? new AudioConversionResult(mp4, MimeMp4, "aac") : null;
-            }
-
-            // WAV and MP3 are already playable; give them a canonical MIME type.
-            if (IsWav(data)) return new AudioConversionResult(data, MimeWav, "wav");
-            if (IsMp3(data)) return new AudioConversionResult(data, MimeMp3, "mp3");
-
-            // Unknown/raw data: let the platform try it with the MIME we detected.
-            return null;
         }
 
         public static bool IsWav(byte[] d)

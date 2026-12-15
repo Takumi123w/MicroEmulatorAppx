@@ -99,6 +99,7 @@
     <Compile Include="Media\MediaPlayer.cs" />
     <Compile Include="Media\MidiSynth.cs" />
     <Compile Include="Media\AudioConverter.cs" />
+    <Compile Include="Media\AudioFormatScanner.cs" />
     <Compile Include="Media\AdtsMp4Muxer.cs" />
     <Compile Include="Media\Amr3gpMuxer.cs" />
     <Compile Include="Media\VorbisDecoder.cs" />

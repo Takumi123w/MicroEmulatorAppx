@@ -102,7 +102,10 @@ namespace LumiaApp
             string hdr = data != null && data.Length > 0
                 ? BitConverter.ToString(data, 0, Math.Min(8, data.Length))
                 : "none";
+            int scanOffset;
+            AudioKind scanned = AudioFormatScanner.Scan(data, contentType, out scanOffset);
             Vm.Log("[Media] Start: mime=" + (mime ?? "null") + " req=" + (contentType ?? "null") +
+                   " scan=" + AudioFormatScanner.Name(scanned) + "@" + scanOffset +
                    " loc=" + (locator ?? "stream") + " len=" + (data != null ? data.Length : 0) +
                    " hdr=" + hdr + " loop=" + loopCount);
 
@@ -154,7 +157,9 @@ namespace LumiaApp
                             slot.RemainingLoops--;
                             el.Position = TimeSpan.Zero;
                             el.Play();
+                            return;
                         }
+                        if (player != null) player.RaiseEvent("endOfMedia");
                     };
                     _hostPanel.Children.Add(el);
                     if (player != null)
