@@ -97,6 +97,12 @@ namespace LumiaApp
 
             byte[] playBytes = data;
             string mime = DetectMimeType(data, locator, contentType);
+            string hdr = data != null && data.Length > 0
+                ? BitConverter.ToString(data, 0, Math.Min(8, data.Length))
+                : "none";
+            Vm.Log("[Media] Start: mime=" + (mime ?? "null") + " req=" + (contentType ?? "null") +
+                   " loc=" + (locator ?? "stream") + " len=" + (data != null ? data.Length : 0) +
+                   " hdr=" + hdr + " loop=" + loopCount);
 
             PlayerSlot existingSlot = null;
             if (player != null) _slots.TryGetValue(player, out existingSlot);

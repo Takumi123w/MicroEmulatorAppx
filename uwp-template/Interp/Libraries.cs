@@ -328,6 +328,11 @@ namespace MicroEmu.Interp
                     return new object();
                 case "java/lang/String":
                     return NewString(a, desc);
+                case "com/nokia/mid/sound/Sound":
+                    Vm.Log("[Media] NokiaSound(" + (a.Length >= 2 && a[0] is byte[] ? "bytes[" + ((byte[])a[0]).Length + "], type=" + a[1] : (a.Length >= 2 ? "freq=" + a[0] + ", dur=" + a[1] : "")) + ")");
+                    if (a.Length >= 2 && a[0] is byte[]) return new NokiaSound((byte[])a[0], I(a[1]));
+                    if (a.Length >= 2) return new NokiaSound(I(a[0]), J(a[1]));
+                    return new NokiaSound(new byte[0], NokiaSound.FORMAT_TONE);
                 default:
                     return JavaCollections.New(cls, desc, a);
             }
@@ -444,6 +449,10 @@ namespace MicroEmu.Interp
                     if (name == "hideOpenKeypadCommand" && desc == "(Z)V") { return true; }
                     return false;
                 case "javax/microedition/media/Manager": return MediaManagerCall(name, desc, a, out result);
+                case "com/nokia/mid/sound/Sound":
+                    if (name == "getConcurrentSoundCount" && desc == "(I)I") { result = 8; return true; }
+                    if (name == "getSupportedFormats" && desc == "()[I") { result = new int[] { NokiaSound.FORMAT_TONE, NokiaSound.FORMAT_WAV }; return true; }
+                    return false;
                 case "javax/microedition/io/Connector": return ConnectorCall(name, desc, a, out result);
                 case "javax/microedition/io/file/FileSystemRegistry": return FileSystemRegistryCall(name, desc, a, out result);
                 default: return false;
@@ -864,7 +873,15 @@ namespace MicroEmu.Interp
                     result = Manager.CreatePlayer(a[0] as System.IO.Stream ?? System.IO.Stream.Null, (string)a[1]);
                     return true;
                 case "getSupportedContentTypes(Ljava/lang/String;)[Ljava/lang/String;":
-                    result = new object[0];
+                    result = new object[]
+                    {
+                        "audio/wav", "audio/x-wav", "audio/mpeg", "audio/mp3",
+                        "audio/aac", "audio/mp4", "audio/ogg", "audio/amr",
+                        "audio/midi", "audio/mid", "audio/x-tone-seq"
+                    };
+                    return true;
+                case "getSupportedProtocols(Ljava/lang/String;)[Ljava/lang/String;":
+                    result = new object[] { "device", "http", "https", "file", "resource" };
                     return true;
                 default:
                     return false;
@@ -1174,6 +1191,36 @@ namespace MicroEmu.Interp
                     default: return false;
                 }
             }
+            var tc = recv as IToneControl;
+            if (tc != null)
+            {
+                if (name == "setSequence" && desc == "([B)V")
+                {
+                    var seq = a[0] as byte[];
+                    Vm.Log("[Media] ToneControl.setSequence(len=" + (seq != null ? seq.Length : 0) + ")");
+                    tc.SetSequence(seq);
+                    return true;
+                }
+                return false;
+            }
+            var ns = recv as NokiaSound;
+            if (ns != null)
+            {
+                switch (name + desc)
+                {
+                    case "init([BI)V": ns.Init((byte[])a[0], I(a[1])); return true;
+                    case "init(IJ)V": ns.Init(I(a[0]), J(a[1])); return true;
+                    case "play(I)V": ns.Play(I(a[0])); return true;
+                    case "stop()V": ns.Stop(); return true;
+                    case "resume()V": ns.Resume(); return true;
+                    case "release()V": ns.Release(); return true;
+                    case "setGain(I)V": ns.SetGain(I(a[0])); return true;
+                    case "getGain()I": result = ns.GetGain(); return true;
+                    case "getState()I": result = ns.GetState(); return true;
+                    case "setSoundListener(Lcom/nokia/mid/sound/SoundListener;)V": return true;
+                    default: return false;
+                }
+            }
             var conn = recv as IConnection;
             if (conn != null) return ConnectionCall(conn, name, desc, a, out result);
             var stream = recv as System.IO.Stream;
@@ -1311,6 +1358,14 @@ namespace MicroEmu.Interp
                 case "getDuration()J": result = p.GetDuration(); return true;
                 case "getContentType()Ljava/lang/String;": result = p.ContentType; return true;
                 case "getControl(Ljava/lang/String;)Ljavax/microedition/media/Control;": result = p.GetControl((string)a[0]); return true;
+                case "getControls()[Ljavax/microedition/media/Control;":
+                {
+                    var ctrls = p.GetControls();
+                    var arr = new object[ctrls.Length];
+                    for (int i = 0; i < ctrls.Length; i++) arr[i] = ctrls[i];
+                    result = arr;
+                    return true;
+                }
                 case "deallocate()V":
                 case "addPlayerListener(Ljavax/microedition/media/PlayerListener;)V":
                 case "removePlayerListener(Ljavax/microedition/media/PlayerListener;)V":

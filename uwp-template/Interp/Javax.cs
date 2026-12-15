@@ -243,6 +243,22 @@ namespace MicroEmu.Interp
             { "javax/microedition/lcdui/Command.STOP", Command.STOP },
             { "javax/microedition/lcdui/Command.EXIT", Command.EXIT },
             { "javax/microedition/lcdui/Command.ITEM", Command.ITEM },
+            { "javax/microedition/media/Manager.TONE_DEVICE_LOCATOR", "device://tone" },
+            { "javax/microedition/media/control/ToneControl.VERSION", -2 },
+            { "javax/microedition/media/control/ToneControl.TEMPO", -3 },
+            { "javax/microedition/media/control/ToneControl.RESOLUTION", -4 },
+            { "javax/microedition/media/control/ToneControl.BLOCK_START", -5 },
+            { "javax/microedition/media/control/ToneControl.BLOCK_END", -6 },
+            { "javax/microedition/media/control/ToneControl.PLAY_BLOCK", -7 },
+            { "javax/microedition/media/control/ToneControl.SET_VOLUME", -8 },
+            { "javax/microedition/media/control/ToneControl.REPEAT", -9 },
+            { "javax/microedition/media/control/ToneControl.SILENCE", -1 },
+            { "javax/microedition/media/control/ToneControl.C4", 60 },
+            { "com/nokia/mid/sound/Sound.SOUND_PLAYING", MicroEmu.Media.NokiaSound.SOUND_PLAYING },
+            { "com/nokia/mid/sound/Sound.SOUND_STOPPED", MicroEmu.Media.NokiaSound.SOUND_STOPPED },
+            { "com/nokia/mid/sound/Sound.SOUND_UNINITIALIZED", MicroEmu.Media.NokiaSound.SOUND_UNINITIALIZED },
+            { "com/nokia/mid/sound/Sound.FORMAT_TONE", MicroEmu.Media.NokiaSound.FORMAT_TONE },
+            { "com/nokia/mid/sound/Sound.FORMAT_WAV", MicroEmu.Media.NokiaSound.FORMAT_WAV },
         };
 
         public static object GetStatic(string owner, string name)

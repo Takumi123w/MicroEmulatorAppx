@@ -92,6 +92,17 @@ namespace LumiaApp
                 if (ChkKeypad != null) ChkKeypad.IsEnabled = false;
             }
             WireRecordStorePersistence();
+            AlertType.PlaySoundHook = (type, disp) =>
+            {
+                int note = 72;
+                int dur = 180;
+                if (type == AlertType.ERROR) { note = 55; dur = 320; }
+                else if (type == AlertType.WARNING) { note = 64; dur = 240; }
+                else if (type == AlertType.ALARM) { note = 79; dur = 350; }
+                else if (type == AlertType.CONFIRMATION) { note = 76; dur = 160; }
+                MicroEmu.Media.Manager.PlayTone(note, dur, 75);
+                return true;
+            };
             Connector.FileRootDir = Path.Combine(ApplicationData.Current.LocalFolder.Path, "files");
             Connector.EnsureDefaultRoot();
             LoadRecentJars();

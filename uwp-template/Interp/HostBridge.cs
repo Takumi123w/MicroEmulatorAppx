@@ -606,8 +606,12 @@ namespace MicroEmu.Interp
             if (o is MicroEmu.Media.Player) return cn == "javax/microedition/media/Player" || cn == "javax/microedition/media/Controllable";
             if (o is MicroEmu.Media.IVolumeControl)
                 return cn == "javax/microedition/media/control/VolumeControl" || cn == "javax/microedition/media/Control";
+            if (o is MicroEmu.Media.IToneControl)
+                return cn == "javax/microedition/media/control/ToneControl" || cn == "javax/microedition/media/Control";
             if (o is MicroEmu.Media.IControl)
                 return cn == "javax/microedition/media/Control";
+            if (o is MicroEmu.Media.NokiaSound)
+                return cn == "com/nokia/mid/sound/Sound";
             if (o is MicroEmu.Io.IConnection)
                 return cn == "javax/microedition/io/Connection"
                     || (o is MicroEmu.Io.JFileConnection && cn == "javax/microedition/io/file/FileConnection")
