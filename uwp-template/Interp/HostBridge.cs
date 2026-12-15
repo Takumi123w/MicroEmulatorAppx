@@ -153,7 +153,7 @@ namespace MicroEmu.Interp
                 else if (desc == "(Ljava/lang/String;Ljava/lang/Throwable;)V") { msg = (string)args[0]; cause = args[1]; }
                 return new JThrowable(cls, msg, cause);
             }
-            if (M3g.IsM3g(cls)) return M3g.New(cls);
+            if (M3g.IsM3g(cls)) return M3g.New(cls, desc, args);
             throw new NotSupportedException("library class not supported yet: " + cls.Replace('/', '.'));
         }
 
@@ -255,6 +255,7 @@ namespace MicroEmu.Interp
             if (o is JStringBuilder) return "java/lang/StringBuffer";
             if (o is JThread) return "java/lang/Thread";
             if (o is JDisplay) return "javax/microedition/lcdui/Display";
+            if (o is JM3GObject) return ((JM3GObject)o).ClassName;
             if (o is JGraphics) return "javax/microedition/lcdui/Graphics";
             if (o is JDirectGraphics) return "com/nokia/mid/ui/DirectGraphics";
             if (o is MicroEmu.Lcdui.Image) return "javax/microedition/lcdui/Image";
@@ -291,7 +292,7 @@ namespace MicroEmu.Interp
         public static object InvokeVirtual(Vm vm, object recv, string owner, string name, string desc, object[] args)
         {
             if (recv is JDirectGraphics) return Javax.InvokeDirectGraphics((JDirectGraphics)recv, name, desc, args);
-            if (recv is JM3GObject) return M3g.InvokeVirtual((JM3GObject)recv, name, desc, args);
+            if (recv is JM3GObject) return M3g.InvokeVirtual(vm, (JM3GObject)recv, name, desc, args);
             var cls = recv as JClassObj;
             if (cls != null)
             {
@@ -613,7 +614,7 @@ namespace MicroEmu.Interp
             if (o is JStringBuilder) return cn == "java/lang/StringBuilder" || cn == "java/lang/CharSequence" || cn == "java/lang/StringBuffer";
             if (o is JRuntime) return cn == "java/lang/Runtime" || cn == "java/lang/Object";
             if (o is JPrintStream) return cn == "java/io/PrintStream" || cn == "java/io/OutputStream" || cn == "java/lang/Object";
-            if (o is JM3GObject) return M3g.IsM3g(cn) || cn == "java/lang/Object";
+            if (o is JM3GObject) return cn == "java/lang/Object" || M3g.IsInstance((JM3GObject)o, cn);
             var jt = o as JThrowable;
             if (jt != null) return LibraryIsA(jt.ClassName, cn);
             if (o is JDisplay) return cn == "javax/microedition/lcdui/Display";

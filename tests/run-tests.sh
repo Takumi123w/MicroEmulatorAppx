@@ -78,7 +78,7 @@ else
   echo "javac not found: skipping Java fixture tests"
 fi
 
-for t in LcduiSmokeTest DemoScreenTest LcduiTextTest JarReaderTest ImageTest GameCanvasTest ShapesTest WidgetsTest ItemsTest; do
+for t in LcduiSmokeTest DemoScreenTest LcduiTextTest JarReaderTest ImageTest GameCanvasTest ShapesTest WidgetsTest ItemsTest M3gTest; do
   run_test "$BUILD" "lcdui/$t.cs"
 done
 if [ -f "$BUILD/java/fixtures/interp/hello.jar" ]; then

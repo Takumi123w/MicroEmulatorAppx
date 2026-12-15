@@ -299,7 +299,7 @@ namespace MicroEmu.Interp
         {
             object v;
             if (Constants.TryGetValue(owner + "." + name, out v)) return v;
-            if (M3g.IsM3g(owner)) return 0; // M3G style/constant flags
+            if (M3g.IsM3g(owner)) return M3g.GetStatic(owner, name);
             throw new MissingFieldException(owner + "." + name + " is not supported yet");
         }
 
@@ -390,13 +390,7 @@ namespace MicroEmu.Interp
             }
             if (M3g.IsM3g(owner))
             {
-                if (owner == "javax/microedition/m3g/Graphics3D" && name == "getInstance"
-                    && desc == "()Ljavax/microedition/m3g/Graphics3D;")
-                    return M3g.New(owner);
-                if (owner == "javax/microedition/m3g/Loader" && name == "load"
-                    && desc == "([BI)[Ljavax/microedition/m3g/Object3D;")
-                    return new object[0];
-                return M3g.DefaultReturn(desc);
+                return M3g.InvokeStatic(vm, owner, name, desc, args);
             }
             throw new MissingMethodException(owner + "." + name + desc + " is not supported yet");
         }

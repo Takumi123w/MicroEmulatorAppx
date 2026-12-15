@@ -1,0 +1,689 @@
+// Software 3D rasterizer for JSR-184 (Graphics3D).
+using System;
+using System.Collections.Generic;
+using MicroEmu.Lcdui;
+
+namespace MicroEmu.Interp
+{
+    public static class M3gRasterizer
+    {
+        private struct Vert
+        {
+            public float Cx, Cy, Cz, Cw; // clip-space
+            public float Vx, Vy, Vz;     // view-space
+            public float U, V;           // texcoord 0
+            public float R, G, B, A;     // vertex/lit color [0..1]
+        }
+
+        private struct DrawItem
+        {
+            public M3gVertexBuffer Vb;
+            public M3gIndexBuffer Ib;
+            public M3gAppearance App;
+            public M3gTransform Model;
+            public float AlphaFactor;
+            public int Layer;
+            public bool Transparent;
+        }
+
+        private static void GetViewport(M3gGraphics3D g3d, Graphics g, out int vx, out int vy, out int vw, out int vh)
+        {
+            vx = g3d.HasViewport ? g3d.ViewportX : 0;
+            vy = g3d.HasViewport ? g3d.ViewportY : 0;
+            vw = g3d.HasViewport ? g3d.ViewportW : g.BufferWidth;
+            vh = g3d.HasViewport ? g3d.ViewportH : g.BufferHeight;
+            if (vw < 0) vw = 0;
+            if (vh < 0) vh = 0;
+        }
+
+        private static void EnsureZBuffer(M3gGraphics3D g3d, int w, int h)
+        {
+            int size = w * h;
+            if (g3d.ZBuffer == null || g3d.ZBuffer.Length < size)
+                g3d.ZBuffer = new float[size];
+            g3d.ZWidth = w;
+            g3d.ZHeight = h;
+        }
+
+        public static void Clear(M3gGraphics3D g3d, M3gBackground bg)
+        {
+            if (g3d.BoundTarget == null || g3d.BoundTarget.G == null) return;
+            Graphics g = g3d.BoundTarget.G;
+            int vx, vy, vw, vh;
+            GetViewport(g3d, g, out vx, out vy, out vw, out vh);
+            if (vw == 0 || vh == 0) return;
+
+            EnsureZBuffer(g3d, g.BufferWidth, g.BufferHeight);
+            if (bg == null || bg.DepthClearEnable)
+            {
+                int x0 = Math.Max(0, vx), y0 = Math.Max(0, vy);
+                int x1 = Math.Min(g.BufferWidth, vx + vw), y1 = Math.Min(g.BufferHeight, vy + vh);
+                for (int y = y0; y < y1; y++)
+                {
+                    int row = y * g.BufferWidth;
+                    for (int x = x0; x < x1; x++) g3d.ZBuffer[row + x] = float.PositiveInfinity;
+                }
+            }
+
+            if (bg == null || bg.ColorClearEnable)
+            {
+                int rgb = bg != null ? (bg.Color & 0x00FFFFFF) : 0;
+                int argb = unchecked((int)0xFF000000) | rgb;
+                int x0 = Math.Max(0, vx), y0 = Math.Max(0, vy);
+                int x1 = Math.Min(g.BufferWidth, vx + vw), y1 = Math.Min(g.BufferHeight, vy + vh);
+                for (int y = y0; y < y1; y++)
+                {
+                    int row = y * g.BufferWidth;
+                    for (int x = x0; x < x1; x++) g.BufferPixels[row + x] = argb;
+                }
+            }
+
+            if (bg != null && bg.Image != null && bg.Image.Pixels != null)
+            {
+                DrawBackgroundImage(g, bg, vx, vy, vw, vh);
+            }
+        }
+
+        private static void DrawBackgroundImage(Graphics g, M3gBackground bg, int vx, int vy, int vw, int vh)
+        {
+            var img = bg.Image;
+            int cw = bg.CropW > 0 ? bg.CropW : img.Width;
+            int ch = bg.CropH > 0 ? bg.CropH : img.Height;
+            if (cw <= 0 || ch <= 0 || img.Width <= 0 || img.Height <= 0) return;
+
+            int x0 = Math.Max(0, vx), y0 = Math.Max(0, vy);
+            int x1 = Math.Min(g.BufferWidth, vx + vw), y1 = Math.Min(g.BufferHeight, vy + vh);
+            for (int y = y0; y < y1; y++)
+            {
+                int sy = (y - vy) * ch / vh + bg.CropY;
+                if (bg.ModeY == M3g.BG_REPEAT) sy = ((sy % img.Height) + img.Height) % img.Height;
+                else if (sy < 0 || sy >= img.Height) continue;
+                int row = y * g.BufferWidth;
+                int srow = sy * img.Width;
+                for (int x = x0; x < x1; x++)
+                {
+                    int sx = (x - vx) * cw / vw + bg.CropX;
+                    if (bg.ModeX == M3g.BG_REPEAT) sx = ((sx % img.Width) + img.Width) % img.Width;
+                    else if (sx < 0 || sx >= img.Width) continue;
+                    g.BufferPixels[row + x] = unchecked((int)0xFF000000) | (img.Pixels[srow + sx] & 0x00FFFFFF);
+                }
+            }
+        }
+
+        public static void RenderWorld(M3gGraphics3D g3d, M3gWorld world)
+        {
+            if (world == null || g3d.BoundTarget == null || g3d.BoundTarget.G == null) return;
+            Clear(g3d, world.Background);
+            if (world.ActiveCamera == null) return;
+
+            var camToWorld = new M3gTransform();
+            if (!world.ActiveCamera.GetTransformTo(world, camToWorld))
+                camToWorld.SetIdentity();
+
+            g3d.ActiveCamera = world.ActiveCamera;
+            g3d.ActiveCameraTransform.Set(camToWorld);
+            g3d.Lights.Clear();
+            g3d.LightTransforms.Clear();
+            CollectLights(world, new M3gTransform(), g3d);
+
+            var items = new List<DrawItem>();
+            var sprites = new List<KeyValuePair<M3gSprite3D, M3gTransform>>();
+            CollectDrawItems(world, new M3gTransform(), items, sprites, 1f);
+            RenderCollected(g3d, items, sprites);
+        }
+
+        public static void RenderNode(M3gGraphics3D g3d, M3gNode node, M3gTransform transform)
+        {
+            if (node == null || g3d.BoundTarget == null || g3d.BoundTarget.G == null) return;
+            if (g3d.ActiveCamera == null) return;
+            var rootT = transform != null ? new M3gTransform(transform) : new M3gTransform();
+            var items = new List<DrawItem>();
+            var sprites = new List<KeyValuePair<M3gSprite3D, M3gTransform>>();
+            CollectDrawItems(node, rootT, items, sprites, 1f);
+            RenderCollected(g3d, items, sprites);
+        }
+
+        private static void CollectLights(M3gNode node, M3gTransform parentT, M3gGraphics3D g3d)
+        {
+            if (node == null) return;
+            var local = new M3gTransform();
+            node.GetCompositeTransform(local);
+            var worldT = new M3gTransform(parentT);
+            worldT.PostMultiply(local);
+
+            var light = node as M3gLight;
+            if (light != null && light.RenderingEnabled)
+            {
+                g3d.Lights.Add(light);
+                g3d.LightTransforms.Add(worldT);
+            }
+            var grp = node as M3gGroup;
+            if (grp != null)
+            {
+                for (int i = 0; i < grp.Children.Count; i++)
+                    CollectLights(grp.Children[i], worldT, g3d);
+            }
+        }
+
+        private static void CollectDrawItems(M3gNode node, M3gTransform parentT, List<DrawItem> items,
+            List<KeyValuePair<M3gSprite3D, M3gTransform>> sprites, float parentAlpha)
+        {
+            if (node == null || !node.RenderingEnabled) return;
+            var local = new M3gTransform();
+            node.GetCompositeTransform(local);
+            var worldT = new M3gTransform(parentT);
+            worldT.PostMultiply(local);
+            float alpha = parentAlpha * node.AlphaFactor;
+
+            var mesh = node as M3gMesh;
+            if (mesh != null && mesh.Vertices != null)
+            {
+                for (int i = 0; i < mesh.Submeshes.Length; i++)
+                {
+                    var ib = mesh.Submeshes[i];
+                    var app = i < mesh.Appearances.Length ? mesh.Appearances[i] : null;
+                    if (ib == null || app == null) continue;
+                    bool transp = app.CompositingMode != null && app.CompositingMode.Blending != M3g.COMP_REPLACE;
+                    items.Add(new DrawItem
+                    {
+                        Vb = mesh.Vertices,
+                        Ib = ib,
+                        App = app,
+                        Model = worldT,
+                        AlphaFactor = alpha,
+                        Layer = app.Layer,
+                        Transparent = transp
+                    });
+                }
+            }
+            var spr = node as M3gSprite3D;
+            if (spr != null && spr.Image != null)
+            {
+                sprites.Add(new KeyValuePair<M3gSprite3D, M3gTransform>(spr, worldT));
+            }
+
+            var grp = node as M3gGroup;
+            if (grp != null)
+            {
+                for (int i = 0; i < grp.Children.Count; i++)
+                    CollectDrawItems(grp.Children[i], worldT, items, sprites, alpha);
+            }
+        }
+
+        private static void RenderCollected(M3gGraphics3D g3d, List<DrawItem> items, List<KeyValuePair<M3gSprite3D, M3gTransform>> sprites)
+        {
+            items.Sort((a, b) =>
+            {
+                int c = a.Layer.CompareTo(b.Layer);
+                if (c != 0) return c;
+                return a.Transparent.CompareTo(b.Transparent);
+            });
+            for (int i = 0; i < items.Count; i++)
+            {
+                var it = items[i];
+                RenderMeshInternal(g3d, it.Vb, it.Ib, it.App, it.Model, it.AlphaFactor);
+            }
+            for (int i = 0; i < sprites.Count; i++)
+            {
+                RenderSprite(g3d, sprites[i].Key, sprites[i].Value);
+            }
+        }
+
+        public static void RenderMesh(M3gGraphics3D g3d, M3gVertexBuffer vb, M3gIndexBuffer ib, M3gAppearance app, M3gTransform model, int scope)
+        {
+            if (g3d.BoundTarget == null || g3d.BoundTarget.G == null || g3d.ActiveCamera == null) return;
+            if (vb == null || ib == null || app == null) return;
+            RenderMeshInternal(g3d, vb, ib, app, model ?? new M3gTransform(), 1f);
+        }
+
+        private static void RenderMeshInternal(M3gGraphics3D g3d, M3gVertexBuffer vb, M3gIndexBuffer ib, M3gAppearance app, M3gTransform model, float alphaFactor)
+        {
+            Graphics g = g3d.BoundTarget.G;
+            int vx, vy, vw, vh;
+            GetViewport(g3d, g, out vx, out vy, out vw, out vh);
+            if (vw <= 0 || vh <= 0 || vb.Positions == null) return;
+            EnsureZBuffer(g3d, g.BufferWidth, g.BufferHeight);
+
+            var view = new M3gTransform(g3d.ActiveCameraTransform);
+            try { view.Invert(); } catch { view.SetIdentity(); }
+            var mv = new M3gTransform(view);
+            mv.PostMultiply(model);
+            var mvp = new M3gTransform(g3d.ActiveCamera.GenericMatrix);
+            mvp.PostMultiply(mv);
+
+            int vCount = vb.Positions.VertexCount;
+            var verts = new Vert[vCount];
+            var mat = app.Material;
+            var tex = app.Textures[0];
+            var uvMat = tex != null ? new M3gTransform() : null;
+            if (tex != null) tex.GetCompositeTransform(uvMat);
+
+            for (int i = 0; i < vCount; i++)
+            {
+                float px = vb.Positions.GetFloat(i, 0) * vb.PosScale + vb.PosBias[0];
+                float py = vb.Positions.GetFloat(i, 1) * vb.PosScale + vb.PosBias[1];
+                float pz = vb.Positions.GetFloat(i, 2) * vb.PosScale + vb.PosBias[2];
+
+                float[] mvm = mv.M;
+                float vvx = mvm[0] * px + mvm[1] * py + mvm[2] * pz + mvm[3];
+                float vvy = mvm[4] * px + mvm[5] * py + mvm[6] * pz + mvm[7];
+                float vvz = mvm[8] * px + mvm[9] * py + mvm[10] * pz + mvm[11];
+
+                float[] mm = mvp.M;
+                verts[i].Cx = mm[0] * px + mm[1] * py + mm[2] * pz + mm[3];
+                verts[i].Cy = mm[4] * px + mm[5] * py + mm[6] * pz + mm[7];
+                verts[i].Cz = mm[8] * px + mm[9] * py + mm[10] * pz + mm[11];
+                verts[i].Cw = mm[12] * px + mm[13] * py + mm[14] * pz + mm[15];
+                verts[i].Vx = vvx; verts[i].Vy = vvy; verts[i].Vz = vvz;
+
+                if (vb.TexCoords[0] != null)
+                {
+                    float u = vb.TexCoords[0].GetFloat(i, 0) * vb.TexScale[0] + vb.TexBias[0][0];
+                    float v = vb.TexCoords[0].GetFloat(i, 1) * vb.TexScale[0] + vb.TexBias[0][1];
+                    if (uvMat != null)
+                    {
+                        float[] um = uvMat.M;
+                        verts[i].U = um[0] * u + um[1] * v + um[3];
+                        verts[i].V = um[4] * u + um[5] * v + um[7];
+                    }
+                    else { verts[i].U = u; verts[i].V = v; }
+                }
+
+                // Base vertex color
+                float cr, cg, cb, ca;
+                if (vb.Colors != null)
+                {
+                    cr = vb.Colors.GetUnsignedByte(i, 0) / 255f;
+                    cg = vb.Colors.GetUnsignedByte(i, 1) / 255f;
+                    cb = vb.Colors.GetUnsignedByte(i, 2) / 255f;
+                    ca = vb.Colors.ComponentCount >= 4 ? vb.Colors.GetUnsignedByte(i, 3) / 255f : 1f;
+                }
+                else
+                {
+                    int dc = vb.DefaultColor;
+                    ca = ((dc >> 24) & 0xFF) / 255f;
+                    cr = ((dc >> 16) & 0xFF) / 255f;
+                    cg = ((dc >> 8) & 0xFF) / 255f;
+                    cb = (dc & 0xFF) / 255f;
+                }
+
+                if (mat != null)
+                {
+                    ApplyLighting(g3d, mat, mvm, vb.Normals, i, cr, cg, cb, ca, out verts[i].R, out verts[i].G, out verts[i].B, out verts[i].A);
+                }
+                else
+                {
+                    verts[i].R = cr; verts[i].G = cg; verts[i].B = cb; verts[i].A = ca;
+                }
+                verts[i].A *= alphaFactor;
+            }
+
+            int[] indices = ib.Indices;
+            int[] strips = ib.StripLengths;
+            if (indices == null || strips == null) return;
+
+            int offset = 0;
+            for (int s = 0; s < strips.Length; s++)
+            {
+                int slen = strips[s];
+                for (int k = 0; k + 2 < slen && offset + k + 2 < indices.Length; k++)
+                {
+                    int i0 = indices[offset + k];
+                    int i1 = indices[offset + k + 1];
+                    int i2 = indices[offset + k + 2];
+                    if ((k & 1) != 0) { int tmp = i1; i1 = i2; i2 = tmp; }
+                    if (i0 < 0 || i0 >= vCount || i1 < 0 || i1 >= vCount || i2 < 0 || i2 >= vCount) continue;
+                    if (i0 == i1 || i1 == i2 || i0 == i2) continue;
+                    ClipAndDrawTriangle(g3d, g, vx, vy, vw, vh, app, verts[i0], verts[i1], verts[i2]);
+                }
+                offset += slen;
+            }
+        }
+
+        private static void ApplyLighting(M3gGraphics3D g3d, M3gMaterial mat, float[] mv, M3gVertexArray normals, int vIdx,
+            float vr, float vg, float vb, float va, out float oR, out float oG, out float oB, out float oA)
+        {
+            float ambR = ((mat.AmbientColor >> 16) & 0xFF) / 255f;
+            float ambG = ((mat.AmbientColor >> 8) & 0xFF) / 255f;
+            float ambB = (mat.AmbientColor & 0xFF) / 255f;
+            float difA = ((mat.DiffuseColor >> 24) & 0xFF) / 255f;
+            float difR = ((mat.DiffuseColor >> 16) & 0xFF) / 255f;
+            float difG = ((mat.DiffuseColor >> 8) & 0xFF) / 255f;
+            float difB = (mat.DiffuseColor & 0xFF) / 255f;
+            float emiR = ((mat.EmissiveColor >> 16) & 0xFF) / 255f;
+            float emiG = ((mat.EmissiveColor >> 8) & 0xFF) / 255f;
+            float emiB = (mat.EmissiveColor & 0xFF) / 255f;
+
+            if (mat.VertexColorTracking)
+            {
+                ambR = difR = vr; ambG = difG = vg; ambB = difB = vb; difA = va;
+            }
+
+            oA = difA;
+            if (g3d.Lights.Count == 0)
+            {
+                oR = Math.Min(1f, difR + emiR);
+                oG = Math.Min(1f, difG + emiG);
+                oB = Math.Min(1f, difB + emiB);
+                return;
+            }
+
+            float nx = 0f, ny = 0f, nz = 1f;
+            if (normals != null)
+            {
+                float lx = normals.GetFloat(vIdx, 0);
+                float ly = normals.GetFloat(vIdx, 1);
+                float lz = normals.GetFloat(vIdx, 2);
+                nx = mv[0] * lx + mv[1] * ly + mv[2] * lz;
+                ny = mv[4] * lx + mv[5] * ly + mv[6] * lz;
+                nz = mv[8] * lx + mv[9] * ly + mv[10] * lz;
+                float nlen = (float)Math.Sqrt(nx * nx + ny * ny + nz * nz);
+                if (nlen > 1e-6f) { nx /= nlen; ny /= nlen; nz /= nlen; }
+            }
+
+            float r = emiR, g = emiG, b = emiB;
+            for (int li = 0; li < g3d.Lights.Count; li++)
+            {
+                var l = g3d.Lights[li];
+                if (l == null) continue;
+                float inten = l.Intensity;
+                float lr = ((l.Color >> 16) & 0xFF) / 255f * inten;
+                float lg = ((l.Color >> 8) & 0xFF) / 255f * inten;
+                float lb = (l.Color & 0xFF) / 255f * inten;
+                if (l.Mode == M3g.LIGHT_AMBIENT)
+                {
+                    r += ambR * lr; g += ambG * lg; b += ambB * lb;
+                }
+                else
+                {
+                    float[] lm = g3d.LightTransforms[li].M;
+                    // Light direction in view space (approximate: world Z axis of light)
+                    float dx = lm[2], dy = lm[6], dz = lm[10];
+                    float dlen = (float)Math.Sqrt(dx * dx + dy * dy + dz * dz);
+                    if (dlen > 1e-6f) { dx /= dlen; dy /= dlen; dz /= dlen; }
+                    float ndotl = Math.Max(0f, nx * dx + ny * dy + nz * dz);
+                    r += difR * lr * ndotl;
+                    g += difG * lg * ndotl;
+                    b += difB * lb * ndotl;
+                }
+            }
+            oR = Math.Min(1f, r);
+            oG = Math.Min(1f, g);
+            oB = Math.Min(1f, b);
+        }
+
+        private static void ClipAndDrawTriangle(M3gGraphics3D g3d, Graphics g, int vx, int vy, int vw, int vh,
+            M3gAppearance app, Vert v0, Vert v1, Vert v2)
+        {
+            // Clip against near plane: Cz + Cw >= 0 (and Cw > 1e-5f)
+            bool in0 = v0.Cz + v0.Cw >= 0f && v0.Cw > 1e-5f;
+            bool in1 = v1.Cz + v1.Cw >= 0f && v1.Cw > 1e-5f;
+            bool in2 = v2.Cz + v2.Cw >= 0f && v2.Cw > 1e-5f;
+
+            if (!in0 && !in1 && !in2) return;
+            if (in0 && in1 && in2)
+            {
+                DrawScreenTriangle(g3d, g, vx, vy, vw, vh, app, v0, v1, v2);
+                return;
+            }
+
+            // Sutherland-Hodgman 1-plane clip
+            var poly = new Vert[4];
+            int count = 0;
+            Vert[] src = new[] { v0, v1, v2 };
+            bool[] ins = new[] { in0, in1, in2 };
+            for (int i = 0; i < 3; i++)
+            {
+                int j = (i + 1) % 3;
+                if (ins[i]) poly[count++] = src[i];
+                if (ins[i] != ins[j])
+                {
+                    float d0 = src[i].Cz + src[i].Cw;
+                    float d1 = src[j].Cz + src[j].Cw;
+                    float t = d0 / (d0 - d1);
+                    poly[count++] = LerpVert(src[i], src[j], t);
+                }
+            }
+            if (count >= 3) DrawScreenTriangle(g3d, g, vx, vy, vw, vh, app, poly[0], poly[1], poly[2]);
+            if (count == 4) DrawScreenTriangle(g3d, g, vx, vy, vw, vh, app, poly[0], poly[2], poly[3]);
+        }
+
+        private static Vert LerpVert(Vert a, Vert b, float t)
+        {
+            return new Vert
+            {
+                Cx = a.Cx + (b.Cx - a.Cx) * t,
+                Cy = a.Cy + (b.Cy - a.Cy) * t,
+                Cz = a.Cz + (b.Cz - a.Cz) * t,
+                Cw = a.Cw + (b.Cw - a.Cw) * t,
+                Vx = a.Vx + (b.Vx - a.Vx) * t,
+                Vy = a.Vy + (b.Vy - a.Vy) * t,
+                Vz = a.Vz + (b.Vz - a.Vz) * t,
+                U = a.U + (b.U - a.U) * t,
+                V = a.V + (b.V - a.V) * t,
+                R = a.R + (b.R - a.R) * t,
+                G = a.G + (b.G - a.G) * t,
+                B = a.B + (b.B - a.B) * t,
+                A = a.A + (b.A - a.A) * t,
+            };
+        }
+
+        private static void DrawScreenTriangle(M3gGraphics3D g3d, Graphics g, int vx, int vy, int vw, int vh,
+            M3gAppearance app, Vert v0, Vert v1, Vert v2)
+        {
+            float iw0 = 1f / Math.Max(1e-5f, v0.Cw);
+            float iw1 = 1f / Math.Max(1e-5f, v1.Cw);
+            float iw2 = 1f / Math.Max(1e-5f, v2.Cw);
+
+            float sx0 = vx + (v0.Cx * iw0 * 0.5f + 0.5f) * vw;
+            float sy0 = vy + (0.5f - v0.Cy * iw0 * 0.5f) * vh;
+            float sz0 = v0.Cz * iw0 * 0.5f + 0.5f;
+
+            float sx1 = vx + (v1.Cx * iw1 * 0.5f + 0.5f) * vw;
+            float sy1 = vy + (0.5f - v1.Cy * iw1 * 0.5f) * vh;
+            float sz1 = v1.Cz * iw1 * 0.5f + 0.5f;
+
+            float sx2 = vx + (v2.Cx * iw2 * 0.5f + 0.5f) * vw;
+            float sy2 = vy + (0.5f - v2.Cy * iw2 * 0.5f) * vh;
+            float sz2 = v2.Cz * iw2 * 0.5f + 0.5f;
+
+            float area = (sx1 - sx0) * (sy2 - sy0) - (sy1 - sy0) * (sx2 - sx0);
+            if (Math.Abs(area) < 1e-4f) return;
+
+            var pm = app.PolygonMode;
+            int culling = pm != null ? pm.Culling : M3g.POLY_CULL_BACK;
+            int winding = pm != null ? pm.Winding : M3g.POLY_WINDING_CCW;
+            // In Y-down screen space, CCW in NDC has negative signed area.
+            bool isFront = winding == M3g.POLY_WINDING_CCW ? (area < 0f) : (area > 0f);
+            if (culling == M3g.POLY_CULL_BACK && !isFront) return;
+            if (culling == M3g.POLY_CULL_FRONT && isFront) return;
+
+            int minX = Math.Max(Math.Max(0, vx), (int)Math.Floor(Math.Min(sx0, Math.Min(sx1, sx2))));
+            int maxX = Math.Min(Math.Min(g.BufferWidth - 1, vx + vw - 1), (int)Math.Ceiling(Math.Max(sx0, Math.Max(sx1, sx2))));
+            int minY = Math.Max(Math.Max(0, vy), (int)Math.Floor(Math.Min(sy0, Math.Min(sy1, sy2))));
+            int maxY = Math.Min(Math.Min(g.BufferHeight - 1, vy + vh - 1), (int)Math.Ceiling(Math.Max(sy0, Math.Max(sy1, sy2))));
+            if (minX > maxX || minY > maxY) return;
+
+            var cm = app.CompositingMode;
+            bool depthTest = cm == null || cm.DepthTest;
+            bool depthWrite = cm == null || cm.DepthWrite;
+            bool colorWrite = cm == null || cm.ColorWrite;
+            int blending = cm != null ? cm.Blending : M3g.COMP_REPLACE;
+            float alphaThresh = cm != null ? cm.AlphaThreshold : 0f;
+
+            var tex = app.Textures[0];
+            var img = tex != null ? tex.Image : null;
+            int[] texPix = img != null ? img.Pixels : null;
+            int tw = img != null ? img.Width : 0, th = img != null ? img.Height : 0;
+            int texBlend = tex != null ? tex.Blending : M3g.TEX_FUNC_MODULATE;
+            bool wrapS = tex == null || tex.WrapS == M3g.TEX_WRAP_REPEAT;
+            bool wrapT = tex == null || tex.WrapT == M3g.TEX_WRAP_REPEAT;
+
+            var fog = app.Fog;
+            float invArea = 1f / area;
+
+            float u0w = v0.U * iw0, v0w = v0.V * iw0;
+            float u1w = v1.U * iw1, v1w = v1.V * iw1;
+            float u2w = v2.U * iw2, v2w = v2.V * iw2;
+
+            for (int y = minY; y <= maxY; y++)
+            {
+                float py = y + 0.5f;
+                int row = y * g.BufferWidth;
+                for (int x = minX; x <= maxX; x++)
+                {
+                    float px = x + 0.5f;
+                    float w0 = ((sx1 - px) * (sy2 - py) - (sy1 - py) * (sx2 - px)) * invArea;
+                    float w1 = ((sx2 - px) * (sy0 - py) - (sy2 - py) * (sx0 - px)) * invArea;
+                    float w2 = 1f - w0 - w1;
+                    if (w0 < -1e-4f || w1 < -1e-4f || w2 < -1e-4f) continue;
+
+                    float z = w0 * sz0 + w1 * sz1 + w2 * sz2;
+                    if (z < 0f || z > 1f) continue;
+                    int idx = row + x;
+                    if (depthTest && z >= g3d.ZBuffer[idx]) continue;
+
+                    float cr = w0 * v0.R + w1 * v1.R + w2 * v2.R;
+                    float cg = w0 * v0.G + w1 * v1.G + w2 * v2.G;
+                    float cb = w0 * v0.B + w1 * v1.B + w2 * v2.B;
+                    float ca = w0 * v0.A + w1 * v1.A + w2 * v2.A;
+
+                    if (texPix != null && tw > 0 && th > 0)
+                    {
+                        float iw = w0 * iw0 + w1 * iw1 + w2 * iw2;
+                        float u = (w0 * u0w + w1 * u1w + w2 * u2w) / Math.Max(1e-6f, iw);
+                        float v = (w0 * v0w + w1 * v1w + w2 * v2w) / Math.Max(1e-6f, iw);
+                        if (wrapS) u = u - (float)Math.Floor(u); else u = Math.Max(0f, Math.Min(0.9999f, u));
+                        if (wrapT) v = v - (float)Math.Floor(v); else v = Math.Max(0f, Math.Min(0.9999f, v));
+                        int tx = Math.Max(0, Math.Min(tw - 1, (int)(u * tw)));
+                        int ty = Math.Max(0, Math.Min(th - 1, (int)(v * th)));
+                        int tp = texPix[ty * tw + tx];
+                        float ta = ((tp >> 24) & 0xFF) / 255f;
+                        float tr = ((tp >> 16) & 0xFF) / 255f;
+                        float tg = ((tp >> 8) & 0xFF) / 255f;
+                        float tb = (tp & 0xFF) / 255f;
+
+                        if (texBlend == M3g.TEX_FUNC_REPLACE) { cr = tr; cg = tg; cb = tb; ca = ta; }
+                        else if (texBlend == M3g.TEX_FUNC_DECAL)
+                        {
+                            cr = cr * (1f - ta) + tr * ta;
+                            cg = cg * (1f - ta) + tg * ta;
+                            cb = cb * (1f - ta) + tb * ta;
+                        }
+                        else if (texBlend == M3g.TEX_FUNC_ADD)
+                        {
+                            cr = Math.Min(1f, cr + tr); cg = Math.Min(1f, cg + tg); cb = Math.Min(1f, cb + tb); ca *= ta;
+                        }
+                        else // MODULATE / BLEND
+                        {
+                            cr *= tr; cg *= tg; cb *= tb; ca *= ta;
+                        }
+                    }
+
+                    if (ca < alphaThresh) continue;
+                    if (depthWrite) g3d.ZBuffer[idx] = z;
+                    if (!colorWrite) continue;
+
+                    if (fog != null)
+                    {
+                        float dist = Math.Abs(w0 * v0.Vz + w1 * v1.Vz + w2 * v2.Vz);
+                        float f = fog.Mode == M3g.FOG_EXPONENTIAL
+                            ? (float)Math.Exp(-fog.Density * dist)
+                            : (fog.Far != fog.Near ? Math.Max(0f, Math.Min(1f, (fog.Far - dist) / (fog.Far - fog.Near))) : 1f);
+                        float fr = ((fog.Color >> 16) & 0xFF) / 255f;
+                        float fg = ((fog.Color >> 8) & 0xFF) / 255f;
+                        float fb = (fog.Color & 0xFF) / 255f;
+                        cr = f * cr + (1f - f) * fr;
+                        cg = f * cg + (1f - f) * fg;
+                        cb = f * cb + (1f - f) * fb;
+                    }
+
+                    int sr = Clamp255(cr * 255f), sg = Clamp255(cg * 255f), sb = Clamp255(cb * 255f), sa = Clamp255(ca * 255f);
+                    if (blending == M3g.COMP_REPLACE || (blending == M3g.COMP_ALPHA && sa == 255))
+                    {
+                        g.BufferPixels[idx] = unchecked((int)0xFF000000) | (sr << 16) | (sg << 8) | sb;
+                    }
+                    else
+                    {
+                        int dst = g.BufferPixels[idx];
+                        int dr = (dst >> 16) & 0xFF, dg = (dst >> 8) & 0xFF, db = dst & 0xFF;
+                        int nr = sr, ng = sg, nb = sb;
+                        if (blending == M3g.COMP_ALPHA)
+                        {
+                            int inv = 255 - sa;
+                            nr = (sr * sa + dr * inv) / 255;
+                            ng = (sg * sa + dg * inv) / 255;
+                            nb = (sb * sa + db * inv) / 255;
+                        }
+                        else if (blending == M3g.COMP_ALPHA_ADD)
+                        {
+                            nr = Math.Min(255, dr + (sr * sa) / 255);
+                            ng = Math.Min(255, dg + (sg * sa) / 255);
+                            nb = Math.Min(255, db + (sb * sa) / 255);
+                        }
+                        else if (blending == M3g.COMP_MODULATE)
+                        {
+                            nr = (sr * dr) / 255; ng = (sg * dg) / 255; nb = (sb * db) / 255;
+                        }
+                        else if (blending == M3g.COMP_MODULATE_X2)
+                        {
+                            nr = Math.Min(255, (sr * dr * 2) / 255);
+                            ng = Math.Min(255, (sg * dg * 2) / 255);
+                            nb = Math.Min(255, (sb * db * 2) / 255);
+                        }
+                        g.BufferPixels[idx] = unchecked((int)0xFF000000) | (nr << 16) | (ng << 8) | nb;
+                    }
+                }
+            }
+        }
+
+        private static void RenderSprite(M3gGraphics3D g3d, M3gSprite3D spr, M3gTransform model)
+        {
+            if (spr.Image == null || spr.Image.Pixels == null || g3d.ActiveCamera == null) return;
+            Graphics g = g3d.BoundTarget.G;
+            int vx, vy, vw, vh;
+            GetViewport(g3d, g, out vx, out vy, out vw, out vh);
+            if (vw <= 0 || vh <= 0) return;
+
+            var view = new M3gTransform(g3d.ActiveCameraTransform);
+            try { view.Invert(); } catch { view.SetIdentity(); }
+            var mvp = new M3gTransform(g3d.ActiveCamera.GenericMatrix);
+            mvp.PostMultiply(view);
+            mvp.PostMultiply(model);
+            float[] mm = mvp.M;
+            float cw = mm[15];
+            if (cw <= 1e-5f) return;
+            float cx = mm[3] / cw, cy = mm[7] / cw, cz = mm[11] / cw * 0.5f + 0.5f;
+            if (cz < 0f || cz > 1f) return;
+
+            int scx = (int)(vx + (cx * 0.5f + 0.5f) * vw);
+            int scy = (int)(vy + (0.5f - cy * 0.5f) * vh);
+            int sw = spr.CropW != 0 ? Math.Abs(spr.CropW) : spr.Image.Width;
+            int sh = spr.CropH != 0 ? Math.Abs(spr.CropH) : spr.Image.Height;
+            int x0 = scx - sw / 2, y0 = scy - sh / 2;
+            for (int y = 0; y < sh; y++)
+            {
+                int dy = y0 + y;
+                if (dy < vy || dy >= vy + vh || dy < 0 || dy >= g.BufferHeight) continue;
+                int sy = (spr.CropY + y) % spr.Image.Height;
+                if (sy < 0) sy += spr.Image.Height;
+                for (int x = 0; x < sw; x++)
+                {
+                    int dx = x0 + x;
+                    if (dx < vx || dx >= vx + vw || dx < 0 || dx >= g.BufferWidth) continue;
+                    int idx = dy * g.BufferWidth + dx;
+                    if (cz >= g3d.ZBuffer[idx]) continue;
+                    int sx = (spr.CropX + x) % spr.Image.Width;
+                    if (sx < 0) sx += spr.Image.Width;
+                    int p = spr.Image.Pixels[sy * spr.Image.Width + sx];
+                    int a = (p >> 24) & 0xFF;
+                    if (a < 16) continue;
+                    g3d.ZBuffer[idx] = cz;
+                    g.BufferPixels[idx] = unchecked((int)0xFF000000) | (p & 0x00FFFFFF);
+                }
+            }
+        }
+
+        private static int Clamp255(float v) { return v <= 0f ? 0 : (v >= 255f ? 255 : (int)v); }
+    }
+}
