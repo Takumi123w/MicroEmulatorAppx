@@ -573,10 +573,15 @@ namespace MicroEmu.Interp
                 case 178: case 179: case 180: case 181:
                 {
                     FieldRef fr = FieldRefAt(f, U2(c, pc + 1));
+                    if (!fr.DeclResolved && (op == 180 || op == 181))
+                    {
+                        fr.DeclOwner = vm.ResolveFieldOwner(fr.Owner, fr.Name, fr.Desc);
+                        fr.DeclResolved = true;
+                    }
                     if (op == 178) f.Push(vm.GetStatic(fr.Owner, fr.Name, fr.Desc));
                     else if (op == 179) vm.PutStatic(fr.Owner, fr.Name, fr.Desc, f.Pop());
-                    else if (op == 180) { object o = f.Pop(); f.Push(Vm.GetField(o, fr.Name, fr.Desc)); }
-                    else { object v = f.Pop(); object o = f.Pop(); Vm.PutField(o, fr.Name, fr.Desc, v); }
+                    else if (op == 180) { object o = f.Pop(); f.Push(Vm.GetField(vm, o, fr.DeclOwner ?? fr.Owner, fr.Name, fr.Desc)); }
+                    else { object v = f.Pop(); object o = f.Pop(); Vm.PutField(vm, o, fr.DeclOwner ?? fr.Owner, fr.Name, fr.Desc, v); }
                     f.Pc += 3; return;
                 }
                 case 182: case 183: case 184: case 185:
@@ -769,6 +774,8 @@ namespace MicroEmu.Interp
         private sealed class FieldRef
         {
             public string Owner, Name, Desc;
+            public string DeclOwner;
+            public bool DeclResolved;
         }
 
         private sealed class MemberRef

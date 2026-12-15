@@ -130,7 +130,10 @@ namespace MicroEmu.Interp
             var o = new JObject(c);
             for (var k = c; k != null; k = k.Super)
             {
-                foreach (var f in k.InstFields) o.Fields[FieldKey(f[0], f[1])] = ClassParser.DefaultValue(f[1]);
+                foreach (var f in k.InstFields)
+                {
+                    o.Fields[ScopedFieldKey(k.Name, f[0], f[1])] = ClassParser.DefaultValue(f[1]);
+                }
             }
             return o;
         }
@@ -322,10 +325,24 @@ namespace MicroEmu.Interp
 
         // ---------- statics and fields ----------
 
-        // Obfuscated jarsh can declare several fields with the same name but different types
-        // (e.g. two fields called "a"). Java distinguishes them by descriptor, so field storage is
-        // keyed by name+descriptor throughout the interpreter.
+        // Obfuscated jars can declare several fields with the same name but different types
+        // (e.g. two fields called "a"), or a subclass and superclass can declare fields with the
+        // same name and type (e.g. w.b:I and aa.b:I). Key instance fields by declaring class + name + desc.
         public static string FieldKey(string name, string desc) { return name + ":" + desc; }
+        public static string ScopedFieldKey(string owner, string name, string desc) { return owner + "." + name + ":" + desc; }
+
+        public string ResolveFieldOwner(string owner, string name, string desc)
+        {
+            var c = owner != null ? Classes.Get(owner) : null;
+            for (var k = c; k != null; k = k.Super)
+            {
+                foreach (var f in k.InstFields)
+                {
+                    if (f[0] == name && (desc == null || f[1] == desc)) return k.Name;
+                }
+            }
+            return null;
+        }
 
         private static JClass StaticOwner(JClass c, string name, string desc)
         {
@@ -389,29 +406,51 @@ namespace MicroEmu.Interp
 
         public static object GetField(object o, string name)
         {
-            return GetField(o, name, null);
+            return GetField(Current, o, null, name, null);
         }
 
         public static object GetField(object o, string name, string desc)
         {
+            return GetField(Current, o, null, name, desc);
+        }
+
+        public static object GetField(Vm vm, object o, string owner, string name, string desc)
+        {
             if (o == null) throw new NullReferenceException(name);
             var jo = o as JObject;
             if (jo == null) throw new MissingFieldException(name);
+            string decl = vm != null ? vm.ResolveFieldOwner(owner ?? jo.Cls.Name, name, desc) : null;
             object v;
+            if (decl != null)
+            {
+                string skey = ScopedFieldKey(decl, name, desc);
+                if (jo.Fields.TryGetValue(skey, out v)) return v;
+            }
             string key = desc == null ? (FindKey(jo.Fields, name) ?? FieldKey(name, "")) : FieldKey(name, desc);
             return jo.Fields.TryGetValue(key, out v) ? v : null;
         }
 
         public static void PutField(object o, string name, object v)
         {
-            PutField(o, name, null, v);
+            PutField(Current, o, null, name, null, v);
         }
 
         public static void PutField(object o, string name, string desc, object v)
         {
+            PutField(Current, o, null, name, desc, v);
+        }
+
+        public static void PutField(Vm vm, object o, string owner, string name, string desc, object v)
+        {
             if (o == null) throw new NullReferenceException(name);
             var jo = o as JObject;
             if (jo == null) throw new MissingFieldException(name);
+            string decl = vm != null ? vm.ResolveFieldOwner(owner ?? jo.Cls.Name, name, desc) : null;
+            if (decl != null)
+            {
+                jo.Fields[ScopedFieldKey(decl, name, desc)] = v;
+                return;
+            }
             string key = desc == null ? (FindKey(jo.Fields, name) ?? FieldKey(name, "")) : FieldKey(name, desc);
             jo.Fields[key] = v;
         }
