@@ -713,15 +713,20 @@ namespace MicroEmu.Interp
             float u1w = v1.U * iw1, v1w = v1.V * iw1;
             float u2w = v2.U * iw2, v2w = v2.V * iw2;
 
-            for (int y = minY; y <= maxY; y++)
+            float dw0dx = (sy1 - sy2) * invArea;
+            float dw0dy = (sx2 - sx1) * invArea;
+            float dw1dx = (sy2 - sy0) * invArea;
+            float dw1dy = (sx0 - sx2) * invArea;
+            float startPx = minX + 0.5f, startPy = minY + 0.5f;
+            float w0Row = ((sx1 - startPx) * (sy2 - startPy) - (sy1 - startPy) * (sx2 - startPx)) * invArea;
+            float w1Row = ((sx2 - startPx) * (sy0 - startPy) - (sy2 - startPy) * (sx0 - startPx)) * invArea;
+
+            for (int y = minY; y <= maxY; y++, w0Row += dw0dy, w1Row += dw1dy)
             {
-                float py = y + 0.5f;
                 int row = y * g.BufferWidth;
-                for (int x = minX; x <= maxX; x++)
+                float w0 = w0Row, w1 = w1Row;
+                for (int x = minX; x <= maxX; x++, w0 += dw0dx, w1 += dw1dx)
                 {
-                    float px = x + 0.5f;
-                    float w0 = ((sx1 - px) * (sy2 - py) - (sy1 - py) * (sx2 - px)) * invArea;
-                    float w1 = ((sx2 - px) * (sy0 - py) - (sy2 - py) * (sx0 - px)) * invArea;
                     float w2 = 1f - w0 - w1;
                     if (w0 < -1e-4f || w1 < -1e-4f || w2 < -1e-4f) continue;
 

@@ -1,137 +1,1055 @@
-// Port of interp/Exec.java, DataOps.java, Ops.java and Flow.java: the opcode loop, one interpreted method per call.
-// Values are boxed like the Java version: int, long, float, double, string, JObject, arrays, JThrowable, null.
-// Single-threaded: monitorenter/monitorexit are no-ops for now.
+// Pre-decoded threaded bytecode engine with superinstructions, monomorphic inline caching,
+// and zero-allocation thread-local operand stacks/argument pools (100% UWP/.NET Native safe).
 using System;
 using System.Collections.Generic;
 
 namespace MicroEmu.Interp
 {
-    internal sealed class Frame
-    {
-        public readonly JMethod M;
-        public readonly byte[] Code;
-        public readonly object[] Cp;
-        public readonly int[] Tags;
-        public readonly object[] Locals;
-        public readonly object[] Stack;
-        public int Sp;
-        public int Pc;
-        public int Ipc;
-        public bool Returned;
-        public object Ret;
-
-        public Frame(JMethod m, object[] locals)
-        {
-            M = m;
-            Code = m.Code;
-            Cp = m.Owner.Cp;
-            Tags = m.Owner.Tags;
-            Locals = locals;
-            Stack = new object[m.MaxStack + 4];
-        }
-
-        public void Push(object v) { Stack[Sp++] = v; }
-        public object Pop() { return Stack[--Sp]; }
-        public int PopI() { return Vm.AsInt(Stack[--Sp]); }
-    }
-
     public static class Exec
     {
-        public static object Run(Vm vm, JMethod m, object[] locals)
+        // Superinstruction opcodes (>= 256)
+        private const int OP_ICONST = 256;
+        private const int OP_LOAD = 257;
+        private const int OP_STORE = 258;
+        private const int OP_LDC = 259;
+        private const int OP_ICONST_STORE = 260;
+        private const int OP_LOAD_STORE = 261;
+        private const int OP_LOAD_ICONST_IADD = 262;
+        private const int OP_LOAD_LOAD_IADD = 263;
+        private const int OP_ALOAD0_GETFIELD = 264;
+        private const int OP_IINC_GOTO = 265;
+        private const int OP_LOAD_IFZ_BASE = 270;       // 270..275: eq, ne, lt, ge, gt, le
+        private const int OP_LOAD_ICONST_IF_BASE = 280; // 280..285: eq, ne, lt, ge, gt, le
+
+        private struct DecodedInsn
         {
-            var f = new Frame(m, locals);
-            while (!f.Returned)
-            {
-                if (vm.Stopped) throw new VmStoppedException();
-                f.Ipc = f.Pc;
-                try
-                {
-                    int op = f.Code[f.Pc] & 0xff;
-                    if (op <= 152) DataStep(f, op);
-                    else FlowStep(vm, f, op);
-                }
-                catch (Exception t)
-                {
-                    object ex = ExceptionValue(t);
-                    if (ex == null) throw;
-                    int h = vm.FindHandler(m, f.Ipc, ex);
-                    if (h < 0)
-                    {
-                        var jt = t as JavaThrow;
-                        if (jt == null) jt = new JavaThrow(ex);
-                        if (string.IsNullOrEmpty(jt.Detail))
-                        {
-                            jt.Detail = FormatFrameDetail(f);
-                            Vm.Log("[VM] Uncaught " + jt.Message + " at " + m.Owner.Name + "." + m.Name + " | " + jt.Detail);
-                        }
-                        jt.AddFrame(m.Owner.Name + "." + m.Name + m.Desc + " (pc=" + f.Ipc + ")");
-                        throw jt;
-                    }
-                    f.Sp = 0;
-                    f.Push(ex);
-                    f.Pc = h;
-                }
-            }
-            return f.Ret;
+            public int Op;
+            public int BytePc;
+            public int Arg1;
+            public int Arg2;
+            public int Target;
+            public object Obj;
         }
 
-        private static string FormatFrameDetail(Frame f)
+        private sealed class DecodedMethod
+        {
+            public DecodedInsn[] Insns;
+            public int[] PcToInsn;
+        }
+
+        private sealed class SwitchData
+        {
+            public int Low;
+            public int High;
+            public int DefaultTarget;
+            public int[] Keys;
+            public int[] Targets;
+        }
+
+        private sealed class FieldRef
+        {
+            public string Owner, Name, Desc;
+            public string DeclOwner;
+            public string ScopedKey;
+            public string FallbackKey;
+            public bool DeclResolved;
+        }
+
+        private sealed class MemberRef
+        {
+            public string Owner, Name, Desc;
+            public string[] Params;
+            public bool ReturnsVoid;
+            public JMethod CachedStatic;
+            public bool StaticChecked;
+            public JClass LastCls;
+            public JMethod LastMethod;
+            public JMethod CachedSpecial;
+            public bool SpecialChecked;
+        }
+
+        private sealed class ClassRef
+        {
+            public string Name;
+            private JClass _jclass;
+            private bool _resolved;
+
+            public JClass Resolve(Vm vm)
+            {
+                if (!_resolved) { _jclass = vm.Classes.Get(Name); _resolved = true; }
+                return _jclass;
+            }
+        }
+
+        [ThreadStatic] private static Stack<object[]> _stackPool;
+        [ThreadStatic] private static Stack<object[]>[] _argPools;
+        private static readonly object[] EmptyArgs = new object[0];
+
+        private static object[] RentStack(int minSize)
+        {
+            var pool = _stackPool;
+            if (pool != null && pool.Count > 0)
+            {
+                var arr = pool.Pop();
+                if (arr.Length >= minSize) return arr;
+            }
+            return new object[Math.Max(64, minSize)];
+        }
+
+        private static void ReturnStack(object[] s, int clearLen)
+        {
+            if (s == null) return;
+            Array.Clear(s, 0, Math.Min(s.Length, clearLen));
+            var pool = _stackPool;
+            if (pool == null) _stackPool = pool = new Stack<object[]>(32);
+            if (pool.Count < 64) pool.Push(s);
+        }
+
+        private static object[] RentArgs(int n)
+        {
+            if (n == 0) return EmptyArgs;
+            if (n > 8) return new object[n];
+            var pools = _argPools;
+            if (pools != null && pools[n] != null && pools[n].Count > 0)
+                return pools[n].Pop();
+            return new object[n];
+        }
+
+        private static void ReturnArgs(object[] args)
+        {
+            if (args == null || args.Length == 0 || args.Length > 8) return;
+            Array.Clear(args, 0, args.Length);
+            var pools = _argPools;
+            if (pools == null) _argPools = pools = new Stack<object[]>[9];
+            var pool = pools[args.Length];
+            if (pool == null) pools[args.Length] = pool = new Stack<object[]>(16);
+            if (pool.Count < 32) pool.Push(args);
+        }
+
+        public static object Run(Vm vm, JMethod m, object[] locals)
+        {
+            var dm = (DecodedMethod)m.DecodedCode ?? GetOrDecode(m);
+            var insns = dm.Insns;
+            int stackSize = m.MaxStack + 4;
+            object[] s = RentStack(stackSize);
+            object[] l = locals;
+            int sp = 0;
+            int ip = 0;
+            int maxSp = 0;
+
+            try
+            {
+                while (true)
+                {
+                    if (vm.Stopped) throw new VmStoppedException();
+                    try
+                    {
+                        while (true)
+                        {
+                            var insn = insns[ip];
+                            int op = insn.Op;
+                            if (sp > maxSp) maxSp = sp;
+                            switch (op)
+                            {
+                                // ---- Superinstructions ----
+                                case OP_ICONST_STORE:
+                                    l[insn.Arg1] = insn.Arg2;
+                                    ip++;
+                                    continue;
+                                case OP_LOAD_STORE:
+                                    l[insn.Arg1] = l[insn.Arg2];
+                                    ip++;
+                                    continue;
+                                case OP_LOAD_ICONST_IADD:
+                                    s[sp++] = unchecked(Vm.AsInt(l[insn.Arg1]) + insn.Arg2);
+                                    ip++;
+                                    continue;
+                                case OP_LOAD_LOAD_IADD:
+                                    s[sp++] = unchecked(Vm.AsInt(l[insn.Arg1]) + Vm.AsInt(l[insn.Arg2]));
+                                    ip++;
+                                    continue;
+                                case OP_ALOAD0_GETFIELD:
+                                {
+                                    var fr = (FieldRef)insn.Obj;
+                                    if (!fr.DeclResolved)
+                                    {
+                                        fr.DeclOwner = vm.ResolveFieldOwner(fr.Owner, fr.Name, fr.Desc);
+                                        fr.ScopedKey = fr.DeclOwner != null ? Vm.ScopedFieldKey(fr.DeclOwner, fr.Name, fr.Desc) : null;
+                                        fr.FallbackKey = Vm.FieldKey(fr.Name, fr.Desc);
+                                        fr.DeclResolved = true;
+                                    }
+                                    s[sp++] = Vm.GetFieldFast(l[0], fr.ScopedKey, fr.FallbackKey);
+                                    ip++;
+                                    continue;
+                                }
+                                case OP_IINC_GOTO:
+                                    l[insn.Arg1] = unchecked(Vm.AsInt(l[insn.Arg1]) + insn.Arg2);
+                                    if (vm.Stopped) throw new VmStoppedException();
+                                    ip = insn.Target;
+                                    continue;
+                                case OP_LOAD_IFZ_BASE:
+                                case OP_LOAD_IFZ_BASE + 1:
+                                case OP_LOAD_IFZ_BASE + 2:
+                                case OP_LOAD_IFZ_BASE + 3:
+                                case OP_LOAD_IFZ_BASE + 4:
+                                case OP_LOAD_IFZ_BASE + 5:
+                                {
+                                    int v = Vm.AsInt(l[insn.Arg1]);
+                                    if (CmpI(op - OP_LOAD_IFZ_BASE, v, 0))
+                                    {
+                                        if (vm.Stopped) throw new VmStoppedException();
+                                        ip = insn.Target;
+                                    }
+                                    else ip++;
+                                    continue;
+                                }
+                                case OP_LOAD_ICONST_IF_BASE:
+                                case OP_LOAD_ICONST_IF_BASE + 1:
+                                case OP_LOAD_ICONST_IF_BASE + 2:
+                                case OP_LOAD_ICONST_IF_BASE + 3:
+                                case OP_LOAD_ICONST_IF_BASE + 4:
+                                case OP_LOAD_ICONST_IF_BASE + 5:
+                                {
+                                    int a = Vm.AsInt(l[insn.Arg1]);
+                                    if (CmpI(op - OP_LOAD_ICONST_IF_BASE, a, insn.Arg2))
+                                    {
+                                        if (vm.Stopped) throw new VmStoppedException();
+                                        ip = insn.Target;
+                                    }
+                                    else ip++;
+                                    continue;
+                                }
+
+                                // ---- Normalized hot opcodes ----
+                                case OP_ICONST:
+                                    s[sp++] = insn.Arg1;
+                                    ip++;
+                                    continue;
+                                case OP_LOAD:
+                                    s[sp++] = l[insn.Arg1];
+                                    ip++;
+                                    continue;
+                                case OP_STORE:
+                                    l[insn.Arg1] = s[--sp];
+                                    ip++;
+                                    continue;
+                                case OP_LDC:
+                                    s[sp++] = insn.Obj;
+                                    ip++;
+                                    continue;
+
+                                // ---- Standard opcodes ----
+                                case 0: ip++; continue;
+                                case 1: s[sp++] = null; ip++; continue;
+                                case 9: case 10: s[sp++] = (long)(op - 9); ip++; continue;
+                                case 11: case 12: case 13: s[sp++] = (float)(op - 11); ip++; continue;
+                                case 14: case 15: s[sp++] = (double)(op - 14); ip++; continue;
+
+                                // array loads
+                                case 46: { int i = Vm.AsInt(s[--sp]); var a = (int[])s[--sp]; s[sp++] = a[i]; ip++; continue; }
+                                case 47: { int i = Vm.AsInt(s[--sp]); var a = (long[])s[--sp]; s[sp++] = a[i]; ip++; continue; }
+                                case 48: { int i = Vm.AsInt(s[--sp]); var a = (float[])s[--sp]; s[sp++] = a[i]; ip++; continue; }
+                                case 49: { int i = Vm.AsInt(s[--sp]); var a = (double[])s[--sp]; s[sp++] = a[i]; ip++; continue; }
+                                case 50: { int i = Vm.AsInt(s[--sp]); var a = (object[])s[--sp]; s[sp++] = a[i]; ip++; continue; }
+                                case 51: { int i = Vm.AsInt(s[--sp]); var a = (byte[])s[--sp]; s[sp++] = (int)(sbyte)a[i]; ip++; continue; }
+                                case 52: { int i = Vm.AsInt(s[--sp]); var a = (char[])s[--sp]; s[sp++] = (int)a[i]; ip++; continue; }
+                                case 53: { int i = Vm.AsInt(s[--sp]); var a = (short[])s[--sp]; s[sp++] = (int)a[i]; ip++; continue; }
+
+                                // array stores
+                                case 79: { object v = s[--sp]; int i = Vm.AsInt(s[--sp]); var a = (int[])s[--sp]; a[i] = Vm.AsInt(v); ip++; continue; }
+                                case 80: { object v = s[--sp]; int i = Vm.AsInt(s[--sp]); var a = (long[])s[--sp]; a[i] = Vm.AsLong(v); ip++; continue; }
+                                case 81: { object v = s[--sp]; int i = Vm.AsInt(s[--sp]); var a = (float[])s[--sp]; a[i] = Vm.AsFloat(v); ip++; continue; }
+                                case 82: { object v = s[--sp]; int i = Vm.AsInt(s[--sp]); var a = (double[])s[--sp]; a[i] = Vm.AsDouble(v); ip++; continue; }
+                                case 83: { object v = s[--sp]; int i = Vm.AsInt(s[--sp]); var a = (object[])s[--sp]; a[i] = v; ip++; continue; }
+                                case 84: { object v = s[--sp]; int i = Vm.AsInt(s[--sp]); var a = (byte[])s[--sp]; a[i] = unchecked((byte)Vm.AsInt(v)); ip++; continue; }
+                                case 85: { object v = s[--sp]; int i = Vm.AsInt(s[--sp]); var a = (char[])s[--sp]; a[i] = unchecked((char)Vm.AsInt(v)); ip++; continue; }
+                                case 86: { object v = s[--sp]; int i = Vm.AsInt(s[--sp]); var a = (short[])s[--sp]; a[i] = unchecked((short)Vm.AsInt(v)); ip++; continue; }
+
+                                // stack manipulation
+                                case 87: sp--; ip++; continue;
+                                case 88: { object v = s[--sp]; if (!IsCat2(v)) sp--; ip++; continue; }
+                                case 89: { object v1 = s[sp - 1]; s[sp++] = v1; ip++; continue; }
+                                case 90: { object v1 = s[--sp], v2 = s[--sp]; s[sp++] = v1; s[sp++] = v2; s[sp++] = v1; ip++; continue; }
+                                case 91:
+                                {
+                                    object v1 = s[--sp], v2 = s[--sp];
+                                    if (IsCat2(v2)) { s[sp++] = v1; s[sp++] = v2; s[sp++] = v1; }
+                                    else { object v3 = s[--sp]; s[sp++] = v1; s[sp++] = v3; s[sp++] = v2; s[sp++] = v1; }
+                                    ip++; continue;
+                                }
+                                case 92:
+                                {
+                                    object v1 = s[--sp];
+                                    if (IsCat2(v1)) { s[sp++] = v1; s[sp++] = v1; }
+                                    else { object v2 = s[--sp]; s[sp++] = v2; s[sp++] = v1; s[sp++] = v2; s[sp++] = v1; }
+                                    ip++; continue;
+                                }
+                                case 93:
+                                {
+                                    object v1 = s[--sp];
+                                    if (IsCat2(v1)) { object v2 = s[--sp]; s[sp++] = v1; s[sp++] = v2; s[sp++] = v1; }
+                                    else { object v2 = s[--sp], v3 = s[--sp]; s[sp++] = v2; s[sp++] = v1; s[sp++] = v3; s[sp++] = v2; s[sp++] = v1; }
+                                    ip++; continue;
+                                }
+                                case 94:
+                                {
+                                    object v1 = s[--sp];
+                                    if (IsCat2(v1))
+                                    {
+                                        object v2 = s[--sp];
+                                        if (IsCat2(v2)) { s[sp++] = v1; s[sp++] = v2; s[sp++] = v1; }
+                                        else { object v3 = s[--sp]; s[sp++] = v1; s[sp++] = v3; s[sp++] = v2; s[sp++] = v1; }
+                                    }
+                                    else
+                                    {
+                                        object v2 = s[--sp], v3 = s[--sp];
+                                        if (IsCat2(v3)) { s[sp++] = v2; s[sp++] = v1; s[sp++] = v3; s[sp++] = v2; s[sp++] = v1; }
+                                        else { object v4 = s[--sp]; s[sp++] = v2; s[sp++] = v1; s[sp++] = v4; s[sp++] = v3; s[sp++] = v2; s[sp++] = v1; }
+                                    }
+                                    ip++; continue;
+                                }
+                                case 95: { object v1 = s[--sp], v2 = s[--sp]; s[sp++] = v1; s[sp++] = v2; ip++; continue; }
+
+                                // int arithmetic fast-paths
+                                case 96: { int b = Vm.AsInt(s[--sp]); s[sp - 1] = unchecked(Vm.AsInt(s[sp - 1]) + b); ip++; continue; }
+                                case 100: { int b = Vm.AsInt(s[--sp]); s[sp - 1] = unchecked(Vm.AsInt(s[sp - 1]) - b); ip++; continue; }
+                                case 104: { int b = Vm.AsInt(s[--sp]); s[sp - 1] = unchecked(Vm.AsInt(s[sp - 1]) * b); ip++; continue; }
+                                case 108: { int b = Vm.AsInt(s[--sp]); s[sp - 1] = Vm.AsInt(s[sp - 1]) / b; ip++; continue; }
+                                case 112: { int b = Vm.AsInt(s[--sp]); s[sp - 1] = Vm.AsInt(s[sp - 1]) % b; ip++; continue; }
+                                case 132:
+                                    l[insn.Arg1] = unchecked(Vm.AsInt(l[insn.Arg1]) + insn.Arg2);
+                                    ip++;
+                                    continue;
+
+                                // branches
+                                case 153: case 154: case 155: case 156: case 157: case 158:
+                                {
+                                    int v = Vm.AsInt(s[--sp]);
+                                    if (CmpI(op - 153, v, 0))
+                                    {
+                                        if (vm.Stopped) throw new VmStoppedException();
+                                        ip = insn.Target;
+                                    }
+                                    else ip++;
+                                    continue;
+                                }
+                                case 159: case 160: case 161: case 162: case 163: case 164:
+                                {
+                                    int b = Vm.AsInt(s[--sp]), a = Vm.AsInt(s[--sp]);
+                                    if (CmpI(op - 159, a, b))
+                                    {
+                                        if (vm.Stopped) throw new VmStoppedException();
+                                        ip = insn.Target;
+                                    }
+                                    else ip++;
+                                    continue;
+                                }
+                                case 165: case 166:
+                                {
+                                    object b = s[--sp], a = s[--sp];
+                                    if (ReferenceEquals(a, b) == (op == 165))
+                                    {
+                                        if (vm.Stopped) throw new VmStoppedException();
+                                        ip = insn.Target;
+                                    }
+                                    else ip++;
+                                    continue;
+                                }
+                                case 167:
+                                case 200:
+                                    if (vm.Stopped) throw new VmStoppedException();
+                                    ip = insn.Target;
+                                    continue;
+                                case 168:
+                                case 201:
+                                    s[sp++] = insn.Arg1;
+                                    ip = insn.Target;
+                                    continue;
+                                case 169:
+                                {
+                                    int retBytePc = Vm.AsInt(l[insn.Arg1]);
+                                    ip = dm.PcToInsn[retBytePc];
+                                    continue;
+                                }
+                                case 170:
+                                {
+                                    var sw = (SwitchData)insn.Obj;
+                                    int key = Vm.AsInt(s[--sp]);
+                                    ip = (key < sw.Low || key > sw.High) ? sw.DefaultTarget : sw.Targets[key - sw.Low];
+                                    continue;
+                                }
+                                case 171:
+                                {
+                                    var sw = (SwitchData)insn.Obj;
+                                    int key = Vm.AsInt(s[--sp]);
+                                    int target = sw.DefaultTarget;
+                                    int[] keys = sw.Keys;
+                                    for (int i = 0; i < keys.Length; i++)
+                                    {
+                                        if (keys[i] == key) { target = sw.Targets[i]; break; }
+                                    }
+                                    ip = target;
+                                    continue;
+                                }
+
+                                // returns
+                                case 172: case 173: case 174: case 175: case 176:
+                                    return s[--sp];
+                                case 177:
+                                    return null;
+
+                                // fields (with pre-resolved ScopedKey/FallbackKey)
+                                case 178:
+                                {
+                                    var fr = (FieldRef)insn.Obj;
+                                    s[sp++] = vm.GetStatic(fr.Owner, fr.Name, fr.Desc);
+                                    ip++;
+                                    continue;
+                                }
+                                case 179:
+                                {
+                                    var fr = (FieldRef)insn.Obj;
+                                    vm.PutStatic(fr.Owner, fr.Name, fr.Desc, s[--sp]);
+                                    ip++;
+                                    continue;
+                                }
+                                case 180:
+                                {
+                                    var fr = (FieldRef)insn.Obj;
+                                    if (!fr.DeclResolved)
+                                    {
+                                        fr.DeclOwner = vm.ResolveFieldOwner(fr.Owner, fr.Name, fr.Desc);
+                                        fr.ScopedKey = fr.DeclOwner != null ? Vm.ScopedFieldKey(fr.DeclOwner, fr.Name, fr.Desc) : null;
+                                        fr.FallbackKey = Vm.FieldKey(fr.Name, fr.Desc);
+                                        fr.DeclResolved = true;
+                                    }
+                                    s[sp - 1] = Vm.GetFieldFast(s[sp - 1], fr.ScopedKey, fr.FallbackKey);
+                                    ip++;
+                                    continue;
+                                }
+                                case 181:
+                                {
+                                    var fr = (FieldRef)insn.Obj;
+                                    if (!fr.DeclResolved)
+                                    {
+                                        fr.DeclOwner = vm.ResolveFieldOwner(fr.Owner, fr.Name, fr.Desc);
+                                        fr.ScopedKey = fr.DeclOwner != null ? Vm.ScopedFieldKey(fr.DeclOwner, fr.Name, fr.Desc) : null;
+                                        fr.FallbackKey = Vm.FieldKey(fr.Name, fr.Desc);
+                                        fr.DeclResolved = true;
+                                    }
+                                    object v = s[--sp];
+                                    object o = s[--sp];
+                                    Vm.PutFieldFast(o, fr.ScopedKey, fr.FallbackKey, v);
+                                    ip++;
+                                    continue;
+                                }
+
+                                // method invocations (with monomorphic inline cache + arg pooling)
+                                case 182: case 183: case 184: case 185:
+                                {
+                                    var mr = (MemberRef)insn.Obj;
+                                    int nArgs = mr.Params.Length;
+                                    object[] args = RentArgs(nArgs);
+                                    try
+                                    {
+                                        for (int i = nArgs - 1; i >= 0; i--) args[i] = s[--sp];
+                                        object res = null;
+                                        if (op == 184)
+                                        {
+                                            if (!mr.StaticChecked)
+                                            {
+                                                if (!(mr.Owner == "java/lang/Enum" && mr.Name == "valueOf"))
+                                                {
+                                                    var cls = vm.Classes.Get(mr.Owner);
+                                                    if (cls != null)
+                                                    {
+                                                        vm.EnsureInit(cls);
+                                                        mr.CachedStatic = vm.FindMethod(cls, mr.Name, mr.Desc);
+                                                    }
+                                                }
+                                                mr.StaticChecked = true;
+                                            }
+                                            if (mr.CachedStatic != null)
+                                                res = vm.InvokeMethodFast(mr.CachedStatic, null, args);
+                                            else
+                                                res = vm.InvokeStaticInternal(mr.Owner, mr.Name, mr.Desc, args);
+                                        }
+                                        else
+                                        {
+                                            object recv = s[--sp];
+                                            if (op == 183 && mr.Name == "<init>" && recv is Uninit)
+                                            {
+                                                var u = (Uninit)recv;
+                                                object host = HostBridge.NewLibrary(vm, u.Cls, mr.Desc, args);
+                                                Vm.ReplaceRef(s, sp, l, recv, host);
+                                            }
+                                            else if (op == 183)
+                                            {
+                                                if (!mr.SpecialChecked && recv is JObject)
+                                                {
+                                                    var cls = vm.Classes.Get(mr.Owner);
+                                                    if (cls != null) mr.CachedSpecial = vm.FindMethod(cls, mr.Name, mr.Desc);
+                                                    mr.SpecialChecked = true;
+                                                }
+                                                if (mr.CachedSpecial != null && recv is JObject)
+                                                    res = vm.InvokeMethodFast(mr.CachedSpecial, recv, args);
+                                                else
+                                                    res = vm.InvokeVirtualInternal(op, recv, mr.Owner, mr.Name, mr.Desc, args);
+                                            }
+                                            else
+                                            {
+                                                var jo = recv as JObject;
+                                                if (jo != null && ReferenceEquals(jo.Cls, mr.LastCls) && mr.LastMethod != null)
+                                                {
+                                                    res = vm.InvokeMethodFast(mr.LastMethod, jo, args);
+                                                }
+                                                else
+                                                {
+                                                    res = vm.InvokeVirtualInternal(op, recv, mr.Owner, mr.Name, mr.Desc, args);
+                                                    if (jo != null && mr.Name != "getClass" && !Monitors.IsMonitorCall(mr.Name, mr.Desc))
+                                                    {
+                                                        mr.LastCls = jo.Cls;
+                                                        mr.LastMethod = vm.FindMethod(jo.Cls, mr.Name, mr.Desc);
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        if (!mr.ReturnsVoid) s[sp++] = res;
+                                    }
+                                    finally
+                                    {
+                                        ReturnArgs(args);
+                                    }
+                                    ip++;
+                                    continue;
+                                }
+                                case 186:
+                                {
+                                    sp = InvokeDynamic(vm, m, s, sp, insn.Arg1);
+                                    ip++;
+                                    continue;
+                                }
+                                case 187: // new
+                                {
+                                    var cr = (ClassRef)insn.Obj;
+                                    JClass k = cr.Resolve(vm);
+                                    if (k != null) { vm.EnsureInit(k); s[sp++] = vm.NewObject(k); }
+                                    else s[sp++] = new Uninit(cr.Name);
+                                    ip++;
+                                    continue;
+                                }
+                                case 188: // newarray
+                                {
+                                    int n = Vm.AsInt(s[--sp]);
+                                    s[sp++] = NewPrimArray(insn.Arg1, n);
+                                    ip++;
+                                    continue;
+                                }
+                                case 189: // anewarray
+                                {
+                                    int n = Vm.AsInt(s[--sp]);
+                                    if (n < 0) throw new JavaThrow(new JThrowable("java/lang/NegativeArraySizeException", n.ToString()));
+                                    s[sp++] = new object[n];
+                                    ip++;
+                                    continue;
+                                }
+                                case 190: // arraylength
+                                {
+                                    object a = s[--sp];
+                                    if (a == null) throw new NullReferenceException("arraylength");
+                                    s[sp++] = ((Array)a).Length;
+                                    ip++;
+                                    continue;
+                                }
+                                case 191: // athrow
+                                {
+                                    object e = s[--sp];
+                                    if (e == null) throw new NullReferenceException("athrow");
+                                    throw new JavaThrow(e);
+                                }
+                                case 192: // checkcast
+                                {
+                                    string cn = ((ClassRef)insn.Obj).Name;
+                                    object o = s[sp - 1];
+                                    if (o != null && !vm.IsInstance(o, cn)) throw new InvalidCastException(cn);
+                                    ip++;
+                                    continue;
+                                }
+                                case 193: // instanceof
+                                {
+                                    string cn = ((ClassRef)insn.Obj).Name;
+                                    object o = s[--sp];
+                                    s[sp++] = (o != null && vm.IsInstance(o, cn)) ? 1 : 0;
+                                    ip++;
+                                    continue;
+                                }
+                                case 194:
+                                    Monitors.Enter(s[--sp]); Vm.MonitorDepth++; ip++; continue;
+                                case 195:
+                                    Monitors.Exit(s[--sp]); if (Vm.MonitorDepth > 0) Vm.MonitorDepth--; ip++; continue;
+                                case 197:
+                                {
+                                    string desc = ((ClassRef)insn.Obj).Name;
+                                    int dims = insn.Arg1;
+                                    var sizes = new int[dims];
+                                    for (int i = dims - 1; i >= 0; i--) sizes[i] = Vm.AsInt(s[--sp]);
+                                    s[sp++] = MultiArray(desc, sizes, 0);
+                                    ip++;
+                                    continue;
+                                }
+                                case 198: case 199:
+                                {
+                                    object v = s[--sp];
+                                    if ((v == null) == (op == 198))
+                                    {
+                                        if (vm.Stopped) throw new VmStoppedException();
+                                        ip = insn.Target;
+                                    }
+                                    else ip++;
+                                    continue;
+                                }
+
+                                default:
+                                    if (op >= 96 && op <= 115)
+                                    {
+                                        object b = s[--sp]; object a = s[--sp];
+                                        s[sp++] = Arith((op - 96) / 4, (op - 96) % 4, a, b);
+                                        ip++; continue;
+                                    }
+                                    if (op >= 116 && op <= 119)
+                                    {
+                                        object a = s[--sp];
+                                        s[sp++] = Neg(op - 116, a);
+                                        ip++; continue;
+                                    }
+                                    if (op >= 120 && op <= 125)
+                                    {
+                                        int sh = Vm.AsInt(s[--sp]); object a = s[--sp];
+                                        s[sp++] = Shift((op - 120) / 2, (op - 120) % 2, a, sh);
+                                        ip++; continue;
+                                    }
+                                    if (op >= 126 && op <= 131)
+                                    {
+                                        object b = s[--sp]; object a = s[--sp];
+                                        s[sp++] = BitOp((op - 126) / 2, (op - 126) % 2, a, b);
+                                        ip++; continue;
+                                    }
+                                    if (op >= 133 && op <= 147)
+                                    {
+                                        s[sp - 1] = Conv(op, s[sp - 1]);
+                                        ip++; continue;
+                                    }
+                                    if (op >= 148 && op <= 152)
+                                    {
+                                        object b = s[--sp], a = s[--sp];
+                                        s[sp++] = CompareVal(op, a, b);
+                                        ip++; continue;
+                                    }
+                                    throw new InvalidOperationException("unsupported opcode " + op + " at pc " + insn.BytePc);
+                            }
+                        }
+                    }
+                    catch (Exception t)
+                    {
+                        object ex = ExceptionValue(t);
+                        if (ex == null) throw;
+                        int ipc = ip >= 0 && ip < insns.Length ? insns[ip].BytePc : 0;
+                        int h = vm.FindHandler(m, ipc, ex);
+                        if (h < 0)
+                        {
+                            var jt = t as JavaThrow;
+                            if (jt == null) jt = new JavaThrow(ex);
+                            if (string.IsNullOrEmpty(jt.Detail))
+                            {
+                                jt.Detail = FormatFrameDetail(m, ipc, s, sp, l);
+                                Vm.Log("[VM] Uncaught " + jt.Message + " at " + m.Owner.Name + "." + m.Name + " | " + jt.Detail);
+                            }
+                            jt.AddFrame(m.Owner.Name + "." + m.Name + m.Desc + " (pc=" + ipc + ")");
+                            throw jt;
+                        }
+                        sp = 0;
+                        s[sp++] = ex;
+                        if (sp > maxSp) maxSp = sp;
+                        ip = dm.PcToInsn[h];
+                    }
+                }
+            }
+            finally
+            {
+                ReturnStack(s, maxSp);
+            }
+        }
+
+        // ---------- bytecode decoder & superinstruction fusion ----------
+
+        private static DecodedMethod GetOrDecode(JMethod m)
+        {
+            byte[] c = m.Code;
+            object[] cp = m.Owner.Cp;
+            int[] tags = m.Owner.Tags;
+            int len = c.Length;
+
+            // Pass 1: mark all branch & exception handler targets so superinstructions never fuse across them.
+            var isTarget = new bool[len + 1];
+            if (m.Handlers != null)
+            {
+                for (int i = 0; i < m.Handlers.Length; i++)
+                {
+                    int[] h = m.Handlers[i];
+                    if (h[0] >= 0 && h[0] <= len) isTarget[h[0]] = true;
+                    if (h[1] >= 0 && h[1] <= len) isTarget[h[1]] = true;
+                    if (h[2] >= 0 && h[2] <= len) isTarget[h[2]] = true;
+                }
+            }
+            for (int pc = 0; pc < len;)
+            {
+                int op = c[pc] & 0xff;
+                int next = NextPc(c, pc, op);
+                if ((op >= 153 && op <= 168) || op == 198 || op == 199)
+                {
+                    int t = pc + S16(c, pc + 1);
+                    if (t >= 0 && t < len) isTarget[t] = true;
+                    if (op == 168 && next <= len) isTarget[next] = true;
+                }
+                else if (op == 200 || op == 201)
+                {
+                    int t = pc + S32(c, pc + 1);
+                    if (t >= 0 && t < len) isTarget[t] = true;
+                    if (op == 201 && next <= len) isTarget[next] = true;
+                }
+                else if (op == 170)
+                {
+                    int bas = (pc + 4) & ~3;
+                    int dflt = pc + S32(c, bas);
+                    if (dflt >= 0 && dflt < len) isTarget[dflt] = true;
+                    int low = S32(c, bas + 4), high = S32(c, bas + 8);
+                    int cnt = high - low + 1;
+                    for (int k = 0; k < cnt; k++)
+                    {
+                        int t = pc + S32(c, bas + 12 + 4 * k);
+                        if (t >= 0 && t < len) isTarget[t] = true;
+                    }
+                }
+                else if (op == 171)
+                {
+                    int bas = (pc + 4) & ~3;
+                    int dflt = pc + S32(c, bas);
+                    if (dflt >= 0 && dflt < len) isTarget[dflt] = true;
+                    int npairs = S32(c, bas + 4);
+                    for (int k = 0; k < npairs; k++)
+                    {
+                        int t = pc + S32(c, bas + 8 + 8 * k + 4);
+                        if (t >= 0 && t < len) isTarget[t] = true;
+                    }
+                }
+                pc = next;
+            }
+
+            // Pass 2: decode & fuse superinstructions
+            var pcToInsn = new int[len + 1];
+            for (int i = 0; i < pcToInsn.Length; i++) pcToInsn[i] = -1;
+            var list = new List<DecodedInsn>(len);
+
+            for (int pc = 0; pc < len;)
+            {
+                pcToInsn[pc] = list.Count;
+                int op = c[pc] & 0xff;
+
+                // Try superinstruction fusion when following instructions are not branch/handler targets.
+                int constVal;
+                int nextPc1;
+                if (TryDecodeIcon(c, pc, out constVal, out nextPc1) && nextPc1 < len && !isTarget[nextPc1])
+                {
+                    int storeIdx, nextPc2;
+                    if (TryDecodeStore(c, nextPc1, out storeIdx, out nextPc2))
+                    {
+                        list.Add(new DecodedInsn { Op = OP_ICONST_STORE, BytePc = pc, Arg1 = storeIdx, Arg2 = constVal });
+                        pc = nextPc2;
+                        continue;
+                    }
+                }
+
+                int loadIdx;
+                if (TryDecodeLoad(c, pc, out loadIdx, out nextPc1) && nextPc1 < len && !isTarget[nextPc1])
+                {
+                    int op2 = c[nextPc1] & 0xff;
+                    int storeIdx, nextPc2;
+                    if (TryDecodeStore(c, nextPc1, out storeIdx, out nextPc2))
+                    {
+                        list.Add(new DecodedInsn { Op = OP_LOAD_STORE, BytePc = pc, Arg1 = storeIdx, Arg2 = loadIdx });
+                        pc = nextPc2;
+                        continue;
+                    }
+                    if (loadIdx == 0 && op2 == 180)
+                    {
+                        var fr = GetFieldRef(m, cp, U2(c, nextPc1 + 1));
+                        list.Add(new DecodedInsn { Op = OP_ALOAD0_GETFIELD, BytePc = pc, Obj = fr });
+                        pc = nextPc1 + 3;
+                        continue;
+                    }
+                    if (op2 >= 153 && op2 <= 158)
+                    {
+                        list.Add(new DecodedInsn
+                        {
+                            Op = OP_LOAD_IFZ_BASE + (op2 - 153),
+                            BytePc = pc,
+                            Arg1 = loadIdx,
+                            Target = nextPc1 + S16(c, nextPc1 + 1)
+                        });
+                        pc = nextPc1 + 3;
+                        continue;
+                    }
+                    int c2;
+                    if (TryDecodeIcon(c, nextPc1, out c2, out nextPc2) && nextPc2 < len && !isTarget[nextPc2])
+                    {
+                        int op3 = c[nextPc2] & 0xff;
+                        if (op3 == 96)
+                        {
+                            list.Add(new DecodedInsn { Op = OP_LOAD_ICONST_IADD, BytePc = pc, Arg1 = loadIdx, Arg2 = c2 });
+                            pc = nextPc2 + 1;
+                            continue;
+                        }
+                        if (op3 >= 159 && op3 <= 164)
+                        {
+                            list.Add(new DecodedInsn
+                            {
+                                Op = OP_LOAD_ICONST_IF_BASE + (op3 - 159),
+                                BytePc = pc,
+                                Arg1 = loadIdx,
+                                Arg2 = c2,
+                                Target = nextPc2 + S16(c, nextPc2 + 1)
+                            });
+                            pc = nextPc2 + 3;
+                            continue;
+                        }
+                    }
+                    int loadIdx2;
+                    if (TryDecodeLoad(c, nextPc1, out loadIdx2, out nextPc2) && nextPc2 < len && !isTarget[nextPc2] && (c[nextPc2] & 0xff) == 96)
+                    {
+                        list.Add(new DecodedInsn { Op = OP_LOAD_LOAD_IADD, BytePc = pc, Arg1 = loadIdx, Arg2 = loadIdx2 });
+                        pc = nextPc2 + 1;
+                        continue;
+                    }
+                }
+
+                if (op == 132 && pc + 3 < len && !isTarget[pc + 3])
+                {
+                    int op2 = c[pc + 3] & 0xff;
+                    if (op2 == 167 || op2 == 200)
+                    {
+                        int target = (op2 == 167) ? ((pc + 3) + S16(c, pc + 4)) : ((pc + 3) + S32(c, pc + 4));
+                        list.Add(new DecodedInsn
+                        {
+                            Op = OP_IINC_GOTO,
+                            BytePc = pc,
+                            Arg1 = c[pc + 1] & 0xff,
+                            Arg2 = (sbyte)c[pc + 2],
+                            Target = target
+                        });
+                        pc = (op2 == 167) ? (pc + 6) : (pc + 8);
+                        continue;
+                    }
+                }
+
+                // Single instruction decode
+                var insn = new DecodedInsn { Op = op, BytePc = pc };
+                if (op >= 2 && op <= 8) { insn.Op = OP_ICONST; insn.Arg1 = op - 3; pc += 1; }
+                else if (op == 16) { insn.Op = OP_ICONST; insn.Arg1 = (sbyte)c[pc + 1]; pc += 2; }
+                else if (op == 17) { insn.Op = OP_ICONST; insn.Arg1 = S16(c, pc + 1); pc += 3; }
+                else if (op == 18) { insn.Op = OP_LDC; insn.Obj = ClassParser.Constant(cp, tags, c[pc + 1] & 0xff); pc += 2; }
+                else if (op == 19 || op == 20) { insn.Op = OP_LDC; insn.Obj = ClassParser.Constant(cp, tags, U2(c, pc + 1)); pc += 3; }
+                else if (op >= 21 && op <= 25) { insn.Op = OP_LOAD; insn.Arg1 = c[pc + 1] & 0xff; pc += 2; }
+                else if (op >= 26 && op <= 45) { insn.Op = OP_LOAD; insn.Arg1 = (op - 26) & 3; pc += 1; }
+                else if (op >= 54 && op <= 58) { insn.Op = OP_STORE; insn.Arg1 = c[pc + 1] & 0xff; pc += 2; }
+                else if (op >= 59 && op <= 78) { insn.Op = OP_STORE; insn.Arg1 = (op - 59) & 3; pc += 1; }
+                else if (op == 132) { insn.Arg1 = c[pc + 1] & 0xff; insn.Arg2 = (sbyte)c[pc + 2]; pc += 3; }
+                else if ((op >= 153 && op <= 167) || op == 198 || op == 199) { insn.Target = pc + S16(c, pc + 1); pc += 3; }
+                else if (op == 168) { insn.Arg1 = pc + 3; insn.Target = pc + S16(c, pc + 1); pc += 3; }
+                else if (op == 169) { insn.Arg1 = c[pc + 1] & 0xff; pc += 2; }
+                else if (op == 170)
+                {
+                    int bas = (pc + 4) & ~3;
+                    int dflt = pc + S32(c, bas);
+                    int low = S32(c, bas + 4), high = S32(c, bas + 8);
+                    int cnt = Math.Max(0, high - low + 1);
+                    var targets = new int[cnt];
+                    for (int k = 0; k < cnt; k++) targets[k] = pc + S32(c, bas + 12 + 4 * k);
+                    insn.Obj = new SwitchData { Low = low, High = high, DefaultTarget = dflt, Targets = targets };
+                    pc = bas + 12 + 4 * cnt;
+                }
+                else if (op == 171)
+                {
+                    int bas = (pc + 4) & ~3;
+                    int dflt = pc + S32(c, bas);
+                    int npairs = Math.Max(0, S32(c, bas + 4));
+                    var keys = new int[npairs];
+                    var targets = new int[npairs];
+                    for (int k = 0; k < npairs; k++)
+                    {
+                        int p = bas + 8 + 8 * k;
+                        keys[k] = S32(c, p);
+                        targets[k] = pc + S32(c, p + 4);
+                    }
+                    insn.Obj = new SwitchData { DefaultTarget = dflt, Keys = keys, Targets = targets };
+                    pc = bas + 8 + 8 * npairs;
+                }
+                else if (op >= 178 && op <= 181) { insn.Obj = GetFieldRef(m, cp, U2(c, pc + 1)); pc += 3; }
+                else if (op >= 182 && op <= 185) { insn.Obj = GetMemberRef(m, cp, U2(c, pc + 1)); pc += (op == 185) ? 5 : 3; }
+                else if (op == 186) { insn.Arg1 = U2(c, pc + 1); pc += 5; }
+                else if (op == 187 || op == 192 || op == 193) { insn.Obj = GetClassRef(m, cp, U2(c, pc + 1)); pc += 3; }
+                else if (op == 188) { insn.Arg1 = c[pc + 1] & 0xff; pc += 2; }
+                else if (op == 189) { pc += 3; }
+                else if (op == 196)
+                {
+                    int op2 = c[pc + 1] & 0xff;
+                    int idx = U2(c, pc + 2);
+                    if (op2 == 132) { insn.Op = 132; insn.Arg1 = idx; insn.Arg2 = S16(c, pc + 4); pc += 6; }
+                    else if (op2 >= 21 && op2 <= 25) { insn.Op = OP_LOAD; insn.Arg1 = idx; pc += 4; }
+                    else if (op2 >= 54 && op2 <= 58) { insn.Op = OP_STORE; insn.Arg1 = idx; pc += 4; }
+                    else if (op2 == 169) { insn.Op = 169; insn.Arg1 = idx; pc += 4; }
+                    else throw new InvalidOperationException("bad wide opcode " + op2);
+                }
+                else if (op == 197) { insn.Obj = GetClassRef(m, cp, U2(c, pc + 1)); insn.Arg1 = c[pc + 3] & 0xff; pc += 4; }
+                else if (op == 200) { insn.Target = pc + S32(c, pc + 1); pc += 5; }
+                else if (op == 201) { insn.Arg1 = pc + 5; insn.Target = pc + S32(c, pc + 1); pc += 5; }
+                else { pc += 1; }
+
+                list.Add(insn);
+            }
+
+            // Pass 3: resolve bytePc targets -> decoded instruction indices
+            var arr = list.ToArray();
+            for (int i = 0; i < arr.Length; i++)
+            {
+                int op = arr[i].Op;
+                if ((op >= 153 && op <= 168) || op == 198 || op == 199 || op == 200 || op == 201
+                    || op == OP_IINC_GOTO
+                    || (op >= OP_LOAD_IFZ_BASE && op <= OP_LOAD_IFZ_BASE + 5)
+                    || (op >= OP_LOAD_ICONST_IF_BASE && op <= OP_LOAD_ICONST_IF_BASE + 5))
+                {
+                    arr[i].Target = pcToInsn[arr[i].Target];
+                }
+                else if (op == 170 || op == 171)
+                {
+                    var sw = (SwitchData)arr[i].Obj;
+                    sw.DefaultTarget = pcToInsn[sw.DefaultTarget];
+                    for (int k = 0; k < sw.Targets.Length; k++) sw.Targets[k] = pcToInsn[sw.Targets[k]];
+                }
+            }
+
+            var dm = new DecodedMethod { Insns = arr, PcToInsn = pcToInsn };
+            m.DecodedCode = dm;
+            return dm;
+        }
+
+        private static bool TryDecodeIcon(byte[] c, int pc, out int val, out int nextPc)
+        {
+            int op = c[pc] & 0xff;
+            if (op >= 2 && op <= 8) { val = op - 3; nextPc = pc + 1; return true; }
+            if (op == 16) { val = (sbyte)c[pc + 1]; nextPc = pc + 2; return true; }
+            if (op == 17) { val = S16(c, pc + 1); nextPc = pc + 3; return true; }
+            val = 0; nextPc = pc; return false;
+        }
+
+        private static bool TryDecodeLoad(byte[] c, int pc, out int idx, out int nextPc)
+        {
+            int op = c[pc] & 0xff;
+            if (op >= 21 && op <= 25) { idx = c[pc + 1] & 0xff; nextPc = pc + 2; return true; }
+            if (op >= 26 && op <= 45) { idx = (op - 26) & 3; nextPc = pc + 1; return true; }
+            idx = 0; nextPc = pc; return false;
+        }
+
+        private static bool TryDecodeStore(byte[] c, int pc, out int idx, out int nextPc)
+        {
+            int op = c[pc] & 0xff;
+            if (op >= 54 && op <= 58) { idx = c[pc + 1] & 0xff; nextPc = pc + 2; return true; }
+            if (op >= 59 && op <= 78) { idx = (op - 59) & 3; nextPc = pc + 1; return true; }
+            idx = 0; nextPc = pc; return false;
+        }
+
+        private static int NextPc(byte[] c, int pc, int op)
+        {
+            if (op == 16 || op == 18 || (op >= 21 && op <= 25) || (op >= 54 && op <= 58) || op == 169 || op == 188) return pc + 2;
+            if (op == 17 || op == 19 || op == 20 || op == 132 || (op >= 153 && op <= 168) || (op >= 178 && op <= 184) || op == 187 || op == 189 || op == 192 || op == 193 || op == 198 || op == 199) return pc + 3;
+            if (op == 197) return pc + 4;
+            if (op == 185 || op == 186 || op == 200 || op == 201) return pc + 5;
+            if (op == 196) return (c[pc + 1] & 0xff) == 132 ? pc + 6 : pc + 4;
+            if (op == 170)
+            {
+                int bas = (pc + 4) & ~3;
+                int low = S32(c, bas + 4), high = S32(c, bas + 8);
+                return bas + 12 + 4 * Math.Max(0, high - low + 1);
+            }
+            if (op == 171)
+            {
+                int bas = (pc + 4) & ~3;
+                return bas + 8 + 8 * Math.Max(0, S32(c, bas + 4));
+            }
+            return pc + 1;
+        }
+
+        // ---------- diagnostics & exception mapping ----------
+
+        private static string FormatFrameDetail(JMethod m, int ipc, object[] stack, int sp, object[] locals)
         {
             try
             {
+                byte[] code = m.Code;
+                object[] cp = m.Owner.Cp;
+                int[] tags = m.Owner.Tags;
                 var sb = new System.Text.StringBuilder();
-                int op = f.Ipc >= 0 && f.Ipc < f.Code.Length ? (f.Code[f.Ipc] & 0xff) : -1;
-                sb.Append("op=").Append(op).Append(" pc=").Append(f.Ipc);
-                int lo = Math.Max(0, f.Ipc - 12);
-                int hi = Math.Min(f.Code.Length, f.Ipc + 8);
+                int op = ipc >= 0 && ipc < code.Length ? (code[ipc] & 0xff) : -1;
+                sb.Append("op=").Append(op).Append(" pc=").Append(ipc);
+                int lo = Math.Max(0, ipc - 12);
+                int hi = Math.Min(code.Length, ipc + 8);
                 sb.Append(" bytes=[");
                 for (int i = lo; i < hi; i++)
                 {
                     if (i > lo) sb.Append(' ');
-                    if (i == f.Ipc) sb.Append('*');
-                    sb.Append(f.Code[i].ToString("X2"));
+                    if (i == ipc) sb.Append('*');
+                    sb.Append(code[i].ToString("X2"));
                 }
-                sb.Append("] sp=").Append(f.Sp);
-                if (f.Sp > 0)
+                sb.Append("] sp=").Append(sp);
+                if (sp > 0)
                 {
                     sb.Append(" stack=[");
-                    int start = Math.Max(0, f.Sp - 4);
-                    for (int i = start; i < f.Sp; i++)
+                    int start = Math.Max(0, sp - 4);
+                    for (int i = start; i < sp; i++)
                     {
                         if (i > start) sb.Append(", ");
-                        sb.Append(DescribeVal(f.Stack[i]));
+                        sb.Append(DescribeVal(stack[i]));
                     }
                     sb.Append(']');
                 }
-                if (f.Locals != null && f.Locals.Length > 0)
+                if (locals != null && locals.Length > 0)
                 {
                     sb.Append(" locals=[");
-                    int n = Math.Min(12, f.Locals.Length);
+                    int n = Math.Min(12, locals.Length);
                     for (int i = 0; i < n; i++)
                     {
                         if (i > 0) sb.Append(", ");
-                        sb.Append(i).Append(':').Append(DescribeVal(f.Locals[i]));
+                        sb.Append(i).Append(':').Append(DescribeVal(locals[i]));
                     }
                     sb.Append(']');
                 }
                 var refs = new System.Text.StringBuilder();
                 for (int i = lo; i + 2 < hi; i++)
                 {
-                    int bop = f.Code[i] & 0xff;
+                    int bop = code[i] & 0xff;
                     if (bop >= 178 && bop <= 185)
                     {
-                        int idx = U2(f.Code, i + 1);
-                        if (idx > 0 && idx < f.Tags.Length)
+                        int idx = U2(code, i + 1);
+                        if (idx > 0 && idx < tags.Length)
                         {
-                            if (bop <= 181 && f.Tags[idx] == 9)
+                            if (bop <= 181 && tags[idx] == 9)
                             {
-                                FieldRef fr = FieldRefAt(f, idx);
+                                FieldRef fr = GetFieldRef(m, cp, idx);
                                 if (refs.Length > 0) refs.Append(", ");
                                 refs.Append('@').Append(i).Append(':').Append(fr.Owner).Append('.').Append(fr.Name).Append(':').Append(fr.Desc);
                             }
-                            else if (bop >= 182 && (f.Tags[idx] == 10 || f.Tags[idx] == 11))
+                            else if (bop >= 182 && (tags[idx] == 10 || tags[idx] == 11))
                             {
-                                MemberRef mr = MemberRefAt(f, idx);
+                                MemberRef mr = GetMemberRef(m, cp, idx);
                                 if (refs.Length > 0) refs.Append(", ");
                                 refs.Append('@').Append(i).Append(':').Append(mr.Owner).Append('.').Append(mr.Name).Append(mr.Desc);
                             }
@@ -155,7 +1073,7 @@ namespace MicroEmu.Interp
             return v.ToString();
         }
 
-        private static readonly System.Collections.Generic.HashSet<string> _loggedVmWarnings = new System.Collections.Generic.HashSet<string>();
+        private static readonly HashSet<string> _loggedVmWarnings = new HashSet<string>();
 
         private static void LogOnce(string tag, string msg)
         {
@@ -167,17 +1085,14 @@ namespace MicroEmu.Interp
             Vm.Log(tag + msg);
         }
 
-        // Converts a .NET exception to the Java exception object the bytecode sees.
         private static object ExceptionValue(Exception t)
         {
             var jt = t as JavaThrow;
             if (jt != null) return jt.Obj;
-            // A library member this interpreter does not implement yet: catchable, so a program can continue.
             if (t is MissingMethodException) { LogOnce("[VM] NoSuchMethod: ", t.Message); return new JThrowable("java/lang/NoSuchMethodError", t.Message); }
             if (t is NullReferenceException) return new JThrowable("java/lang/NullPointerException", null);
             if (t is IndexOutOfRangeException) return new JThrowable("java/lang/ArrayIndexOutOfBoundsException", t.Message);
             if (t is DivideByZeroException) return new JThrowable("java/lang/ArithmeticException", "/ by zero");
-            // .NET range errors come from String operations (substring, getChars, ...), which Java reports this way.
             if (t is ArgumentOutOfRangeException) return new JThrowable("java/lang/StringIndexOutOfBoundsException", t.Message);
             if (t is ArgumentException) return new JThrowable("java/lang/IllegalArgumentException", t.Message);
             if (t is FormatException || t is OverflowException) return new JThrowable("java/lang/NumberFormatException", t.Message);
@@ -195,168 +1110,26 @@ namespace MicroEmu.Interp
             return null;
         }
 
-        // ---------- data opcodes (0..152) ----------
+        // ---------- arithmetic & conversion helpers ----------
 
-        private static void DataStep(Frame f, int op)
+        private static int CompareVal(int op, object a, object b)
         {
-            object[] s = f.Stack;
-            object[] l = f.Locals;
-            byte[] c = f.Code;
-            int pc = f.Pc;
-            switch (op)
-            {
-                case 0: f.Pc++; return;
-                case 1: f.Push(null); f.Pc++; return;
-                case 2: case 3: case 4: case 5: case 6: case 7: case 8:
-                    f.Push(op - 3); f.Pc++; return;
-                case 9: case 10: f.Push((long)(op - 9)); f.Pc++; return;
-                case 11: case 12: case 13: f.Push((float)(op - 11)); f.Pc++; return;
-                case 14: case 15: f.Push((double)(op - 14)); f.Pc++; return;
-                case 16: f.Push((int)(sbyte)c[pc + 1]); f.Pc += 2; return;
-                case 17: f.Push((int)S16(c, pc + 1)); f.Pc += 3; return;
-                case 18: f.Push(ClassParser.Constant(f.Cp, f.Tags, c[pc + 1] & 0xff)); f.Pc += 2; return;
-                case 19: case 20: f.Push(ClassParser.Constant(f.Cp, f.Tags, U2(c, pc + 1))); f.Pc += 3; return;
-                // loads
-                case 21: case 22: case 23: case 24: case 25:
-                    f.Push(l[c[pc + 1] & 0xff]); f.Pc += 2; return;
-                case 26: case 27: case 28: case 29: case 30: case 31: case 32: case 33:
-                case 34: case 35: case 36: case 37: case 38: case 39: case 40: case 41:
-                case 42: case 43: case 44: case 45:
-                    f.Push(l[(op - 26) & 3]); f.Pc++; return;
-                // array loads
-                case 46: { int i = f.PopI(); var a = (int[])f.Pop(); f.Push(a[i]); f.Pc++; return; }
-                case 47: { int i = f.PopI(); var a = (long[])f.Pop(); f.Push(a[i]); f.Pc++; return; }
-                case 48: { int i = f.PopI(); var a = (float[])f.Pop(); f.Push(a[i]); f.Pc++; return; }
-                case 49: { int i = f.PopI(); var a = (double[])f.Pop(); f.Push(a[i]); f.Pc++; return; }
-                case 50: { int i = f.PopI(); var a = (object[])f.Pop(); f.Push(a[i]); f.Pc++; return; }
-                case 51: { int i = f.PopI(); var a = (byte[])f.Pop(); f.Push((int)(sbyte)a[i]); f.Pc++; return; }
-                case 52: { int i = f.PopI(); var a = (char[])f.Pop(); f.Push((int)a[i]); f.Pc++; return; }
-                case 53: { int i = f.PopI(); var a = (short[])f.Pop(); f.Push((int)a[i]); f.Pc++; return; }
-                // local stores
-                case 54: case 55: case 56: case 57: case 58:
-                    l[c[pc + 1] & 0xff] = f.Pop(); f.Pc += 2; return;
-                case 59: case 60: case 61: case 62: case 63: case 64: case 65: case 66:
-                case 67: case 68: case 69: case 70: case 71: case 72: case 73: case 74:
-                case 75: case 76: case 77: case 78:
-                    l[(op - 59) & 3] = f.Pop(); f.Pc++; return;
-                // array stores
-                case 79: { object v = f.Pop(); int i = f.PopI(); var a = (int[])f.Pop(); a[i] = Vm.AsInt(v); f.Pc++; return; }
-                case 80: { object v = f.Pop(); int i = f.PopI(); var a = (long[])f.Pop(); a[i] = Vm.AsLong(v); f.Pc++; return; }
-                case 81: { object v = f.Pop(); int i = f.PopI(); var a = (float[])f.Pop(); a[i] = Vm.AsFloat(v); f.Pc++; return; }
-                case 82: { object v = f.Pop(); int i = f.PopI(); var a = (double[])f.Pop(); a[i] = Vm.AsDouble(v); f.Pc++; return; }
-                case 83: { object v = f.Pop(); int i = f.PopI(); var a = (object[])f.Pop(); a[i] = v; f.Pc++; return; }
-                case 84: { object v = f.Pop(); int i = f.PopI(); var a = (byte[])f.Pop(); a[i] = unchecked((byte)Vm.AsInt(v)); f.Pc++; return; }
-                case 85: { object v = f.Pop(); int i = f.PopI(); var a = (char[])f.Pop(); a[i] = unchecked((char)Vm.AsInt(v)); f.Pc++; return; }
-                case 86: { object v = f.Pop(); int i = f.PopI(); var a = (short[])f.Pop(); a[i] = unchecked((short)Vm.AsInt(v)); f.Pc++; return; }
-                // stack manipulation (long and double count as one category-2 entry)
-                case 87: f.Sp--; f.Pc++; return;
-                case 88: { object v = f.Pop(); if (!IsCat2(v)) f.Sp--; f.Pc++; return; }
-                case 89: { object v1 = s[f.Sp - 1]; f.Push(v1); f.Pc++; return; }
-                case 90: { object v1 = f.Pop(), v2 = f.Pop(); f.Push(v1); f.Push(v2); f.Push(v1); f.Pc++; return; }
-                case 91:
-                {
-                    object v1 = f.Pop(), v2 = f.Pop();
-                    if (IsCat2(v2)) { f.Push(v1); f.Push(v2); f.Push(v1); }
-                    else { object v3 = f.Pop(); f.Push(v1); f.Push(v3); f.Push(v2); f.Push(v1); }
-                    f.Pc++; return;
-                }
-                case 92:
-                {
-                    object v1 = f.Pop();
-                    if (IsCat2(v1)) { f.Push(v1); f.Push(v1); }
-                    else { object v2 = f.Pop(); f.Push(v2); f.Push(v1); f.Push(v2); f.Push(v1); }
-                    f.Pc++; return;
-                }
-                case 93:
-                {
-                    object v1 = f.Pop();
-                    if (IsCat2(v1)) { object v2 = f.Pop(); f.Push(v1); f.Push(v2); f.Push(v1); }
-                    else { object v2 = f.Pop(), v3 = f.Pop(); f.Push(v2); f.Push(v1); f.Push(v3); f.Push(v2); f.Push(v1); }
-                    f.Pc++; return;
-                }
-                case 94:
-                {
-                    object v1 = f.Pop();
-                    if (IsCat2(v1))
-                    {
-                        object v2 = f.Pop();
-                        if (IsCat2(v2)) { f.Push(v1); f.Push(v2); f.Push(v1); }
-                        else { object v3 = f.Pop(); f.Push(v1); f.Push(v3); f.Push(v2); f.Push(v1); }
-                    }
-                    else
-                    {
-                        object v2 = f.Pop(), v3 = f.Pop();
-                        if (IsCat2(v3)) { f.Push(v2); f.Push(v1); f.Push(v3); f.Push(v2); f.Push(v1); }
-                        else { object v4 = f.Pop(); f.Push(v2); f.Push(v1); f.Push(v4); f.Push(v3); f.Push(v2); f.Push(v1); }
-                    }
-                    f.Pc++; return;
-                }
-                case 95: { object v1 = f.Pop(), v2 = f.Pop(); f.Push(v1); f.Push(v2); f.Pc++; return; }
-                default:
-                    if (op >= 96 && op <= 115)
-                    {
-                        object b = f.Pop(); object a = f.Pop();
-                        f.Push(Arith((op - 96) / 4, (op - 96) % 4, a, b)); f.Pc++; return;
-                    }
-                    if (op >= 116 && op <= 119)
-                    {
-                        object a = f.Pop(); f.Push(Neg(op - 116, a)); f.Pc++; return;
-                    }
-                    if (op >= 120 && op <= 125)
-                    {
-                        int sh = f.PopI(); object a = f.Pop();
-                        f.Push(Shift((op - 120) / 2, (op - 120) % 2, a, sh)); f.Pc++; return;
-                    }
-                    if (op >= 126 && op <= 131)
-                    {
-                        object b = f.Pop(); object a = f.Pop();
-                        f.Push(BitOp((op - 126) / 2, (op - 126) % 2, a, b)); f.Pc++; return;
-                    }
-                    if (op == 132)
-                    {
-                        int idx = c[pc + 1] & 0xff;
-                        l[idx] = Vm.AsInt(l[idx]) + (sbyte)c[pc + 2];
-                        f.Pc += 3; return;
-                    }
-                    if (op >= 133 && op <= 147)
-                    {
-                        s[f.Sp - 1] = Conv(op, s[f.Sp - 1]); f.Pc++; return;
-                    }
-                    if (op >= 148 && op <= 152)
-                    {
-                        Compare(f, op); f.Pc++; return;
-                    }
-                    throw new InvalidOperationException("not a data opcode: " + op);
-            }
-        }
-
-        private static void Compare(Frame f, int op)
-        {
-            object b = f.Pop(), a = f.Pop();
-            int r;
             if (op == 148)
             {
                 long x = Vm.AsLong(a), y = Vm.AsLong(b);
-                r = x < y ? -1 : (x == y ? 0 : 1);
+                return x < y ? -1 : (x == y ? 0 : 1);
             }
-            else if (op == 149 || op == 150)
+            if (op == 149 || op == 150)
             {
                 float x = Vm.AsFloat(a), y = Vm.AsFloat(b);
-                if (float.IsNaN(x) || float.IsNaN(y)) r = (op == 149) ? -1 : 1;
-                else r = x < y ? -1 : (x == y ? 0 : 1);
+                if (float.IsNaN(x) || float.IsNaN(y)) return (op == 149) ? -1 : 1;
+                return x < y ? -1 : (x == y ? 0 : 1);
             }
-            else
-            {
-                double x = Vm.AsDouble(a), y = Vm.AsDouble(b);
-                if (double.IsNaN(x) || double.IsNaN(y)) r = (op == 151) ? -1 : 1;
-                else r = x < y ? -1 : (x == y ? 0 : 1);
-            }
-            f.Push(r);
+            double dx = Vm.AsDouble(a), dy = Vm.AsDouble(b);
+            if (double.IsNaN(dx) || double.IsNaN(dy)) return (op == 151) ? -1 : 1;
+            return dx < dy ? -1 : (dx == dy ? 0 : 1);
         }
 
-        // ---------- arithmetic helpers (Ops.java) ----------
-
-        // k: 0 add, 1 sub, 2 mul, 3 div, 4 rem. t: 0 int, 1 long, 2 float, 3 double.
         private static object Arith(int k, int t, object a, object b)
         {
             switch (t)
@@ -423,7 +1196,6 @@ namespace MicroEmu.Interp
             }
         }
 
-        // kind: 0 shl, 1 shr, 2 ushr. t: 0 int, 1 long.
         private static object Shift(int kind, int t, object a, int s)
         {
             if (t == 0)
@@ -445,7 +1217,6 @@ namespace MicroEmu.Interp
             }
         }
 
-        // kind: 0 and, 1 or, 2 xor. t: 0 int, 1 long.
         private static object BitOp(int kind, int t, object a, object b)
         {
             if (t == 0)
@@ -490,7 +1261,6 @@ namespace MicroEmu.Interp
             }
         }
 
-        // Java's float/double to int/long saturate and map NaN to 0. C# casts do not.
         private static int JavaF2I(float x) { return JavaD2I(x); }
         private static long JavaF2L(float x) { return JavaD2L(x); }
         private static int JavaD2I(double x)
@@ -517,206 +1287,6 @@ namespace MicroEmu.Interp
             return (c[i] << 24) | ((c[i + 1] & 0xff) << 16) | ((c[i + 2] & 0xff) << 8) | (c[i + 3] & 0xff);
         }
 
-        // ---------- control flow, fields, invocation and objects (opcodes 153..201) ----------
-
-        private static void FlowStep(Vm vm, Frame f, int op)
-        {
-            byte[] c = f.Code;
-            int pc = f.Pc, ipc = f.Ipc;
-            switch (op)
-            {
-                case 153: case 154: case 155: case 156: case 157: case 158:
-                {
-                    int v = f.PopI();
-                    Branch(f, CmpI(op - 153, v, 0), ipc, pc);
-                    return;
-                }
-                case 159: case 160: case 161: case 162: case 163: case 164:
-                {
-                    int b = f.PopI(), a = f.PopI();
-                    Branch(f, CmpI(op - 159, a, b), ipc, pc);
-                    return;
-                }
-                case 165: case 166:
-                {
-                    object b = f.Pop(), a = f.Pop();
-                    Branch(f, ReferenceEquals(a, b) == (op == 165), ipc, pc);
-                    return;
-                }
-                case 167: f.Pc = ipc + S16(c, pc + 1); return;
-                case 168: f.Push(ipc + 3); f.Pc = ipc + S16(c, pc + 1); return;
-                case 169: f.Pc = Vm.AsInt(f.Locals[c[pc + 1] & 0xff]); return;
-                case 170: // tableswitch
-                {
-                    int bas = (ipc + 4) & ~3;
-                    int key = f.PopI();
-                    int dflt = S32(c, bas), low = S32(c, bas + 4), high = S32(c, bas + 8);
-                    int off = (key < low || key > high) ? dflt : S32(c, bas + 12 + 4 * (key - low));
-                    f.Pc = ipc + off; return;
-                }
-                case 171: // lookupswitch
-                {
-                    int bas = (ipc + 4) & ~3;
-                    int key = f.PopI();
-                    int off = S32(c, bas);
-                    int npairs = S32(c, bas + 4);
-                    for (int i = 0; i < npairs; i++)
-                    {
-                        int p = bas + 8 + 8 * i;
-                        if (S32(c, p) == key) { off = S32(c, p + 4); break; }
-                    }
-                    f.Pc = ipc + off; return;
-                }
-                case 172: case 173: case 174: case 175: case 176:
-                    f.Ret = f.Pop(); f.Returned = true; return;
-                case 177:
-                    f.Returned = true; return;
-                case 178: case 179: case 180: case 181:
-                {
-                    FieldRef fr = FieldRefAt(f, U2(c, pc + 1));
-                    if (!fr.DeclResolved && (op == 180 || op == 181))
-                    {
-                        fr.DeclOwner = vm.ResolveFieldOwner(fr.Owner, fr.Name, fr.Desc);
-                        fr.DeclResolved = true;
-                    }
-                    if (op == 178) f.Push(vm.GetStatic(fr.Owner, fr.Name, fr.Desc));
-                    else if (op == 179) vm.PutStatic(fr.Owner, fr.Name, fr.Desc, f.Pop());
-                    else if (op == 180) { object o = f.Pop(); f.Push(Vm.GetField(vm, o, fr.DeclOwner ?? fr.Owner, fr.Name, fr.Desc)); }
-                    else { object v = f.Pop(); object o = f.Pop(); Vm.PutField(vm, o, fr.DeclOwner ?? fr.Owner, fr.Name, fr.Desc, v); }
-                    f.Pc += 3; return;
-                }
-                case 182: case 183: case 184: case 185:
-                {
-                    MemberRef mr = MemberRefAt(f, U2(c, pc + 1));
-                    var args = new object[mr.Params.Length];
-                    for (int i = mr.Params.Length - 1; i >= 0; i--) args[i] = f.Pop();
-                    object res = null;
-                    if (op == 184)
-                    {
-                        res = vm.InvokeStaticInternal(mr.Owner, mr.Name, mr.Desc, args);
-                    }
-                    else
-                    {
-                        object recv = f.Pop();
-                        if (op == 183 && mr.Name == "<init>" && recv is Uninit)
-                        {
-                            var u = (Uninit)recv;
-                            object host = HostBridge.NewLibrary(vm, u.Cls, mr.Desc, args);
-                            Vm.ReplaceRef(f.Stack, f.Sp, f.Locals, recv, host);
-                        }
-                        else
-                        {
-                            res = vm.InvokeVirtualInternal(op, recv, mr.Owner, mr.Name, mr.Desc, args);
-                        }
-                    }
-                    if (!mr.Desc.EndsWith(")V", StringComparison.Ordinal)) f.Push(res);
-                    f.Pc += (op == 185) ? 5 : 3;
-                    return;
-                }
-                case 186:
-                {
-                    InvokeDynamic(vm, f, U2(c, pc + 1));
-                    f.Pc += 5;
-                    return;
-                }
-                case 187: // new
-                {
-                    ClassRef cr = ClassRefAt(vm, f, U2(c, pc + 1));
-                    JClass k = cr.Resolve(vm);
-                    if (k != null)
-                    {
-                        vm.EnsureInit(k);
-                        f.Push(vm.NewObject(k));
-                    }
-                    else
-                    {
-                        f.Push(new Uninit(cr.Name));
-                    }
-                    f.Pc += 3; return;
-                }
-                case 188: // newarray
-                {
-                    int n = f.PopI();
-                    f.Push(NewPrimArray(c[pc + 1] & 0xff, n));
-                    f.Pc += 2; return;
-                }
-                case 189: // anewarray: element type is only used for casts, so object[] is enough here
-                {
-                    int n = f.PopI();
-                    if (n < 0) throw new JavaThrow(new JThrowable("java/lang/NegativeArraySizeException", n.ToString()));
-                    f.Push(new object[n]);
-                    f.Pc += 3; return;
-                }
-                case 190: // arraylength
-                {
-                    object a = f.Pop();
-                    if (a == null) throw new NullReferenceException("arraylength");
-                    f.Push(((Array)a).Length);
-                    f.Pc++; return;
-                }
-                case 191: // athrow
-                {
-                    object e = f.Pop();
-                    if (e == null) throw new NullReferenceException("athrow");
-                    throw new JavaThrow(e);
-                }
-                case 192: // checkcast
-                {
-                    string cn = ClassRefAt(vm, f, U2(c, pc + 1)).Name;
-                    object o = f.Stack[f.Sp - 1];
-                    if (o != null && !vm.IsInstance(o, cn)) throw new InvalidCastException(cn);
-                    f.Pc += 3; return;
-                }
-                case 193: // instanceof
-                {
-                    string cn = ClassRefAt(vm, f, U2(c, pc + 1)).Name;
-                    object o = f.Pop();
-                    f.Push((o != null && vm.IsInstance(o, cn)) ? 1 : 0);
-                    f.Pc += 3; return;
-                }
-                case 194: // monitorenter: acquires object monitor and tracks depth so GIL does not yield
-                    Monitors.Enter(f.Pop()); Vm.MonitorDepth++; f.Pc++; return;
-                case 195: // monitorexit
-                    Monitors.Exit(f.Pop()); if (Vm.MonitorDepth > 0) Vm.MonitorDepth--; f.Pc++; return;
-                case 196: // wide
-                {
-                    int op2 = c[pc + 1] & 0xff;
-                    int idx = U2(c, pc + 2);
-                    if (op2 == 132) { f.Locals[idx] = Vm.AsInt(f.Locals[idx]) + S16(c, pc + 4); f.Pc += 6; }
-                    else if (op2 >= 21 && op2 <= 25) { f.Push(f.Locals[idx]); f.Pc += 4; }
-                    else if (op2 >= 54 && op2 <= 58) { f.Locals[idx] = f.Pop(); f.Pc += 4; }
-                    else if (op2 == 169) { f.Pc = Vm.AsInt(f.Locals[idx]); }
-                    else throw new InvalidOperationException("bad wide opcode " + op2);
-                    return;
-                }
-                case 197: // multianewarray
-                {
-                    string desc = ClassRefAt(vm, f, U2(c, pc + 1)).Name;
-                    int dims = c[pc + 3] & 0xff;
-                    var sizes = new int[dims];
-                    for (int i = dims - 1; i >= 0; i--) sizes[i] = f.PopI();
-                    f.Push(MultiArray(desc, sizes, 0));
-                    f.Pc += 4; return;
-                }
-                case 198: case 199: // ifnull / ifnonnull
-                {
-                    object v = f.Pop();
-                    Branch(f, (v == null) == (op == 198), ipc, pc);
-                    return;
-                }
-                case 200: f.Pc = ipc + S32(c, pc + 1); return;
-                case 201: f.Push(ipc + 5); f.Pc = ipc + S32(c, pc + 1); return;
-                default:
-                    throw new InvalidOperationException("unsupported opcode " + op + " at pc " + ipc);
-            }
-        }
-
-        private static void Branch(Frame f, bool taken, int ipc, int pc)
-        {
-            if (taken) f.Pc = ipc + S16(f.Code, pc + 1);
-            else f.Pc = pc + 3;
-        }
-
         private static bool CmpI(int k, int a, int b)
         {
             switch (k)
@@ -735,7 +1305,7 @@ namespace MicroEmu.Interp
             if (n < 0) throw new JavaThrow(new JThrowable("java/lang/NegativeArraySizeException", n.ToString()));
             switch (atype)
             {
-                case 4: case 8: return new byte[n];   // boolean is stored as byte
+                case 4: case 8: return new byte[n];
                 case 5: return new char[n];
                 case 6: return new float[n];
                 case 7: return new double[n];
@@ -772,96 +1342,73 @@ namespace MicroEmu.Interp
 
         // ---------- resolved constant-pool references (cached per method) ----------
 
-        private sealed class FieldRef
+        private static FieldRef GetFieldRef(JMethod m, object[] cp, int idx)
         {
-            public string Owner, Name, Desc;
-            public string DeclOwner;
-            public bool DeclResolved;
-        }
-
-        private sealed class MemberRef
-        {
-            public string Owner, Name, Desc;
-            public string[] Params;
-        }
-
-        private sealed class ClassRef
-        {
-            public string Name;
-            private JClass _jclass;
-            private bool _resolved;
-
-            public JClass Resolve(Vm vm)
-            {
-                if (!_resolved) { _jclass = vm.Classes.Get(Name); _resolved = true; }
-                return _jclass;
-            }
-        }
-
-        private static FieldRef FieldRefAt(Frame f, int idx)
-        {
-            var r = f.M.CpRefs[idx] as FieldRef;
+            var r = m.CpRefs[idx] as FieldRef;
             if (r == null)
             {
-                var ref2 = (int[])f.Cp[idx];
-                var nat = (int[])f.Cp[ref2[1]];
-                r = new FieldRef { Owner = ClassParser.ClassName(f.Cp, ref2[0]), Name = (string)f.Cp[nat[0]], Desc = (string)f.Cp[nat[1]] };
-                f.M.CpRefs[idx] = r;
+                var ref2 = (int[])cp[idx];
+                var nat = (int[])cp[ref2[1]];
+                r = new FieldRef { Owner = ClassParser.ClassName(cp, ref2[0]), Name = (string)cp[nat[0]], Desc = (string)cp[nat[1]] };
+                m.CpRefs[idx] = r;
             }
             return r;
         }
 
-        private static MemberRef MemberRefAt(Frame f, int idx)
+        private static MemberRef GetMemberRef(JMethod m, object[] cp, int idx)
         {
-            var r = f.M.CpRefs[idx] as MemberRef;
+            var r = m.CpRefs[idx] as MemberRef;
             if (r == null)
             {
-                var ref2 = (int[])f.Cp[idx];
-                var nat = (int[])f.Cp[ref2[1]];
-                string desc = (string)f.Cp[nat[1]];
+                var ref2 = (int[])cp[idx];
+                var nat = (int[])cp[ref2[1]];
+                string desc = (string)cp[nat[1]];
                 r = new MemberRef
                 {
-                    Owner = ClassParser.ClassName(f.Cp, ref2[0]),
-                    Name = (string)f.Cp[nat[0]],
+                    Owner = ClassParser.ClassName(cp, ref2[0]),
+                    Name = (string)cp[nat[0]],
                     Desc = desc,
                     Params = ClassParser.ParamDescs(desc),
+                    ReturnsVoid = desc.EndsWith(")V", StringComparison.Ordinal)
                 };
-                f.M.CpRefs[idx] = r;
+                m.CpRefs[idx] = r;
             }
             return r;
         }
 
-        private static ClassRef ClassRefAt(Vm vm, Frame f, int idx)
+        private static ClassRef GetClassRef(JMethod m, object[] cp, int idx)
         {
-            var r = f.M.CpRefs[idx] as ClassRef;
+            var r = m.CpRefs[idx] as ClassRef;
             if (r == null)
             {
-                r = new ClassRef { Name = ClassParser.ClassName(f.Cp, idx) };
-                f.M.CpRefs[idx] = r;
+                r = new ClassRef { Name = ClassParser.ClassName(cp, idx) };
+                m.CpRefs[idx] = r;
             }
             return r;
         }
 
-        private static void InvokeDynamic(Vm vm, Frame f, int idx)
+        private static int InvokeDynamic(Vm vm, JMethod m, object[] s, int sp, int idx)
         {
-            var indy = (int[])f.Cp[idx];
+            object[] cp = m.Owner.Cp;
+            int[] tags = m.Owner.Tags;
+            var indy = (int[])cp[idx];
             int bsmIdx = indy[0];
-            var nat = (int[])f.Cp[indy[1]];
-            string callName = (string)f.Cp[nat[0]];
-            string callDesc = (string)f.Cp[nat[1]];
+            var nat = (int[])cp[indy[1]];
+            string callName = (string)cp[nat[0]];
+            string callDesc = (string)cp[nat[1]];
             string[] paramDescs = ClassParser.ParamDescs(callDesc);
             var args = new object[paramDescs.Length];
-            for (int i = paramDescs.Length - 1; i >= 0; i--) args[i] = f.Pop();
+            for (int i = paramDescs.Length - 1; i >= 0; i--) args[i] = s[--sp];
 
-            int[][] bsms = f.M.Owner.BootstrapMethods;
+            int[][] bsms = m.Owner.BootstrapMethods;
             if (bsms == null || bsmIdx < 0 || bsmIdx >= bsms.Length)
                 throw new InvalidOperationException("missing BootstrapMethods for invokedynamic");
             int[] bsm = bsms[bsmIdx];
-            var bsmMh = (int[])f.Cp[bsm[0]];
-            var bsmMr = (int[])f.Cp[bsmMh[1]];
-            var bsmNat = (int[])f.Cp[bsmMr[1]];
-            string bsmOwner = ClassParser.ClassName(f.Cp, bsmMr[0]);
-            string bsmName = (string)f.Cp[bsmNat[0]];
+            var bsmMh = (int[])cp[bsm[0]];
+            var bsmMr = (int[])cp[bsmMh[1]];
+            var bsmNat = (int[])cp[bsmMr[1]];
+            string bsmOwner = ClassParser.ClassName(cp, bsmMr[0]);
+            string bsmName = (string)cp[bsmNat[0]];
 
             if (bsmOwner == "java/lang/invoke/StringConcatFactory")
             {
@@ -869,48 +1416,48 @@ namespace MicroEmu.Interp
                 {
                     var sb = new System.Text.StringBuilder();
                     for (int i = 0; i < args.Length; i++) sb.Append(Libraries.Str(args[i]));
-                    f.Push(sb.ToString());
-                    return;
+                    s[sp++] = sb.ToString();
+                    return sp;
                 }
                 if (bsmName == "makeConcatWithConstants")
                 {
-                    string recipe = (string)f.Cp[(int)f.Cp[bsm[1]]];
+                    string recipe = (string)cp[(int)cp[bsm[1]]];
                     var sb = new System.Text.StringBuilder();
                     int argI = 0, constI = 2;
                     for (int i = 0; i < recipe.Length; i++)
                     {
                         char ch = recipe[i];
                         if (ch == '\u0001') sb.Append(Libraries.Str(args[argI++]));
-                        else if (ch == '\u0002') sb.Append(Libraries.Str(ClassParser.Constant(f.Cp, f.Tags, bsm[constI++])));
+                        else if (ch == '\u0002') sb.Append(Libraries.Str(ClassParser.Constant(cp, tags, bsm[constI++])));
                         else sb.Append(ch);
                     }
-                    f.Push(sb.ToString());
-                    return;
+                    s[sp++] = sb.ToString();
+                    return sp;
                 }
             }
 
             if (bsmOwner == "java/lang/invoke/LambdaMetafactory")
             {
-                var implMh = (int[])f.Cp[bsm[2]];
+                var implMh = (int[])cp[bsm[2]];
                 int refKind = implMh[0];
-                var implMr = (int[])f.Cp[implMh[1]];
-                var implNat = (int[])f.Cp[implMr[1]];
+                var implMr = (int[])cp[implMh[1]];
+                var implNat = (int[])cp[implMr[1]];
                 string ret = callDesc.Substring(callDesc.IndexOf(')') + 1);
                 string ifaceName = (ret.StartsWith("L", StringComparison.Ordinal) && ret.EndsWith(";", StringComparison.Ordinal))
                     ? ret.Substring(1, ret.Length - 2) : "java/lang/Object";
-                string samDesc = (string)f.Cp[(int)f.Cp[bsm[1]]];
-                f.Push(new JLambda
+                string samDesc = (string)cp[(int)cp[bsm[1]]];
+                s[sp++] = new JLambda
                 {
                     InterfaceName = ifaceName,
                     SamName = callName,
                     SamDesc = samDesc,
                     RefKind = refKind,
-                    TargetOwner = ClassParser.ClassName(f.Cp, implMr[0]),
-                    TargetName = (string)f.Cp[implNat[0]],
-                    TargetDesc = (string)f.Cp[implNat[1]],
+                    TargetOwner = ClassParser.ClassName(cp, implMr[0]),
+                    TargetName = (string)cp[implNat[0]],
+                    TargetDesc = (string)cp[implNat[1]],
                     Captured = args
-                });
-                return;
+                };
+                return sp;
             }
 
             throw new NotSupportedException("invokedynamic bootstrap not supported: " + bsmOwner + "." + bsmName);
@@ -936,15 +1483,10 @@ namespace MicroEmu.Interp
             if (capLen > 0) Array.Copy(Captured, 0, all, 0, capLen);
             if (callLen > 0) Array.Copy(callArgs, 0, all, capLen, callLen);
 
-            if (RefKind == 6) // REF_invokeStatic
-            {
+            if (RefKind == 6)
                 return vm.InvokeStaticInternal(TargetOwner, TargetName, TargetDesc, all);
-            }
-            if (RefKind == 8) // REF_newInvokeSpecial
-            {
+            if (RefKind == 8)
                 return vm.NewInstance(TargetOwner, TargetDesc, all);
-            }
-            // REF_invokeVirtual (5), REF_invokeSpecial (7), REF_invokeInterface (9)
             object recv = all[0];
             var rest = new object[all.Length - 1];
             Array.Copy(all, 1, rest, 0, rest.Length);

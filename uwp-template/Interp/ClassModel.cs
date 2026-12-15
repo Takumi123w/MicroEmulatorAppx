@@ -44,6 +44,8 @@ namespace MicroEmu.Interp
         public string Ret;
         // Resolved constant-pool references (FieldRef/MemberRef/ClassRef), indexed by cp index.
         public object[] CpRefs;
+        // Lazily decoded instruction stream + superinstructions (populated by Exec).
+        public object DecodedCode;
     }
 
     public sealed class ClassFormatException : Exception

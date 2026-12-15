@@ -467,6 +467,39 @@ namespace MicroEmu.Interp
             jo.Fields[key] = v;
         }
 
+        internal static object GetFieldFast(object o, string scopedKey, string fallbackKey)
+        {
+            if (o == null) throw new NullReferenceException(fallbackKey);
+            var jo = o as JObject;
+            if (jo == null) throw new MissingFieldException(fallbackKey);
+            object v;
+            if (scopedKey != null && jo.Fields.TryGetValue(scopedKey, out v)) return v;
+            return jo.Fields.TryGetValue(fallbackKey, out v) ? v : null;
+        }
+
+        internal static void PutFieldFast(object o, string scopedKey, string fallbackKey, object v)
+        {
+            if (o == null) throw new NullReferenceException(fallbackKey);
+            var jo = o as JObject;
+            if (jo == null) throw new MissingFieldException(fallbackKey);
+            jo.Fields[scopedKey ?? fallbackKey] = v;
+        }
+
+        internal object InvokeMethodFast(JMethod m, object recv, object[] args)
+        {
+            NormalizeArgs(m.Desc, args);
+            EnterGil();
+            try
+            {
+                MaybeYield();
+                return Exec.Run(this, m, MakeLocals(m, recv, args));
+            }
+            finally
+            {
+                ExitGil();
+            }
+        }
+
         // ---------- invocation ----------
 
         // ---------- interpreter lock ----------
