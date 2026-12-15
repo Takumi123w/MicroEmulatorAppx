@@ -27,6 +27,11 @@ namespace MicroEmu.Interp
         public readonly Dictionary<string, object> Entries = new Dictionary<string, object>();
     }
 
+    public sealed class JDate
+    {
+        public long TimeMillis;
+    }
+
     // java.lang.Byte and java.lang.Short objects: Kind is "Byte" or "Short", Value is the range-checked number.
     // java.io.PrintStream stand-in for System.out/System.err. Games and chatty apps call println
     // for debug output; routing it to the host console keeps those apps running.
@@ -306,6 +311,8 @@ namespace MicroEmu.Interp
                 }
                 case "java/util/Hashtable":
                     return new JHashtable();
+                case "java/util/Date":
+                    return new JDate { TimeMillis = desc == "(J)V" ? J(a[0]) : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() };
                 case "java/lang/StringBuffer":
                 {
                     var sb = new JStringBuilder();
@@ -1072,6 +1079,21 @@ namespace MicroEmu.Interp
             if (r != null) return RandomCall(r, name, desc, a, out result);
             var h = recv as JHashtable;
             if (h != null) return HashtableCall(h, name, desc, a, out result);
+            var dt = recv as JDate;
+            if (dt != null)
+            {
+                switch (name + desc)
+                {
+                    case "getTime()J": result = dt.TimeMillis; return true;
+                    case "setTime(J)V": dt.TimeMillis = J(a[0]); return true;
+                    case "equals(Ljava/lang/Object;)Z": result = Bool(a[0] is JDate && ((JDate)a[0]).TimeMillis == dt.TimeMillis); return true;
+                    case "hashCode()I": result = (int)(dt.TimeMillis ^ (dt.TimeMillis >> 32)); return true;
+                    case "toString()Ljava/lang/String;":
+                        result = DateTimeOffset.FromUnixTimeMilliseconds(dt.TimeMillis).UtcDateTime.ToString("ddd MMM dd HH:mm:ss 'UTC' yyyy", CultureInfo.InvariantCulture);
+                        return true;
+                    default: return false;
+                }
+            }
             var t = recv as JThread;
             if (t != null)
             {

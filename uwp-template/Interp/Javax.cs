@@ -799,6 +799,8 @@ namespace MicroEmu.Interp
                 case "numColors()I": return 256;
                 case "flashBacklight(I)V":
                 case "vibrate(I)V": return null;
+                case "flashBacklight(I)Z":
+                case "vibrate(I)Z": return 1;
                 case "callSerially(Ljava/lang/Runnable;)V":
                 {
                     object r = a[0];

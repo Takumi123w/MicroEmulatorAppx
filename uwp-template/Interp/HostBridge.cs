@@ -253,6 +253,7 @@ namespace MicroEmu.Interp
             if (o is short) return "java/lang/Short";
             if (o is sbyte || o is byte) return "java/lang/Byte";
             if (o is JStringBuilder) return "java/lang/StringBuffer";
+            if (o is JDate) return "java/util/Date";
             if (o is JThread) return "java/lang/Thread";
             if (o is JDisplay) return "javax/microedition/lcdui/Display";
             if (o is JM3GObject) return ((JM3GObject)o).ClassName;
@@ -659,6 +660,7 @@ namespace MicroEmu.Interp
             if (o is JVector) return cn == "java/util/Vector" || cn == "java/util/List" || cn == "java/util/Collection";
             if (o is JRandom) return cn == "java/util/Random";
             if (o is JHashtable) return cn == "java/util/Hashtable" || cn == "java/util/Map";
+            if (o is JDate) return cn == "java/util/Date";
             if (o is JThread) return cn == "java/lang/Thread" || cn == "java/lang/Runnable";
             if (o is JInteger) return cn == "java/lang/Integer" || cn == "java/lang/Number";
             if (o is JBoxed) return cn == ((JBoxed)o).ClassName || cn == "java/lang/Number";
