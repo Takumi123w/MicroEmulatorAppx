@@ -291,7 +291,7 @@ namespace MicroEmu.Interp
                 case "java/lang/Void.TYPE": return new JClassObj("void");
                 case "java/lang/System.out": return StandardOut;
                 case "java/lang/System.err": return StandardOut;
-                default: return Unhandled;
+                default: return JavaUtil.GetStaticField(owner, name);
             }
         }
 
@@ -356,7 +356,7 @@ namespace MicroEmu.Interp
                     if (a.Length >= 2) return new NokiaSound(I(a[0]), J(a[1]));
                     return new NokiaSound(new byte[0], NokiaSound.FORMAT_TONE);
                 default:
-                    return JavaCollections.New(cls, desc, a);
+                    return JavaUtil.New(cls, desc, a) ?? JavaCollections.New(cls, desc, a);
             }
         }
 
@@ -477,7 +477,7 @@ namespace MicroEmu.Interp
                     return false;
                 case "javax/microedition/io/Connector": return ConnectorCall(name, desc, a, out result);
                 case "javax/microedition/io/file/FileSystemRegistry": return FileSystemRegistryCall(name, desc, a, out result);
-                default: return false;
+                default: return JavaUtil.TryInvokeStatic(owner, name, desc, a, out result);
             }
         }
 
@@ -1073,6 +1073,7 @@ namespace MicroEmu.Interp
                 }
             }
             if (JavaCollections.TryInvoke(recv, name, desc, a, out result)) return true;
+            if (JavaUtil.TryInvokeVirtual(recv, name, desc, a, out result)) return true;
             var v = recv as JVector;
             if (v != null) return VectorCall(v, name, desc, a, out result);
             var r = recv as JRandom;
@@ -1086,6 +1087,8 @@ namespace MicroEmu.Interp
                 {
                     case "getTime()J": result = dt.TimeMillis; return true;
                     case "setTime(J)V": dt.TimeMillis = J(a[0]); return true;
+                    case "before(Ljava/util/Date;)Z": result = Bool(a[0] is JDate && dt.TimeMillis < ((JDate)a[0]).TimeMillis); return true;
+                    case "after(Ljava/util/Date;)Z": result = Bool(a[0] is JDate && dt.TimeMillis > ((JDate)a[0]).TimeMillis); return true;
                     case "equals(Ljava/lang/Object;)Z": result = Bool(a[0] is JDate && ((JDate)a[0]).TimeMillis == dt.TimeMillis); return true;
                     case "hashCode()I": result = (int)(dt.TimeMillis ^ (dt.TimeMillis >> 32)); return true;
                     case "toString()Ljava/lang/String;":

@@ -254,6 +254,10 @@ namespace MicroEmu.Interp
             if (o is sbyte || o is byte) return "java/lang/Byte";
             if (o is JStringBuilder) return "java/lang/StringBuffer";
             if (o is JDate) return "java/util/Date";
+            if (o is JCalendar) return "java/util/Calendar";
+            if (o is JTimeZone) return "java/util/TimeZone";
+            if (o is JStringTokenizer) return "java/util/StringTokenizer";
+            if (o is JProperties) return "java/util/Properties";
             if (o is JThread) return "java/lang/Thread";
             if (o is JDisplay) return "javax/microedition/lcdui/Display";
             if (o is JM3GObject) return ((JM3GObject)o).ClassName;
@@ -661,6 +665,10 @@ namespace MicroEmu.Interp
             if (o is JRandom) return cn == "java/util/Random";
             if (o is JHashtable) return cn == "java/util/Hashtable" || cn == "java/util/Map";
             if (o is JDate) return cn == "java/util/Date";
+            if (o is JCalendar) return cn == "java/util/Calendar" || cn == "java/util/GregorianCalendar";
+            if (o is JTimeZone) return cn == "java/util/TimeZone";
+            if (o is JStringTokenizer) return cn == "java/util/StringTokenizer" || cn == "java/util/Enumeration";
+            if (o is JProperties) return cn == "java/util/Properties" || cn == "java/util/Hashtable" || cn == "java/util/Dictionary" || cn == "java/util/Map";
             if (o is JThread) return cn == "java/lang/Thread" || cn == "java/lang/Runnable";
             if (o is JInteger) return cn == "java/lang/Integer" || cn == "java/lang/Number";
             if (o is JBoxed) return cn == ((JBoxed)o).ClassName || cn == "java/lang/Number";
