@@ -57,7 +57,11 @@ namespace MicroEmu.Interp
                     if (h < 0)
                     {
                         var jt = t as JavaThrow;
-                        if (jt == null) jt = new JavaThrow(ex);
+                        if (jt == null)
+                        {
+                            jt = new JavaThrow(ex);
+                            jt.Detail = FormatFrameDetail(f);
+                        }
                         jt.AddFrame(m.Owner.Name + "." + m.Name + m.Desc + " (pc=" + f.Ipc + ")");
                         throw jt;
                     }
@@ -67,6 +71,61 @@ namespace MicroEmu.Interp
                 }
             }
             return f.Ret;
+        }
+
+        private static string FormatFrameDetail(Frame f)
+        {
+            try
+            {
+                var sb = new System.Text.StringBuilder();
+                int op = f.Ipc >= 0 && f.Ipc < f.Code.Length ? (f.Code[f.Ipc] & 0xff) : -1;
+                sb.Append("op=").Append(op).Append(" pc=").Append(f.Ipc);
+                int lo = Math.Max(0, f.Ipc - 12);
+                int hi = Math.Min(f.Code.Length, f.Ipc + 8);
+                sb.Append(" bytes=[");
+                for (int i = lo; i < hi; i++)
+                {
+                    if (i > lo) sb.Append(' ');
+                    if (i == f.Ipc) sb.Append('*');
+                    sb.Append(f.Code[i].ToString("X2"));
+                }
+                sb.Append("] sp=").Append(f.Sp);
+                if (f.Sp > 0)
+                {
+                    sb.Append(" stack=[");
+                    int start = Math.Max(0, f.Sp - 4);
+                    for (int i = start; i < f.Sp; i++)
+                    {
+                        if (i > start) sb.Append(", ");
+                        sb.Append(DescribeVal(f.Stack[i]));
+                    }
+                    sb.Append(']');
+                }
+                if (f.Locals != null && f.Locals.Length > 0)
+                {
+                    sb.Append(" locals=[");
+                    int n = Math.Min(12, f.Locals.Length);
+                    for (int i = 0; i < n; i++)
+                    {
+                        if (i > 0) sb.Append(", ");
+                        sb.Append(i).Append(':').Append(DescribeVal(f.Locals[i]));
+                    }
+                    sb.Append(']');
+                }
+                return sb.ToString();
+            }
+            catch { return ""; }
+        }
+
+        private static string DescribeVal(object v)
+        {
+            if (v == null) return "null";
+            var jo = v as JObject;
+            if (jo != null) return jo.Cls.Name;
+            var arr = v as Array;
+            if (arr != null) return v.GetType().Name + "(" + arr.Length + ")";
+            if (v is string) return "\"" + ((string)v).Replace("\n", "\\n") + "\"";
+            return v.ToString();
         }
 
         private static readonly System.Collections.Generic.HashSet<string> _loggedVmWarnings = new System.Collections.Generic.HashSet<string>();

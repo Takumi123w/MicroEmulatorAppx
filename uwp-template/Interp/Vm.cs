@@ -26,6 +26,7 @@ namespace MicroEmu.Interp
     {
         public readonly object Obj;
         public readonly List<string> JavaFrames = new List<string>();
+        public string Detail;
         public JavaThrow(object obj) : base(Describe(obj)) { Obj = obj; }
 
         public void AddFrame(string frame)
@@ -35,11 +36,13 @@ namespace MicroEmu.Interp
 
         public override string ToString()
         {
-            if (JavaFrames.Count == 0) return base.ToString();
+            if (JavaFrames.Count == 0 && string.IsNullOrEmpty(Detail)) return base.ToString();
             var sb = new System.Text.StringBuilder();
             sb.Append(Message).Append('\n');
             foreach (string fr in JavaFrames)
                 sb.Append("  at ").Append(fr).Append('\n');
+            if (!string.IsNullOrEmpty(Detail))
+                sb.Append("Detail: ").Append(Detail).Append('\n');
             sb.Append(base.ToString());
             return sb.ToString();
         }
