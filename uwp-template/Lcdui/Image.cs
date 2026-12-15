@@ -98,7 +98,9 @@ namespace MicroEmu.Lcdui
             }
             catch (Exception ex)
             {
-                throw new ArgumentException("unsupported or invalid image data: " + ex.Message, ex);
+                // Include the size and first bytes so a log shows the real format (WebP, HTML error page, ...).
+                string head = BitConverter.ToString(slice, 0, Math.Min(8, slice.Length));
+                throw new ArgumentException("unsupported or invalid image data (" + slice.Length + " bytes, starts " + head + "): " + ex.Message, ex);
             }
         }
 #endif
