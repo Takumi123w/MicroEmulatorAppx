@@ -17,6 +17,7 @@ namespace MicroEmu.Interp
 
         private struct DrawItem
         {
+            public M3gMesh Mesh;
             public M3gVertexBuffer Vb;
             public M3gIndexBuffer Ib;
             public M3gAppearance App;
@@ -24,6 +25,7 @@ namespace MicroEmu.Interp
             public float AlphaFactor;
             public int Layer;
             public bool Transparent;
+            public int Scope;
         }
 
         private static void GetViewport(M3gGraphics3D g3d, Graphics g, out int vx, out int vy, out int vw, out int vh)
@@ -122,13 +124,17 @@ namespace MicroEmu.Interp
 
             g3d.ActiveCamera = world.ActiveCamera;
             g3d.ActiveCameraTransform.Set(camToWorld);
+            int camScope = world.ActiveCamera.Scope;
             g3d.Lights.Clear();
             g3d.LightTransforms.Clear();
-            CollectLights(world, new M3gTransform(), g3d);
+            var identity = new M3gTransform();
+            for (int i = 0; i < world.Children.Count; i++)
+                CollectLights(world.Children[i], identity, g3d, camScope);
 
             var items = new List<DrawItem>();
             var sprites = new List<KeyValuePair<M3gSprite3D, M3gTransform>>();
-            CollectDrawItems(world, new M3gTransform(), items, sprites, 1f);
+            for (int i = 0; i < world.Children.Count; i++)
+                CollectDrawItems(world.Children[i], identity, items, sprites, world.AlphaFactor, camScope);
             RenderCollected(g3d, items, sprites);
         }
 
@@ -136,13 +142,14 @@ namespace MicroEmu.Interp
         {
             if (node == null || !node.RenderingEnabled || g3d.BoundTarget == null || g3d.BoundTarget.G == null) return;
             if (g3d.ActiveCamera == null) return;
+            int camScope = g3d.ActiveCamera.Scope;
             var rootT = transform != null ? new M3gTransform(transform) : new M3gTransform();
             var items = new List<DrawItem>();
             var sprites = new List<KeyValuePair<M3gSprite3D, M3gTransform>>();
             // JSR-184: Graphics3D.render(Node, Transform) ignores node's own Transformable transform.
             float alpha = node.AlphaFactor;
             var mesh = node as M3gMesh;
-            if (mesh != null && mesh.Vertices != null)
+            if (mesh != null && mesh.Vertices != null && (mesh.Scope & camScope) != 0)
             {
                 for (int i = 0; i < mesh.Submeshes.Length; i++)
                 {
@@ -152,29 +159,31 @@ namespace MicroEmu.Interp
                     bool transp = app.CompositingMode != null && app.CompositingMode.Blending != M3g.COMP_REPLACE;
                     items.Add(new DrawItem
                     {
+                        Mesh = mesh,
                         Vb = mesh.Vertices,
                         Ib = ib,
                         App = app,
                         Model = rootT,
                         AlphaFactor = alpha,
                         Layer = app.Layer,
-                        Transparent = transp
+                        Transparent = transp,
+                        Scope = mesh.Scope
                     });
                 }
             }
             var spr = node as M3gSprite3D;
-            if (spr != null && spr.Image != null)
+            if (spr != null && spr.Image != null && (spr.Scope & camScope) != 0)
                 sprites.Add(new KeyValuePair<M3gSprite3D, M3gTransform>(spr, rootT));
             var grp = node as M3gGroup;
             if (grp != null)
             {
                 for (int i = 0; i < grp.Children.Count; i++)
-                    CollectDrawItems(grp.Children[i], rootT, items, sprites, alpha);
+                    CollectDrawItems(grp.Children[i], rootT, items, sprites, alpha, camScope);
             }
             RenderCollected(g3d, items, sprites);
         }
 
-        private static void CollectLights(M3gNode node, M3gTransform parentT, M3gGraphics3D g3d)
+        private static void CollectLights(M3gNode node, M3gTransform parentT, M3gGraphics3D g3d, int camScope)
         {
             if (node == null) return;
             var local = new M3gTransform();
@@ -183,7 +192,7 @@ namespace MicroEmu.Interp
             worldT.PostMultiply(local);
 
             var light = node as M3gLight;
-            if (light != null && light.RenderingEnabled)
+            if (light != null && light.RenderingEnabled && (light.Scope & camScope) != 0)
             {
                 g3d.Lights.Add(light);
                 g3d.LightTransforms.Add(worldT);
@@ -192,12 +201,12 @@ namespace MicroEmu.Interp
             if (grp != null)
             {
                 for (int i = 0; i < grp.Children.Count; i++)
-                    CollectLights(grp.Children[i], worldT, g3d);
+                    CollectLights(grp.Children[i], worldT, g3d, camScope);
             }
         }
 
         private static void CollectDrawItems(M3gNode node, M3gTransform parentT, List<DrawItem> items,
-            List<KeyValuePair<M3gSprite3D, M3gTransform>> sprites, float parentAlpha)
+            List<KeyValuePair<M3gSprite3D, M3gTransform>> sprites, float parentAlpha, int camScope)
         {
             if (node == null || !node.RenderingEnabled) return;
             var local = new M3gTransform();
@@ -207,7 +216,7 @@ namespace MicroEmu.Interp
             float alpha = parentAlpha * node.AlphaFactor;
 
             var mesh = node as M3gMesh;
-            if (mesh != null && mesh.Vertices != null)
+            if (mesh != null && mesh.Vertices != null && (mesh.Scope & camScope) != 0)
             {
                 for (int i = 0; i < mesh.Submeshes.Length; i++)
                 {
@@ -217,18 +226,20 @@ namespace MicroEmu.Interp
                     bool transp = app.CompositingMode != null && app.CompositingMode.Blending != M3g.COMP_REPLACE;
                     items.Add(new DrawItem
                     {
+                        Mesh = mesh,
                         Vb = mesh.Vertices,
                         Ib = ib,
                         App = app,
                         Model = worldT,
                         AlphaFactor = alpha,
                         Layer = app.Layer,
-                        Transparent = transp
+                        Transparent = transp,
+                        Scope = mesh.Scope
                     });
                 }
             }
             var spr = node as M3gSprite3D;
-            if (spr != null && spr.Image != null)
+            if (spr != null && spr.Image != null && (spr.Scope & camScope) != 0)
             {
                 sprites.Add(new KeyValuePair<M3gSprite3D, M3gTransform>(spr, worldT));
             }
@@ -237,7 +248,7 @@ namespace MicroEmu.Interp
             if (grp != null)
             {
                 for (int i = 0; i < grp.Children.Count; i++)
-                    CollectDrawItems(grp.Children[i], worldT, items, sprites, alpha);
+                    CollectDrawItems(grp.Children[i], worldT, items, sprites, alpha, camScope);
             }
         }
 
@@ -252,7 +263,7 @@ namespace MicroEmu.Interp
             for (int i = 0; i < items.Count; i++)
             {
                 var it = items[i];
-                RenderMeshInternal(g3d, it.Vb, it.Ib, it.App, it.Model, it.AlphaFactor);
+                RenderMeshInternal(g3d, it.Mesh, it.Vb, it.Ib, it.App, it.Model, it.AlphaFactor, it.Scope);
             }
             for (int i = 0; i < sprites.Count; i++)
             {
@@ -264,10 +275,11 @@ namespace MicroEmu.Interp
         {
             if (g3d.BoundTarget == null || g3d.BoundTarget.G == null || g3d.ActiveCamera == null) return;
             if (vb == null || ib == null || app == null) return;
-            RenderMeshInternal(g3d, vb, ib, app, model ?? new M3gTransform(), 1f);
+            if ((scope & g3d.ActiveCamera.Scope) == 0) return;
+            RenderMeshInternal(g3d, null, vb, ib, app, model ?? new M3gTransform(), 1f, scope);
         }
 
-        private static void RenderMeshInternal(M3gGraphics3D g3d, M3gVertexBuffer vb, M3gIndexBuffer ib, M3gAppearance app, M3gTransform model, float alphaFactor)
+        private static void RenderMeshInternal(M3gGraphics3D g3d, M3gMesh srcMesh, M3gVertexBuffer vb, M3gIndexBuffer ib, M3gAppearance app, M3gTransform model, float alphaFactor, int scope)
         {
             Graphics g = g3d.BoundTarget.G;
             int vx, vy, vw, vh;
@@ -289,11 +301,89 @@ namespace MicroEmu.Interp
             var uvMat = tex != null ? new M3gTransform() : null;
             if (tex != null) tex.GetCompositeTransform(uvMat);
 
+            var morph = srcMesh as M3gMorphingMesh;
+            var skin = srcMesh as M3gSkinnedMesh;
+            float[] morphedPos = null;
+            if (morph != null && morph.Targets != null && morph.Targets.Length > 0)
+            {
+                morphedPos = new float[vCount * 3];
+                for (int i = 0; i < vCount; i++)
+                {
+                    float bx = vb.Positions.GetFloat(i, 0) * vb.PosScale + vb.PosBias[0];
+                    float by = vb.Positions.GetFloat(i, 1) * vb.PosScale + vb.PosBias[1];
+                    float bz = vb.Positions.GetFloat(i, 2) * vb.PosScale + vb.PosBias[2];
+                    float rx = bx, ry = by, rz = bz;
+                    int tc = Math.Min(morph.Targets.Length, morph.Weights.Length);
+                    for (int t = 0; t < tc; t++)
+                    {
+                        float w = morph.Weights[t];
+                        var tvb = morph.Targets[t];
+                        if (w == 0f || tvb == null || tvb.Positions == null) continue;
+                        float tx = tvb.Positions.GetFloat(i, 0) * tvb.PosScale + tvb.PosBias[0];
+                        float ty = tvb.Positions.GetFloat(i, 1) * tvb.PosScale + tvb.PosBias[1];
+                        float tz = tvb.Positions.GetFloat(i, 2) * tvb.PosScale + tvb.PosBias[2];
+                        rx += w * (tx - bx);
+                        ry += w * (ty - by);
+                        rz += w * (tz - bz);
+                    }
+                    morphedPos[i * 3] = rx; morphedPos[i * 3 + 1] = ry; morphedPos[i * 3 + 2] = rz;
+                }
+            }
+            float[] skinnedPos = null;
+            if (skin != null && skin.Bones.Count > 0)
+            {
+                skin.EnsureBindPoses();
+                skinnedPos = new float[vCount * 3];
+                float[] wSum = new float[vCount];
+                for (int b = 0; b < skin.Bones.Count; b++)
+                {
+                    var bw = skin.Bones[b];
+                    if (bw.Bone == null || bw.Weight <= 0) continue;
+                    var curToMesh = new M3gTransform();
+                    if (!bw.Bone.GetTransformTo(skin, curToMesh)) continue;
+                    if (bw.BindPoseInv != null) curToMesh.PostMultiply(bw.BindPoseInv);
+                    float[] bm = curToMesh.M;
+                    int end = Math.Min(vCount, bw.FirstVertex + bw.NumVertices);
+                    for (int i = Math.Max(0, bw.FirstVertex); i < end; i++)
+                    {
+                        float px = morphedPos != null ? morphedPos[i * 3] : (vb.Positions.GetFloat(i, 0) * vb.PosScale + vb.PosBias[0]);
+                        float py = morphedPos != null ? morphedPos[i * 3 + 1] : (vb.Positions.GetFloat(i, 1) * vb.PosScale + vb.PosBias[1]);
+                        float pz = morphedPos != null ? morphedPos[i * 3 + 2] : (vb.Positions.GetFloat(i, 2) * vb.PosScale + vb.PosBias[2]);
+                        float w = bw.Weight;
+                        skinnedPos[i * 3] += w * (bm[0] * px + bm[1] * py + bm[2] * pz + bm[3]);
+                        skinnedPos[i * 3 + 1] += w * (bm[4] * px + bm[5] * py + bm[6] * pz + bm[7]);
+                        skinnedPos[i * 3 + 2] += w * (bm[8] * px + bm[9] * py + bm[10] * pz + bm[11]);
+                        wSum[i] += w;
+                    }
+                }
+                for (int i = 0; i < vCount; i++)
+                {
+                    if (wSum[i] > 0f)
+                    {
+                        skinnedPos[i * 3] /= wSum[i];
+                        skinnedPos[i * 3 + 1] /= wSum[i];
+                        skinnedPos[i * 3 + 2] /= wSum[i];
+                    }
+                    else
+                    {
+                        skinnedPos[i * 3] = morphedPos != null ? morphedPos[i * 3] : (vb.Positions.GetFloat(i, 0) * vb.PosScale + vb.PosBias[0]);
+                        skinnedPos[i * 3 + 1] = morphedPos != null ? morphedPos[i * 3 + 1] : (vb.Positions.GetFloat(i, 1) * vb.PosScale + vb.PosBias[1]);
+                        skinnedPos[i * 3 + 2] = morphedPos != null ? morphedPos[i * 3 + 2] : (vb.Positions.GetFloat(i, 2) * vb.PosScale + vb.PosBias[2]);
+                    }
+                }
+            }
+
             for (int i = 0; i < vCount; i++)
             {
-                float px = vb.Positions.GetFloat(i, 0) * vb.PosScale + vb.PosBias[0];
-                float py = vb.Positions.GetFloat(i, 1) * vb.PosScale + vb.PosBias[1];
-                float pz = vb.Positions.GetFloat(i, 2) * vb.PosScale + vb.PosBias[2];
+                float px, py, pz;
+                if (skinnedPos != null) { px = skinnedPos[i * 3]; py = skinnedPos[i * 3 + 1]; pz = skinnedPos[i * 3 + 2]; }
+                else if (morphedPos != null) { px = morphedPos[i * 3]; py = morphedPos[i * 3 + 1]; pz = morphedPos[i * 3 + 2]; }
+                else
+                {
+                    px = vb.Positions.GetFloat(i, 0) * vb.PosScale + vb.PosBias[0];
+                    py = vb.Positions.GetFloat(i, 1) * vb.PosScale + vb.PosBias[1];
+                    pz = vb.Positions.GetFloat(i, 2) * vb.PosScale + vb.PosBias[2];
+                }
 
                 float[] mvm = mv.M;
                 float vvx = mvm[0] * px + mvm[1] * py + mvm[2] * pz + mvm[3];
@@ -340,7 +430,8 @@ namespace MicroEmu.Interp
 
                 if (mat != null)
                 {
-                    ApplyLighting(g3d, mat, mvm, vb.Normals, i, cr, cg, cb, ca, out verts[i].R, out verts[i].G, out verts[i].B, out verts[i].A);
+                    bool twoSided = app.PolygonMode != null && app.PolygonMode.TwoSidedLighting;
+                    ApplyLighting(g3d, mat, view.M, mvm, vb.Normals, i, vvx, vvy, vvz, cr, cg, cb, ca, scope, twoSided, out verts[i].R, out verts[i].G, out verts[i].B, out verts[i].A);
                 }
                 else
                 {
@@ -371,8 +462,8 @@ namespace MicroEmu.Interp
             }
         }
 
-        private static void ApplyLighting(M3gGraphics3D g3d, M3gMaterial mat, float[] mv, M3gVertexArray normals, int vIdx,
-            float vr, float vg, float vb, float va, out float oR, out float oG, out float oB, out float oA)
+        private static void ApplyLighting(M3gGraphics3D g3d, M3gMaterial mat, float[] viewM, float[] mv, M3gVertexArray normals, int vIdx,
+            float vx, float vy, float vz, float vr, float vg, float vb, float va, int scope, bool twoSided, out float oR, out float oG, out float oB, out float oA)
         {
             float ambR = ((mat.AmbientColor >> 16) & 0xFF) / 255f;
             float ambG = ((mat.AmbientColor >> 8) & 0xFF) / 255f;
@@ -384,6 +475,10 @@ namespace MicroEmu.Interp
             float emiR = ((mat.EmissiveColor >> 16) & 0xFF) / 255f;
             float emiG = ((mat.EmissiveColor >> 8) & 0xFF) / 255f;
             float emiB = (mat.EmissiveColor & 0xFF) / 255f;
+            float specR = ((mat.SpecularColor >> 16) & 0xFF) / 255f;
+            float specG = ((mat.SpecularColor >> 8) & 0xFF) / 255f;
+            float specB = (mat.SpecularColor & 0xFF) / 255f;
+            bool hasSpec = (mat.SpecularColor & 0x00FFFFFF) != 0 && mat.Shininess > 0f;
 
             if (mat.VertexColorTracking)
             {
@@ -411,12 +506,20 @@ namespace MicroEmu.Interp
                 float nlen = (float)Math.Sqrt(nx * nx + ny * ny + nz * nz);
                 if (nlen > 1e-6f) { nx /= nlen; ny /= nlen; nz /= nlen; }
             }
+            float vdx = -vx, vdy = -vy, vdz = -vz;
+            float vlen = (float)Math.Sqrt(vdx * vdx + vdy * vdy + vdz * vdz);
+            if (vlen > 1e-6f) { vdx /= vlen; vdy /= vlen; vdz /= vlen; }
+            else { vdx = 0f; vdy = 0f; vdz = 1f; }
+            if (twoSided && (nx * vdx + ny * vdy + nz * vdz) < 0f)
+            {
+                nx = -nx; ny = -ny; nz = -nz;
+            }
 
             float r = emiR, g = emiG, b = emiB;
             for (int li = 0; li < g3d.Lights.Count; li++)
             {
                 var l = g3d.Lights[li];
-                if (l == null) continue;
+                if (l == null || (l.Scope & scope) == 0) continue;
                 float inten = l.Intensity;
                 float lr = ((l.Color >> 16) & 0xFF) / 255f * inten;
                 float lg = ((l.Color >> 8) & 0xFF) / 255f * inten;
@@ -428,14 +531,59 @@ namespace MicroEmu.Interp
                 else
                 {
                     float[] lm = g3d.LightTransforms[li].M;
-                    // Light direction in view space (approximate: world Z axis of light)
-                    float dx = lm[2], dy = lm[6], dz = lm[10];
-                    float dlen = (float)Math.Sqrt(dx * dx + dy * dy + dz * dz);
-                    if (dlen > 1e-6f) { dx /= dlen; dy /= dlen; dz /= dlen; }
+                    // Transform light position & direction into view space using viewM
+                    float atten = 1f;
+                    float dx, dy, dz;
+                    if (l.Mode == M3g.LIGHT_DIRECTIONAL)
+                    {
+                        float wx = lm[2], wy = lm[6], wz = lm[10];
+                        dx = viewM[0] * wx + viewM[1] * wy + viewM[2] * wz;
+                        dy = viewM[4] * wx + viewM[5] * wy + viewM[6] * wz;
+                        dz = viewM[8] * wx + viewM[9] * wy + viewM[10] * wz;
+                        float dlen = (float)Math.Sqrt(dx * dx + dy * dy + dz * dz);
+                        if (dlen > 1e-6f) { dx /= dlen; dy /= dlen; dz /= dlen; }
+                    }
+                    else
+                    {
+                        float lpx = viewM[0] * lm[3] + viewM[1] * lm[7] + viewM[2] * lm[11] + viewM[3];
+                        float lpy = viewM[4] * lm[3] + viewM[5] * lm[7] + viewM[6] * lm[11] + viewM[7];
+                        float lpz = viewM[8] * lm[3] + viewM[9] * lm[7] + viewM[10] * lm[11] + viewM[11];
+                        dx = lpx - vx; dy = lpy - vy; dz = lpz - vz;
+                        float dist = (float)Math.Sqrt(dx * dx + dy * dy + dz * dz);
+                        if (dist > 1e-6f) { dx /= dist; dy /= dist; dz /= dist; }
+                        float denom = l.ConstAtten + l.LinearAtten * dist + l.QuadAtten * dist * dist;
+                        if (denom > 1e-6f) atten = Math.Min(1f, 1f / denom);
+                        if (l.Mode == M3g.LIGHT_SPOT)
+                        {
+                            float swx = lm[2], swy = lm[6], swz = lm[10];
+                            float sdx = viewM[0] * swx + viewM[1] * swy + viewM[2] * swz;
+                            float sdy = viewM[4] * swx + viewM[5] * swy + viewM[6] * swz;
+                            float sdz = viewM[8] * swx + viewM[9] * swy + viewM[10] * swz;
+                            float slen = (float)Math.Sqrt(sdx * sdx + sdy * sdy + sdz * sdz);
+                            if (slen > 1e-6f) { sdx /= slen; sdy /= slen; sdz /= slen; }
+                            float cosSpot = Math.Max(0f, dx * sdx + dy * sdy + dz * sdz);
+                            float cosCutoff = (float)Math.Cos(l.SpotAngle * Math.PI / 180.0);
+                            if (cosSpot < cosCutoff) atten = 0f;
+                            else if (l.SpotExponent > 0f) atten *= (float)Math.Pow(cosSpot, l.SpotExponent);
+                        }
+                    }
                     float ndotl = Math.Max(0f, nx * dx + ny * dy + nz * dz);
-                    r += difR * lr * ndotl;
-                    g += difG * lg * ndotl;
-                    b += difB * lb * ndotl;
+                    r += difR * lr * ndotl * atten;
+                    g += difG * lg * ndotl * atten;
+                    b += difB * lb * ndotl * atten;
+                    if (hasSpec && ndotl > 0f && atten > 0f)
+                    {
+                        float hx = dx + vdx, hy = dy + vdy, hz = dz + vdz;
+                        float hlen = (float)Math.Sqrt(hx * hx + hy * hy + hz * hz);
+                        if (hlen > 1e-6f)
+                        {
+                            float ndoth = Math.Max(0f, (nx * hx + ny * hy + nz * hz) / hlen);
+                            float spec = (float)Math.Pow(ndoth, mat.Shininess) * atten;
+                            r += specR * lr * spec;
+                            g += specG * lg * spec;
+                            b += specB * lb * spec;
+                        }
+                    }
                 }
             }
             oR = Math.Min(1f, r);
@@ -552,6 +700,14 @@ namespace MicroEmu.Interp
 
             var fog = app.Fog;
             float invArea = 1f / area;
+            float depthOffset = 0f;
+            if (cm != null && (cm.DepthOffsetFactor != 0f || cm.DepthOffsetUnits != 0f))
+            {
+                float dzdx = ((sz1 - sz0) * (sy2 - sy0) - (sy1 - sy0) * (sz2 - sz0)) * invArea;
+                float dzdy = ((sx1 - sx0) * (sz2 - sz0) - (sz1 - sz0) * (sx2 - sx0)) * invArea;
+                float maxSlope = Math.Max(Math.Abs(dzdx), Math.Abs(dzdy));
+                depthOffset = cm.DepthOffsetFactor * maxSlope + cm.DepthOffsetUnits * (1f / 65536f);
+            }
 
             float u0w = v0.U * iw0, v0w = v0.V * iw0;
             float u1w = v1.U * iw1, v1w = v1.V * iw1;
@@ -569,7 +725,7 @@ namespace MicroEmu.Interp
                     float w2 = 1f - w0 - w1;
                     if (w0 < -1e-4f || w1 < -1e-4f || w2 < -1e-4f) continue;
 
-                    float z = w0 * sz0 + w1 * sz1 + w2 * sz2;
+                    float z = w0 * sz0 + w1 * sz1 + w2 * sz2 + depthOffset;
                     if (z < 0f || z > 1f) continue;
                     int idx = row + x;
                     if (depthTest && z >= g3d.ZBuffer[idx]) continue;
@@ -689,28 +845,60 @@ namespace MicroEmu.Interp
 
             int scx = (int)(vx + (cx * 0.5f + 0.5f) * vw);
             int scy = (int)(vy + (0.5f - cy * 0.5f) * vh);
-            int sw = spr.CropW != 0 ? Math.Abs(spr.CropW) : spr.Image.Width;
-            int sh = spr.CropH != 0 ? Math.Abs(spr.CropH) : spr.Image.Height;
+            int cropW = spr.CropW != 0 ? spr.CropW : spr.Image.Width;
+            int cropH = spr.CropH != 0 ? spr.CropH : spr.Image.Height;
+            int srcW = Math.Abs(cropW);
+            int srcH = Math.Abs(cropH);
+            int sw = srcW, sh = srcH;
+            if (spr.Scaled)
+            {
+                float projX = Math.Abs(g3d.ActiveCamera.GenericMatrix.M[0]);
+                float projY = Math.Abs(g3d.ActiveCamera.GenericMatrix.M[5]);
+                float sx = (float)Math.Sqrt(model.M[0] * model.M[0] + model.M[4] * model.M[4] + model.M[8] * model.M[8]);
+                float sy = (float)Math.Sqrt(model.M[1] * model.M[1] + model.M[5] * model.M[5] + model.M[9] * model.M[9]);
+                sw = Math.Max(1, (int)(sx * projX * vw * 0.5f / cw));
+                sh = Math.Max(1, (int)(sy * projY * vh * 0.5f / cw));
+            }
+            var cm = spr.Appearance != null ? spr.Appearance.CompositingMode : null;
+            bool depthTest = cm == null || cm.DepthTest;
+            bool depthWrite = cm == null || cm.DepthWrite;
+            int alphaThresh = cm != null ? (int)(cm.AlphaThreshold * 255f) : 16;
             int x0 = scx - sw / 2, y0 = scy - sh / 2;
             for (int y = 0; y < sh; y++)
             {
                 int dy = y0 + y;
                 if (dy < vy || dy >= vy + vh || dy < 0 || dy >= g.BufferHeight) continue;
-                int sy = (spr.CropY + y) % spr.Image.Height;
+                int ry = y * srcH / Math.Max(1, sh);
+                if (cropH < 0) ry = srcH - 1 - ry;
+                int sy = (spr.CropY + ry) % spr.Image.Height;
                 if (sy < 0) sy += spr.Image.Height;
                 for (int x = 0; x < sw; x++)
                 {
                     int dx = x0 + x;
                     if (dx < vx || dx >= vx + vw || dx < 0 || dx >= g.BufferWidth) continue;
                     int idx = dy * g.BufferWidth + dx;
-                    if (cz >= g3d.ZBuffer[idx]) continue;
-                    int sx = (spr.CropX + x) % spr.Image.Width;
+                    if (depthTest && cz >= g3d.ZBuffer[idx]) continue;
+                    int rx = x * srcW / Math.Max(1, sw);
+                    if (cropW < 0) rx = srcW - 1 - rx;
+                    int sx = (spr.CropX + rx) % spr.Image.Width;
                     if (sx < 0) sx += spr.Image.Width;
                     int p = spr.Image.Pixels[sy * spr.Image.Width + sx];
                     int a = (p >> 24) & 0xFF;
-                    if (a < 16) continue;
-                    g3d.ZBuffer[idx] = cz;
-                    g.BufferPixels[idx] = unchecked((int)0xFF000000) | (p & 0x00FFFFFF);
+                    if (a < alphaThresh || a == 0) continue;
+                    if (depthWrite) g3d.ZBuffer[idx] = cz;
+                    if (cm != null && cm.Blending == M3g.COMP_ALPHA && a < 255)
+                    {
+                        int dst = g.BufferPixels[idx];
+                        int inv = 255 - a;
+                        int nr = (((p >> 16) & 0xFF) * a + ((dst >> 16) & 0xFF) * inv) / 255;
+                        int ng = (((p >> 8) & 0xFF) * a + ((dst >> 8) & 0xFF) * inv) / 255;
+                        int nb = ((p & 0xFF) * a + (dst & 0xFF) * inv) / 255;
+                        g.BufferPixels[idx] = unchecked((int)0xFF000000) | (nr << 16) | (ng << 8) | nb;
+                    }
+                    else
+                    {
+                        g.BufferPixels[idx] = unchecked((int)0xFF000000) | (p & 0x00FFFFFF);
+                    }
                 }
             }
         }

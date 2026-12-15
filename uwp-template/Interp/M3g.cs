@@ -24,17 +24,74 @@ namespace MicroEmu.Interp
         public virtual int Animate(int time)
         {
             int minValidity = int.MaxValue;
+            if (AnimationTracks.Count == 0) return minValidity;
+
+            var accum = new Dictionary<int, float[]>();
             for (int i = 0; i < AnimationTracks.Count; i++)
             {
                 var track = AnimationTracks[i];
                 if (track == null || track.Sequence == null) continue;
                 var ctrl = track.Controller;
-                if (ctrl != null && !ctrl.IsActive(time)) continue;
+                var seq = track.Sequence;
+                float speed = ctrl != null ? ctrl.Speed : 1f;
                 float weight = ctrl != null ? ctrl.Weight : 1f;
-                if (weight <= 0f) continue;
-                float seqTime = ctrl != null ? ctrl.GetPosition(time) : (float)time;
-                float[] val = track.Sequence.Sample(seqTime);
-                if (val != null) ApplyAnimatedProperty(track.TargetProperty, val, weight);
+                bool active = ctrl == null || ctrl.IsActive(time);
+
+                int v;
+                if (!active)
+                {
+                    v = (ctrl.HasActiveInterval && time < ctrl.ActiveStart) ? (ctrl.ActiveStart - time) : int.MaxValue;
+                }
+                else if (weight <= 0f || speed == 0f || seq.KeyframeCount <= 1 || seq.ValidFirst >= seq.ValidLast)
+                {
+                    v = (ctrl != null && ctrl.HasActiveInterval) ? Math.Max(0, ctrl.ActiveEnd - time) : int.MaxValue;
+                }
+                else
+                {
+                    float seqTime = ctrl != null ? ctrl.GetPosition(time) : (float)time;
+                    int first = Math.Max(0, Math.Min(seq.ValidFirst, seq.KeyframeCount - 1));
+                    int last = Math.Max(first, Math.Min(seq.ValidLast, seq.KeyframeCount - 1));
+                    if (seq.RepeatMode == M3g.KF_CONSTANT && ((speed > 0f && seqTime >= seq.Times[last]) || (speed < 0f && seqTime <= seq.Times[first])))
+                        v = (ctrl != null && ctrl.HasActiveInterval) ? Math.Max(0, ctrl.ActiveEnd - time) : int.MaxValue;
+                    else
+                        v = 0;
+                }
+                if (v < minValidity) minValidity = v;
+
+                if (!active || weight <= 0f) continue;
+                float sTime = ctrl != null ? ctrl.GetPosition(time) : (float)time;
+                float[] val = seq.Sample(sTime);
+                if (val == null || val.Length == 0) continue;
+
+                float[] sum;
+                if (!accum.TryGetValue(track.TargetProperty, out sum))
+                {
+                    sum = new float[val.Length];
+                    for (int c = 0; c < val.Length; c++) sum[c] = val[c] * weight;
+                    accum[track.TargetProperty] = sum;
+                }
+                else
+                {
+                    int len = Math.Min(sum.Length, val.Length);
+                    float sign = 1f;
+                    if (track.TargetProperty == M3g.ANIM_ORIENTATION && len >= 4)
+                    {
+                        float dot = sum[0] * val[0] + sum[1] * val[1] + sum[2] * val[2] + sum[3] * val[3];
+                        if (dot < 0f) sign = -1f;
+                    }
+                    for (int c = 0; c < len; c++) sum[c] += val[c] * weight * sign;
+                }
+            }
+
+            foreach (var kv in accum)
+            {
+                float[] val = kv.Value;
+                if (kv.Key == M3g.ANIM_ORIENTATION && val.Length >= 4)
+                {
+                    float len = (float)Math.Sqrt(val[0] * val[0] + val[1] * val[1] + val[2] * val[2] + val[3] * val[3]);
+                    if (len > 1e-6f) { val[0] /= len; val[1] /= len; val[2] /= len; val[3] /= len; }
+                }
+                ApplyAnimatedProperty(kv.Key, val, 1f);
             }
             return minValidity;
         }
@@ -629,6 +686,13 @@ namespace MicroEmu.Interp
 
         public M3gWorld() : base("javax/microedition/m3g/World") { }
 
+        public override int Animate(int time)
+        {
+            int v = base.Animate(time);
+            if (Background != null) v = Math.Min(v, Background.Animate(time));
+            return v;
+        }
+
         public override M3gObject3D Find(int userId)
         {
             var r = base.Find(userId);
@@ -766,6 +830,12 @@ namespace MicroEmu.Interp
                 int a = val.Length >= 4 ? (int)Math.Max(0, Math.Min(255, val[3] * 255f)) : (Color >> 24) & 0xFF;
                 Color = (a << 24) | (r << 16) | (g << 8) | b;
             }
+            else if (prop == M3g.ANIM_CROP && val.Length >= 2)
+            {
+                CropX = (int)Math.Round(val[0]);
+                CropY = (int)Math.Round(val[1]);
+                if (val.Length >= 4) { CropW = (int)Math.Round(val[2]); CropH = (int)Math.Round(val[3]); }
+            }
         }
     }
 
@@ -899,6 +969,28 @@ namespace MicroEmu.Interp
         public bool VertexColorTracking = false;
 
         public M3gMaterial() : base("javax/microedition/m3g/Material") { }
+
+        protected override void ApplyAnimatedProperty(int prop, float[] val, float weight)
+        {
+            if (prop == M3g.ANIM_SHININESS && val.Length >= 1) { Shininess = Math.Max(0f, Math.Min(128f, val[0])); return; }
+            if (val.Length < 3) return;
+            int r = (int)Math.Max(0, Math.Min(255, val[0] * 255f));
+            int g = (int)Math.Max(0, Math.Min(255, val[1] * 255f));
+            int b = (int)Math.Max(0, Math.Min(255, val[2] * 255f));
+            int rgb = (r << 16) | (g << 8) | b;
+            switch (prop)
+            {
+                case M3g.ANIM_AMBIENT_COLOR: AmbientColor = rgb; break;
+                case M3g.ANIM_DIFFUSE_COLOR:
+                {
+                    int a = val.Length >= 4 ? (int)Math.Max(0, Math.Min(255, val[3] * 255f)) : (DiffuseColor >> 24) & 0xFF;
+                    DiffuseColor = (a << 24) | rgb;
+                    break;
+                }
+                case M3g.ANIM_EMISSIVE_COLOR: EmissiveColor = rgb; break;
+                case M3g.ANIM_SPECULAR_COLOR: SpecularColor = rgb; break;
+            }
+        }
     }
 
     public sealed class M3gPolygonMode : M3gObject3D
@@ -933,6 +1025,20 @@ namespace MicroEmu.Interp
         public float Density = 1f, Near = 0f, Far = 1f;
 
         public M3gFog() : base("javax/microedition/m3g/Fog") { }
+
+        protected override void ApplyAnimatedProperty(int prop, float[] val, float weight)
+        {
+            if (prop == M3g.ANIM_DENSITY && val.Length >= 1) { Density = Math.Max(0f, val[0]); return; }
+            if (prop == M3g.ANIM_NEAR_DISTANCE && val.Length >= 1) { Near = val[0]; return; }
+            if (prop == M3g.ANIM_FAR_DISTANCE && val.Length >= 1) { Far = val[0]; return; }
+            if (prop == M3g.ANIM_COLOR && val.Length >= 3)
+            {
+                int r = (int)Math.Max(0, Math.Min(255, val[0] * 255f));
+                int g = (int)Math.Max(0, Math.Min(255, val[1] * 255f));
+                int b = (int)Math.Max(0, Math.Min(255, val[2] * 255f));
+                Color = (r << 16) | (g << 8) | b;
+            }
+        }
     }
 
     public sealed class M3gAppearance : M3gObject3D
@@ -945,6 +1051,16 @@ namespace MicroEmu.Interp
         public M3gTexture2D[] Textures = new M3gTexture2D[4];
 
         public M3gAppearance() : base("javax/microedition/m3g/Appearance") { }
+
+        public override int Animate(int time)
+        {
+            int v = base.Animate(time);
+            if (Material != null) v = Math.Min(v, Material.Animate(time));
+            if (Fog != null) v = Math.Min(v, Fog.Animate(time));
+            for (int i = 0; i < Textures.Length; i++)
+                if (Textures[i] != null) v = Math.Min(v, Textures[i].Animate(time));
+            return v;
+        }
 
         public override M3gObject3D Find(int userId)
         {
@@ -1105,6 +1221,14 @@ namespace MicroEmu.Interp
 
         public M3gMesh(string className = "javax/microedition/m3g/Mesh") : base(className) { }
 
+        public override int Animate(int time)
+        {
+            int v = base.Animate(time);
+            for (int i = 0; i < Appearances.Length; i++)
+                if (Appearances[i] != null) v = Math.Min(v, Appearances[i].Animate(time));
+            return v;
+        }
+
         public override M3gObject3D Find(int userId)
         {
             var r = base.Find(userId);
@@ -1144,10 +1268,45 @@ namespace MicroEmu.Interp
             public int Weight;
             public int FirstVertex;
             public int NumVertices;
+            public M3gTransform BindPoseInv;
         }
         public readonly List<BoneWeight> Bones = new List<BoneWeight>();
 
         public M3gSkinnedMesh() : base("javax/microedition/m3g/SkinnedMesh") { }
+
+        public void EnsureBindPoses()
+        {
+            for (int i = 0; i < Bones.Count; i++)
+            {
+                var bw = Bones[i];
+                if (bw.BindPoseInv == null && bw.Bone != null)
+                {
+                    var t = new M3gTransform();
+                    if (bw.Bone.GetTransformTo(this, t))
+                    {
+                        try { t.Invert(); } catch { t.SetIdentity(); }
+                        bw.BindPoseInv = t;
+                    }
+                }
+            }
+        }
+
+        public int GetBoneVertices(M3gNode bone, int[] indices, float[] weights)
+        {
+            int count = 0;
+            for (int i = 0; i < Bones.Count; i++)
+            {
+                var bw = Bones[i];
+                if (!ReferenceEquals(bw.Bone, bone)) continue;
+                for (int k = 0; k < bw.NumVertices; k++)
+                {
+                    if (indices != null && count < indices.Length) indices[count] = bw.FirstVertex + k;
+                    if (weights != null && count < weights.Length) weights[count] = bw.Weight;
+                    count++;
+                }
+            }
+            return count;
+        }
     }
 
     public sealed class M3gMorphingMesh : M3gMesh
@@ -1156,6 +1315,25 @@ namespace MicroEmu.Interp
         public float[] Weights = new float[0];
 
         public M3gMorphingMesh() : base("javax/microedition/m3g/MorphingMesh") { }
+
+        public override M3gObject3D Duplicate()
+        {
+            var copy = (M3gMorphingMesh)base.Duplicate();
+            copy.Targets = (M3gVertexBuffer[])Targets.Clone();
+            copy.Weights = (float[])Weights.Clone();
+            return copy;
+        }
+
+        protected override void ApplyAnimatedProperty(int prop, float[] val, float weight)
+        {
+            if (prop == M3g.ANIM_MORPH_WEIGHTS && val != null && Weights != null)
+            {
+                int n = Math.Min(val.Length, Weights.Length);
+                for (int i = 0; i < n; i++) Weights[i] = val[i];
+                return;
+            }
+            base.ApplyAnimatedProperty(prop, val, weight);
+        }
     }
 
     public sealed class M3gSprite3D : M3gNode
@@ -1166,6 +1344,13 @@ namespace MicroEmu.Interp
         public int CropX, CropY, CropW, CropH;
 
         public M3gSprite3D() : base("javax/microedition/m3g/Sprite3D") { }
+
+        public override int Animate(int time)
+        {
+            int v = base.Animate(time);
+            if (Appearance != null) v = Math.Min(v, Appearance.Animate(time));
+            return v;
+        }
 
         public override M3gObject3D Find(int userId)
         {
@@ -1181,6 +1366,18 @@ namespace MicroEmu.Interp
             base.CollectRefs(list);
             if (Image != null) list.Add(Image);
             if (Appearance != null) list.Add(Appearance);
+        }
+
+        protected override void ApplyAnimatedProperty(int prop, float[] val, float weight)
+        {
+            if (prop == M3g.ANIM_CROP && val != null && val.Length >= 2)
+            {
+                CropX = (int)Math.Round(val[0]);
+                CropY = (int)Math.Round(val[1]);
+                if (val.Length >= 4) { CropW = (int)Math.Round(val[2]); CropH = (int)Math.Round(val[3]); }
+                return;
+            }
+            base.ApplyAnimatedProperty(prop, val, weight);
         }
     }
 
@@ -1291,6 +1488,19 @@ namespace MicroEmu.Interp
                 float len = (float)Math.Sqrt(rx * rx + ry * ry + rz * rz + rw * rw);
                 if (len > 1e-6f) { rx /= len; ry /= len; rz /= len; rw /= len; }
                 res[0] = rx; res[1] = ry; res[2] = rz; res[3] = rw;
+                return res;
+            }
+            if (Interpolation == M3g.KF_SPLINE)
+            {
+                int km1 = Math.Max(first, k0 - 1);
+                int k2 = Math.Min(last, k1 + 1);
+                int om1 = km1 * ComponentCount, o2 = k2 * ComponentCount;
+                float u = alpha, u2 = u * u, u3 = u2 * u;
+                for (int c = 0; c < ComponentCount; c++)
+                {
+                    float p0 = Values[om1 + c], p1 = Values[o0 + c], p2 = Values[o1 + c], p3 = Values[o2 + c];
+                    res[c] = 0.5f * ((2f * p1) + (-p0 + p2) * u + (2f * p0 - 5f * p1 + 4f * p2 - p3) * u2 + (-p0 + 3f * p1 - 3f * p2 + p3) * u3);
+                }
                 return res;
             }
             for (int c = 0; c < ComponentCount; c++)
@@ -1876,9 +2086,165 @@ namespace MicroEmu.Interp
                 case "removeChild": g.RemoveChild(args[0] as M3gNode); return true;
                 case "getChildCount": res = g.Children.Count; return true;
                 case "getChild": res = g.Children[Vm.AsInt(args[0])]; return true;
-                case "pick": res = 0; return true;
+                case "pick":
+                    if (args != null && args.Length == 5)
+                    {
+                        res = PickCamera(g, Vm.AsInt(args[0]), Vm.AsFloat(args[1]), Vm.AsFloat(args[2]),
+                            args[3] as M3gCamera, args[4] as M3gRayIntersection) ? 1 : 0;
+                    }
+                    else if (args != null && args.Length == 8)
+                    {
+                        res = PickRay(g, Vm.AsInt(args[0]), Vm.AsFloat(args[1]), Vm.AsFloat(args[2]), Vm.AsFloat(args[3]),
+                            Vm.AsFloat(args[4]), Vm.AsFloat(args[5]), Vm.AsFloat(args[6]), args[7] as M3gRayIntersection) ? 1 : 0;
+                    }
+                    else res = 0;
+                    return true;
             }
             return false;
+        }
+
+        private static bool PickCamera(M3gGroup root, int scope, float x, float y, M3gCamera cam, M3gRayIntersection ri)
+        {
+            if (cam == null) return false;
+            var camToGroup = new M3gTransform();
+            if (!cam.GetTransformTo(root, camToGroup)) return false;
+            var invProj = new M3gTransform(cam.GenericMatrix);
+            try { invProj.Invert(); } catch { return false; }
+            float ndcX = x * 2f - 1f;
+            float ndcY = 1f - y * 2f;
+            var pNear = new float[] { ndcX, ndcY, -1f, 1f };
+            var pFar = new float[] { ndcX, ndcY, 1f, 1f };
+            invProj.TransformVectors(pNear);
+            invProj.TransformVectors(pFar);
+            if (Math.Abs(pNear[3]) > 1e-6f) { pNear[0] /= pNear[3]; pNear[1] /= pNear[3]; pNear[2] /= pNear[3]; pNear[3] = 1f; }
+            if (Math.Abs(pFar[3]) > 1e-6f) { pFar[0] /= pFar[3]; pFar[1] /= pFar[3]; pFar[2] /= pFar[3]; pFar[3] = 1f; }
+            camToGroup.TransformVectors(pNear);
+            camToGroup.TransformVectors(pFar);
+            return PickRay(root, scope, pNear[0], pNear[1], pNear[2],
+                pFar[0] - pNear[0], pFar[1] - pNear[1], pFar[2] - pNear[2], ri);
+        }
+
+        private static bool PickRay(M3gGroup root, int scope, float ox, float oy, float oz, float dx, float dy, float dz, M3gRayIntersection ri)
+        {
+            float dlen = (float)Math.Sqrt(dx * dx + dy * dy + dz * dz);
+            if (dlen < 1e-8f) return false;
+            float bestT = float.PositiveInfinity;
+            M3gNode bestNode = null;
+            int bestSub = 0;
+            float bestNx = 0f, bestNy = 0f, bestNz = 1f;
+
+            var identity = new M3gTransform();
+            for (int i = 0; i < root.Children.Count; i++)
+                PickTraverse(root.Children[i], identity, scope, ox, oy, oz, dx, dy, dz,
+                    ref bestT, ref bestNode, ref bestSub, ref bestNx, ref bestNy, ref bestNz);
+
+            if (bestNode == null) return false;
+            if (ri != null)
+            {
+                ri.Intersected = bestNode;
+                ri.Distance = bestT;
+                ri.SubmeshIndex = bestSub;
+                ri.NormalX = bestNx; ri.NormalY = bestNy; ri.NormalZ = bestNz;
+                ri.Ray[0] = ox; ri.Ray[1] = oy; ri.Ray[2] = oz;
+                ri.Ray[3] = dx; ri.Ray[4] = dy; ri.Ray[5] = dz;
+            }
+            return true;
+        }
+
+        private static void PickTraverse(M3gNode node, M3gTransform parentT, int scope,
+            float ox, float oy, float oz, float dx, float dy, float dz,
+            ref float bestT, ref M3gNode bestNode, ref int bestSub, ref float bestNx, ref float bestNy, ref float bestNz)
+        {
+            if (node == null || !node.PickingEnabled) return;
+            var local = new M3gTransform();
+            node.GetCompositeTransform(local);
+            var worldT = new M3gTransform(parentT);
+            worldT.PostMultiply(local);
+
+            var mesh = node as M3gMesh;
+            if (mesh != null && (node.Scope & scope) != 0 && mesh.Vertices != null && mesh.Vertices.Positions != null)
+            {
+                var invT = new M3gTransform(worldT);
+                bool ok = true;
+                try { invT.Invert(); } catch { ok = false; }
+                if (ok)
+                {
+                    float[] ro = new float[] { ox, oy, oz, 1f };
+                    float[] rd = new float[] { dx, dy, dz, 0f };
+                    invT.TransformVectors(ro);
+                    invT.TransformVectors(rd);
+                    var pos = mesh.Vertices.Positions;
+                    float ps = mesh.Vertices.PosScale;
+                    float[] pb = mesh.Vertices.PosBias;
+                    for (int s = 0; s < mesh.Submeshes.Length; s++)
+                    {
+                        var ib = mesh.Submeshes[s];
+                        if (ib == null || ib.Indices == null || ib.StripLengths == null) continue;
+                        int off = 0;
+                        for (int st = 0; st < ib.StripLengths.Length; st++)
+                        {
+                            int slen = ib.StripLengths[st];
+                            for (int k = 0; k + 2 < slen && off + k + 2 < ib.Indices.Length; k++)
+                            {
+                                int i0 = ib.Indices[off + k];
+                                int i1 = ib.Indices[off + k + 1];
+                                int i2 = ib.Indices[off + k + 2];
+                                if ((k & 1) != 0) { int tmp = i1; i1 = i2; i2 = tmp; }
+                                if (i0 == i1 || i1 == i2 || i0 == i2) continue;
+                                float ax = pos.GetFloat(i0, 0) * ps + pb[0], ay = pos.GetFloat(i0, 1) * ps + pb[1], az = pos.GetFloat(i0, 2) * ps + pb[2];
+                                float bx = pos.GetFloat(i1, 0) * ps + pb[0], by = pos.GetFloat(i1, 1) * ps + pb[1], bz = pos.GetFloat(i1, 2) * ps + pb[2];
+                                float cx = pos.GetFloat(i2, 0) * ps + pb[0], cy = pos.GetFloat(i2, 1) * ps + pb[1], cz = pos.GetFloat(i2, 2) * ps + pb[2];
+                                float t, nx, ny, nz;
+                                if (RayTri(ro[0], ro[1], ro[2], rd[0], rd[1], rd[2], ax, ay, az, bx, by, bz, cx, cy, cz, out t, out nx, out ny, out nz) && t < bestT)
+                                {
+                                    bestT = t;
+                                    bestNode = mesh;
+                                    bestSub = s;
+                                    float[] wn = new float[] { nx, ny, nz, 0f };
+                                    worldT.TransformVectors(wn);
+                                    float nlen = (float)Math.Sqrt(wn[0] * wn[0] + wn[1] * wn[1] + wn[2] * wn[2]);
+                                    if (nlen > 1e-6f) { bestNx = wn[0] / nlen; bestNy = wn[1] / nlen; bestNz = wn[2] / nlen; }
+                                }
+                            }
+                            off += slen;
+                        }
+                    }
+                }
+            }
+
+            var grp = node as M3gGroup;
+            if (grp != null)
+            {
+                for (int i = 0; i < grp.Children.Count; i++)
+                    PickTraverse(grp.Children[i], worldT, scope, ox, oy, oz, dx, dy, dz,
+                        ref bestT, ref bestNode, ref bestSub, ref bestNx, ref bestNy, ref bestNz);
+            }
+        }
+
+        private static bool RayTri(float ox, float oy, float oz, float dx, float dy, float dz,
+            float ax, float ay, float az, float bx, float by, float bz, float cx, float cy, float cz,
+            out float t, out float nx, out float ny, out float nz)
+        {
+            t = 0f; nx = 0f; ny = 0f; nz = 1f;
+            float e1x = bx - ax, e1y = by - ay, e1z = bz - az;
+            float e2x = cx - ax, e2y = cy - ay, e2z = cz - az;
+            float px = dy * e2z - dz * e2y, py = dz * e2x - dx * e2z, pz = dx * e2y - dy * e2x;
+            float det = e1x * px + e1y * py + e1z * pz;
+            if (Math.Abs(det) < 1e-7f) return false;
+            float invDet = 1f / det;
+            float tx = ox - ax, ty = oy - ay, tz = oz - az;
+            float u = (tx * px + ty * py + tz * pz) * invDet;
+            if (u < 0f || u > 1f) return false;
+            float qx = ty * e1z - tz * e1y, qy = tz * e1x - tx * e1z, qz = tx * e1y - ty * e1x;
+            float v = (dx * qx + dy * qy + dz * qz) * invDet;
+            if (v < 0f || u + v > 1f) return false;
+            float dist = (e2x * qx + e2y * qy + e2z * qz) * invDet;
+            if (dist < 0f) return false;
+            t = dist;
+            nx = e1y * e2z - e1z * e2y;
+            ny = e1z * e2x - e1x * e2z;
+            nz = e1x * e2y - e1y * e2x;
+            return true;
         }
 
         private static bool TryWorldCall(M3gWorld w, string name, string desc, object[] args, out object res)
@@ -1959,19 +2325,34 @@ namespace MicroEmu.Interp
             {
                 case "getSkeleton": res = sm.Skeleton; return true;
                 case "addTransform":
+                {
+                    var bone = args[0] as M3gNode;
+                    M3gTransform bindInv = null;
+                    if (bone != null)
+                    {
+                        var bt = new M3gTransform();
+                        if (bone.GetTransformTo(sm, bt))
+                        {
+                            try { bt.Invert(); bindInv = bt; } catch { }
+                        }
+                    }
                     sm.Bones.Add(new M3gSkinnedMesh.BoneWeight
                     {
-                        Bone = args[0] as M3gNode,
+                        Bone = bone,
                         Weight = Vm.AsInt(args[1]),
                         FirstVertex = Vm.AsInt(args[2]),
                         NumVertices = Vm.AsInt(args[3]),
+                        BindPoseInv = bindInv,
                     });
                     return true;
+                }
                 case "getBoneTransform":
                     if (args[0] is M3gNode && args[1] is M3gTransform)
                         ((M3gNode)args[0]).GetTransformTo(sm, (M3gTransform)args[1]);
                     return true;
-                case "getBoneVertices": res = 0; return true;
+                case "getBoneVertices":
+                    res = sm.GetBoneVertices(args[0] as M3gNode, args[1] as int[], args[2] as float[]);
+                    return true;
             }
             return false;
         }

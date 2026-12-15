@@ -215,6 +215,88 @@ public static class M3gTest
         alignNode.Align(loadedWorld);
         Check("Node.align points Z axis toward +X target", Math.Abs(alignNode.OrientMat[2] - 1f) < 1e-4f && Math.Abs(alignNode.OrientMat[10]) < 1e-4f);
 
+        // 7. Group.pick ray-triangle intersection
+        mesh.Tx = 0f;
+        var ri = new M3gRayIntersection();
+        int hit = (int)M3g.InvokeVirtual(null, loadedWorld, "pick", "(IFFFFFFLjavax/microedition/m3g/RayIntersection;)Z",
+            new object[] { -1, 0f, 0f, 5f, 0f, 0f, -1f, ri });
+        Check("Group.pick hits triangle along -Z", hit == 1 && ReferenceEquals(ri.Intersected, mesh) && Math.Abs(ri.Distance - 5f) < 1e-4f);
+
+        // 8. MorphingMesh + KeyframeSequence.SPLINE
+        var kf = new M3gKeyframeSequence(3, 1, M3g.KF_SPLINE);
+        kf.SetKeyframe(0, 0, new float[] { 0f });
+        kf.SetKeyframe(1, 10, new float[] { 1f });
+        kf.SetKeyframe(2, 20, new float[] { 0f });
+        float[] sp = kf.Sample(5f);
+        Check("KeyframeSequence SPLINE samples smoothly", sp != null && sp[0] > 0.3f && sp[0] < 0.8f);
+
+        var targetPos = new M3gVertexArray(3, 3, 2);
+        targetPos.Set(0, 3, new short[] { -2, -2, 0,  2, -2, 0,  0, 2, 0 });
+        var targetVb = new M3gVertexBuffer { Positions = targetPos };
+        var morph = new M3gMorphingMesh
+        {
+            Vertices = vb,
+            Targets = new M3gVertexBuffer[] { targetVb },
+            Weights = new float[] { 0.5f },
+            Submeshes = new M3gIndexBuffer[] { ib },
+            Appearances = new M3gAppearance[] { app }
+        };
+        var morphCopy = (M3gMorphingMesh)morph.Duplicate();
+        morphCopy.Weights[0] = 1f;
+        Check("MorphingMesh.Duplicate clones Weights", Math.Abs(morph.Weights[0] - 0.5f) < 1e-5f);
+
+        // 9. SkinnedMesh bind-pose & getBoneVertices
+        var skel = new M3gGroup();
+        var bone = new M3gGroup { Tx = 1f };
+        skel.AddChild(bone);
+        var sm = new M3gSkinnedMesh { Vertices = vb, Submeshes = new M3gIndexBuffer[] { ib }, Appearances = new M3gAppearance[] { app }, Skeleton = skel };
+        loadedWorld.AddChild(skel);
+        loadedWorld.AddChild(sm);
+        M3g.InvokeVirtual(null, sm, "addTransform", "(Ljavax/microedition/m3g/Node;III)V", new object[] { bone, 100, 0, 3 });
+        int bvCount = (int)M3g.InvokeVirtual(null, sm, "getBoneVertices", "(Ljavax/microedition/m3g/Node;[I[F)I", new object[] { bone, new int[3], new float[3] });
+        Check("SkinnedMesh.getBoneVertices returns 3", bvCount == 3);
+
+        // 10. Multi-track animation blending & validity interval
+        var animNode = new M3gGroup();
+        var kfA = new M3gKeyframeSequence(2, 3, M3g.KF_LINEAR);
+        kfA.SetKeyframe(0, 0, new float[] { 0f, 0f, 0f });
+        kfA.SetKeyframe(1, 100, new float[] { 10f, 0f, 0f });
+        var kfB = new M3gKeyframeSequence(2, 3, M3g.KF_LINEAR);
+        kfB.SetKeyframe(0, 0, new float[] { 0f, 0f, 0f });
+        kfB.SetKeyframe(1, 100, new float[] { 0f, 20f, 0f });
+        var ctrlA = new M3gAnimationController { Weight = 0.5f, HasActiveInterval = true, ActiveStart = 10, ActiveEnd = 110 };
+        var ctrlB = new M3gAnimationController { Weight = 0.5f, HasActiveInterval = true, ActiveStart = 10, ActiveEnd = 110 };
+        animNode.AnimationTracks.Add(new M3gAnimationTrack(kfA, M3g.ANIM_TRANSLATION) { Controller = ctrlA });
+        animNode.AnimationTracks.Add(new M3gAnimationTrack(kfB, M3g.ANIM_TRANSLATION) { Controller = ctrlB });
+        int valBefore = animNode.Animate(5);
+        int valDuring = animNode.Animate(50);
+        Check("Animate validity interval & multi-track blend",
+            valBefore == 5 && valDuring == 0 && Math.Abs(animNode.Tx - 2.5f) < 1e-4f && Math.Abs(animNode.Ty - 5f) < 1e-4f);
+
+        // 11. Scope filtering & Specular/TwoSided/DepthOffset
+        var scopeWorld = new M3gWorld { Background = new M3gBackground { Color = 0x000000 } };
+        var scopeCam = new M3gCamera { Tz = 5f, Scope = 1 };
+        scopeCam.SetPerspective(45f, 1f, 1f, 100f);
+        scopeWorld.AddChild(scopeCam);
+        scopeWorld.ActiveCamera = scopeCam;
+        var specMat = new M3gMaterial { DiffuseColor = unchecked((int)0xFF808080), SpecularColor = 0xFFFFFF, Shininess = 16f };
+        var specPm = new M3gPolygonMode { TwoSidedLighting = true, Culling = M3g.POLY_CULL_NONE };
+        var specCm = new M3gCompositingMode { DepthOffsetFactor = 1f, DepthOffsetUnits = 1f };
+        var specApp = new M3gAppearance { Material = specMat, PolygonMode = specPm, CompositingMode = specCm };
+        var hiddenMesh = new M3gMesh { Vertices = vb, Submeshes = new M3gIndexBuffer[] { ib }, Appearances = new M3gAppearance[] { specApp }, Scope = 2 };
+        scopeWorld.AddChild(hiddenMesh);
+        M3g.InvokeVirtual(null, g3d, "bindTarget", "(Ljava/lang/Object;)V", new object[] { jg });
+        M3g.InvokeVirtual(null, g3d, "setViewport", "(IIII)V", new object[] { 0, 0, 64, 64 });
+        M3g.InvokeVirtual(null, g3d, "render", "(Ljavax/microedition/m3g/World;)V", new object[] { scopeWorld });
+        int hiddenCenter = fb[32 * 64 + 32] & 0x00FFFFFF;
+        Check("Scope excludes out-of-scope mesh", hiddenCenter == 0);
+        hiddenMesh.Scope = 1;
+        scopeWorld.AddChild(new M3gLight { Mode = M3g.LIGHT_DIRECTIONAL, Intensity = 1f, Color = 0xFFFFFF });
+        M3g.InvokeVirtual(null, g3d, "render", "(Ljavax/microedition/m3g/World;)V", new object[] { scopeWorld });
+        M3g.InvokeVirtual(null, g3d, "releaseTarget", "()V", null);
+        int shownCenter = fb[32 * 64 + 32] & 0x00FFFFFF;
+        Check("In-scope mesh renders with specular/two-sided/depth-offset", shownCenter != 0);
+
         if (fail == 0) Console.WriteLine("ALL PASS");
         return fail == 0 ? 0 : 1;
     }
