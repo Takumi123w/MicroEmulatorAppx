@@ -96,13 +96,25 @@
                     <TextBlock Text="MIDlet to launch" Foreground="#CCCCCC" Margin="0,0,0,4"/>
                     <ComboBox x:Name="CmbSettingsMidlet" HorizontalAlignment="Stretch" Margin="0,0,0,12"/>
                     <TextBlock Text="Screen resolution" Foreground="#CCCCCC" Margin="0,0,0,4"/>
-                    <ComboBox x:Name="CmbSettingsResolution" HorizontalAlignment="Stretch" Margin="0,0,0,12">
+                    <ComboBox x:Name="CmbSettingsResolution" HorizontalAlignment="Stretch" Margin="0,0,0,12" SelectionChanged="CmbSettingsResolution_SelectionChanged">
                         <ComboBoxItem Content="176 x 220" Tag="176x220"/>
                         <ComboBoxItem Content="240 x 320 (Default)" Tag="240x320"/>
+                        <ComboBoxItem Content="240 x 400" Tag="240x400"/>
                         <ComboBoxItem Content="320 x 240 (Landscape)" Tag="320x240"/>
                         <ComboBoxItem Content="360 x 640" Tag="360x640"/>
                         <ComboBoxItem Content="480 x 800" Tag="480x800"/>
+                        <ComboBoxItem Content="Custom..." Tag="custom"/>
                     </ComboBox>
+                    <Grid x:Name="CustomResolutionPanel" Visibility="Collapsed" Margin="0,0,0,12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBox x:Name="TxtCustomWidth" Grid.Column="0" PlaceholderText="Width (96-1080)" InputScope="Number"/>
+                        <TextBlock Grid.Column="1" Text="x" Foreground="#CCCCCC" VerticalAlignment="Center" Margin="8,0,8,0"/>
+                        <TextBox x:Name="TxtCustomHeight" Grid.Column="2" PlaceholderText="Height (96-1920)" InputScope="Number"/>
+                    </Grid>
                     <TextBlock Text="Display scale" Foreground="#CCCCCC" Margin="0,0,0,4"/>
                     <ComboBox x:Name="CmbSettingsScale" HorizontalAlignment="Stretch" Margin="0,0,0,12">
                         <ComboBoxItem Content="1x" Tag="1"/>

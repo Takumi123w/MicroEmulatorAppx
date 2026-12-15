@@ -907,19 +907,20 @@ namespace LumiaApp
             }
         }
 
-        private static void SelectComboByTag(ComboBox cmb, string tag)
+        private static bool SelectComboByTag(ComboBox cmb, string tag)
         {
-            if (cmb == null) return;
+            if (cmb == null) return false;
             foreach (object obj in cmb.Items)
             {
                 var item = obj as ComboBoxItem;
                 if (item != null && string.Equals(item.Tag as string, tag, StringComparison.OrdinalIgnoreCase))
                 {
                     cmb.SelectedItem = item;
-                    return;
+                    return true;
                 }
             }
             if (cmb.Items.Count > 0) cmb.SelectedIndex = 0;
+            return false;
         }
 
         private void RecentJarSettings_Click(object sender, RoutedEventArgs e)
@@ -963,11 +964,36 @@ namespace LumiaApp
                 SelectComboByTag(CmbSettingsMidlet, s.MidletIndex.ToString(CultureInfo.InvariantCulture));
             }
 
-            SelectComboByTag(CmbSettingsResolution, s.Width + "x" + s.Height);
+            string resKey = s.Width + "x" + s.Height;
+            if (!SelectComboByTag(CmbSettingsResolution, resKey))
+            {
+                SelectComboByTag(CmbSettingsResolution, "custom");
+                if (TxtCustomWidth != null) TxtCustomWidth.Text = s.Width.ToString(CultureInfo.InvariantCulture);
+                if (TxtCustomHeight != null) TxtCustomHeight.Text = s.Height.ToString(CultureInfo.InvariantCulture);
+                if (CustomResolutionPanel != null) CustomResolutionPanel.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                if (CustomResolutionPanel != null) CustomResolutionPanel.Visibility = Visibility.Collapsed;
+            }
             SelectComboByTag(CmbSettingsScale, s.Scale.ToString(CultureInfo.InvariantCulture));
             SelectComboByTag(CmbSettingsKeypad, s.Keypad ?? "keep");
 
             if (JarSettingsOverlay != null) JarSettingsOverlay.Visibility = Visibility.Visible;
+        }
+
+        private void CmbSettingsResolution_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (CustomResolutionPanel == null || CmbSettingsResolution == null) return;
+            var resItem = CmbSettingsResolution.SelectedItem as ComboBoxItem;
+            string tag = resItem != null ? resItem.Tag as string : null;
+            bool isCustom = string.Equals(tag, "custom", StringComparison.OrdinalIgnoreCase);
+            CustomResolutionPanel.Visibility = isCustom ? Visibility.Visible : Visibility.Collapsed;
+            if (isCustom)
+            {
+                if (TxtCustomWidth != null && string.IsNullOrWhiteSpace(TxtCustomWidth.Text)) TxtCustomWidth.Text = "240";
+                if (TxtCustomHeight != null && string.IsNullOrWhiteSpace(TxtCustomHeight.Text)) TxtCustomHeight.Text = "320";
+            }
         }
 
         private JarLaunchSettings ReadSettingsFromOverlay()
@@ -979,7 +1005,15 @@ namespace LumiaApp
 
             var resItem = CmbSettingsResolution != null ? CmbSettingsResolution.SelectedItem as ComboBoxItem : null;
             string resTag = resItem != null ? resItem.Tag as string : null;
-            if (!string.IsNullOrEmpty(resTag))
+            if (string.Equals(resTag, "custom", StringComparison.OrdinalIgnoreCase))
+            {
+                int cw, ch;
+                if (TxtCustomWidth != null && int.TryParse(TxtCustomWidth.Text.Trim(), out cw))
+                    s.Width = Math.Max(96, Math.Min(1080, cw));
+                if (TxtCustomHeight != null && int.TryParse(TxtCustomHeight.Text.Trim(), out ch))
+                    s.Height = Math.Max(96, Math.Min(1920, ch));
+            }
+            else if (!string.IsNullOrEmpty(resTag))
             {
                 string[] parts = resTag.Split('x');
                 int w, h;
