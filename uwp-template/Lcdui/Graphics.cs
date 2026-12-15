@@ -90,6 +90,17 @@ namespace MicroEmu.Lcdui
             get { return _color & 0x00FFFFFF; }
         }
 
+        public int ArgbColor { get { return _color; } }
+        public int AlphaComponent { get { return (_color >> 24) & 0xFF; } }
+        public void SetArgbColor(int argb) { _color = argb; }
+        public int[] BufferPixels { get { return _buffer; } }
+        public int BufferWidth { get { return _bufferWidth; } }
+        public int BufferHeight { get { return _bufferHeight; } }
+        internal int RawClipX { get { return _clipX; } }
+        internal int RawClipY { get { return _clipY; } }
+        internal int RawClipW { get { return _clipW; } }
+        internal int RawClipH { get { return _clipH; } }
+
         public void SetColor(int rgb)
         {
             _color = unchecked((int)0xFF000000) | (rgb & 0x00FFFFFF);
@@ -120,10 +131,31 @@ namespace MicroEmu.Lcdui
             _translateY += y;
         }
 
+        private void BlendIdx(int idx, int argb)
+        {
+            int a = (int)((uint)argb >> 24);
+            if (a == 0) return;
+            if (a == 255) { _buffer[idx] = argb; return; }
+            int dst = _buffer[idx];
+            int inv = 255 - a;
+            int r = ((((argb >> 16) & 0xFF) * a) + (((dst >> 16) & 0xFF) * inv)) / 255;
+            int g = ((((argb >> 8) & 0xFF) * a) + (((dst >> 8) & 0xFF) * inv)) / 255;
+            int b = (((argb & 0xFF) * a) + ((dst & 0xFF) * inv)) / 255;
+            _buffer[idx] = unchecked((int)0xFF000000) | (r << 16) | (g << 8) | b;
+        }
+
+        public void PlotArgb(int x, int y, int argb)
+        {
+            int px = x + _translateX;
+            int py = y + _translateY;
+            if (px < _clipX || py < _clipY || px >= _clipX + _clipW || py >= _clipY + _clipH) return;
+            BlendIdx(py * _bufferWidth + px, argb);
+        }
+
         private void Plot(int x, int y)
         {
             if (x < _clipX || y < _clipY || x >= _clipX + _clipW || y >= _clipY + _clipH) return;
-            _buffer[y * _bufferWidth + x] = _color;
+            BlendIdx(y * _bufferWidth + x, _color);
         }
 
         public void FillRect(int x, int y, int width, int height)
@@ -133,12 +165,22 @@ namespace MicroEmu.Lcdui
             int y0 = Math.Max(_clipY, y + _translateY);
             int x1 = Math.Min(_clipX + _clipW, x + _translateX + width);
             int y1 = Math.Min(_clipY + _clipH, y + _translateY + height);
-            for (int py = y0; py < y1; py++)
+            int a = (int)((uint)_color >> 24);
+            if (a == 0) return;
+            if (a == 255)
             {
-                int row = py * _bufferWidth;
-                for (int px = x0; px < x1; px++)
+                for (int py = y0; py < y1; py++)
                 {
-                    _buffer[row + px] = _color;
+                    int row = py * _bufferWidth;
+                    for (int px = x0; px < x1; px++) _buffer[row + px] = _color;
+                }
+            }
+            else
+            {
+                for (int py = y0; py < y1; py++)
+                {
+                    int row = py * _bufferWidth;
+                    for (int px = x0; px < x1; px++) BlendIdx(row + px, _color);
                 }
             }
         }
@@ -500,6 +542,87 @@ namespace MicroEmu.Lcdui
                 int px = (int)Math.Floor(cx + rx * Math.Cos(rad));
                 int py = (int)Math.Floor(cy - ry * Math.Sin(rad));
                 Plot(px, py);
+            }
+        }
+
+        public void DrawTriangleArgb(int x1, int y1, int x2, int y2, int x3, int y3, int argbColor)
+        {
+            int prev = _color;
+            _color = argbColor;
+            DrawLine(x1, y1, x2, y2);
+            DrawLine(x2, y2, x3, y3);
+            DrawLine(x3, y3, x1, y1);
+            _color = prev;
+        }
+
+        public void FillTriangleArgb(int x1, int y1, int x2, int y2, int x3, int y3, int argbColor)
+        {
+            int prev = _color;
+            _color = argbColor;
+            FillTriangle(x1, y1, x2, y2, x3, y3);
+            _color = prev;
+        }
+
+        public void DrawPolygonArgb(int[] xPoints, int xOffset, int[] yPoints, int yOffset, int nPoints, int argbColor)
+        {
+            if (xPoints == null || yPoints == null || nPoints <= 0) return;
+            int prev = _color;
+            _color = argbColor;
+            if (nPoints == 1)
+            {
+                Plot(xPoints[xOffset] + _translateX, yPoints[yOffset] + _translateY);
+            }
+            else
+            {
+                for (int i = 0; i < nPoints; i++)
+                {
+                    int j = (i + 1) % nPoints;
+                    DrawLine(xPoints[xOffset + i], yPoints[yOffset + i], xPoints[xOffset + j], yPoints[yOffset + j]);
+                }
+            }
+            _color = prev;
+        }
+
+        public void FillPolygonArgb(int[] xPoints, int xOffset, int[] yPoints, int yOffset, int nPoints, int argbColor)
+        {
+            if (xPoints == null || yPoints == null || nPoints < 3) return;
+            int a = (int)((uint)argbColor >> 24);
+            if (a == 0) return;
+            int minY = int.MaxValue, maxY = int.MinValue;
+            for (int i = 0; i < nPoints; i++)
+            {
+                int py = yPoints[yOffset + i] + _translateY;
+                if (py < minY) minY = py;
+                if (py > maxY) maxY = py;
+            }
+            int y0 = Math.Max(_clipY, minY);
+            int y1 = Math.Min(_clipY + _clipH - 1, maxY);
+            if (y0 > y1) return;
+            int[] nodes = new int[nPoints];
+            for (int py = y0; py <= y1; py++)
+            {
+                int count = 0;
+                int j = nPoints - 1;
+                for (int i = 0; i < nPoints; i++)
+                {
+                    int yi = yPoints[yOffset + i] + _translateY;
+                    int yj = yPoints[yOffset + j] + _translateY;
+                    if ((yi < py && yj >= py) || (yj < py && yi >= py))
+                    {
+                        int xi = xPoints[xOffset + i] + _translateX;
+                        int xj = xPoints[xOffset + j] + _translateX;
+                        nodes[count++] = xi + (py - yi) * (xj - xi) / (yj - yi);
+                    }
+                    j = i;
+                }
+                Array.Sort(nodes, 0, count);
+                int row = py * _bufferWidth;
+                for (int i = 0; i + 1 < count; i += 2)
+                {
+                    int x0 = Math.Max(_clipX, nodes[i]);
+                    int x1 = Math.Min(_clipX + _clipW - 1, nodes[i + 1]);
+                    for (int px = x0; px <= x1; px++) BlendIdx(row + px, argbColor);
+                }
             }
         }
     }

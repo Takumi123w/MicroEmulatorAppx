@@ -15,6 +15,13 @@ namespace MicroEmu.Interp
         public JGraphics(Graphics g) { G = g; }
     }
 
+    // A com.nokia.mid.ui.DirectGraphics wrapper around Graphics.
+    public sealed class JDirectGraphics
+    {
+        public readonly Graphics G;
+        public JDirectGraphics(Graphics g) { G = g; }
+    }
+
     // A javax.microedition.lcdui.Display as seen by interpreted code (the single session display).
     public sealed class JDisplay { }
 
@@ -259,6 +266,33 @@ namespace MicroEmu.Interp
             { "com/nokia/mid/sound/Sound.SOUND_UNINITIALIZED", MicroEmu.Media.NokiaSound.SOUND_UNINITIALIZED },
             { "com/nokia/mid/sound/Sound.FORMAT_TONE", MicroEmu.Media.NokiaSound.FORMAT_TONE },
             { "com/nokia/mid/sound/Sound.FORMAT_WAV", MicroEmu.Media.NokiaSound.FORMAT_WAV },
+            { "com/nokia/mid/ui/FullCanvas.KEY_SOFTKEY1", -6 },
+            { "com/nokia/mid/ui/FullCanvas.KEY_SOFTKEY2", -7 },
+            { "com/nokia/mid/ui/FullCanvas.KEY_SOFTKEY3", -5 },
+            { "com/nokia/mid/ui/FullCanvas.KEY_SEND", -10 },
+            { "com/nokia/mid/ui/FullCanvas.KEY_END", -11 },
+            { "com/nokia/mid/ui/FullCanvas.KEY_UP_ARROW", -1 },
+            { "com/nokia/mid/ui/FullCanvas.KEY_DOWN_ARROW", -2 },
+            { "com/nokia/mid/ui/FullCanvas.KEY_LEFT_ARROW", -3 },
+            { "com/nokia/mid/ui/FullCanvas.KEY_RIGHT_ARROW", -4 },
+            { "com/nokia/mid/ui/DirectGraphics.FLIP_HORIZONTAL", 8192 },
+            { "com/nokia/mid/ui/DirectGraphics.FLIP_VERTICAL", 16384 },
+            { "com/nokia/mid/ui/DirectGraphics.ROTATE_90", 90 },
+            { "com/nokia/mid/ui/DirectGraphics.ROTATE_180", 180 },
+            { "com/nokia/mid/ui/DirectGraphics.ROTATE_270", 270 },
+            { "com/nokia/mid/ui/DirectGraphics.TYPE_BYTE_1_GRAY", 1 },
+            { "com/nokia/mid/ui/DirectGraphics.TYPE_BYTE_1_GRAY_VERTICAL", -1 },
+            { "com/nokia/mid/ui/DirectGraphics.TYPE_BYTE_2_GRAY", 2 },
+            { "com/nokia/mid/ui/DirectGraphics.TYPE_BYTE_4_GRAY", 4 },
+            { "com/nokia/mid/ui/DirectGraphics.TYPE_BYTE_8_GRAY", 8 },
+            { "com/nokia/mid/ui/DirectGraphics.TYPE_BYTE_332_RGB", 332 },
+            { "com/nokia/mid/ui/DirectGraphics.TYPE_USHORT_4444_ARGB", 4444 },
+            { "com/nokia/mid/ui/DirectGraphics.TYPE_USHORT_444_RGB", 444 },
+            { "com/nokia/mid/ui/DirectGraphics.TYPE_USHORT_555_RGB", 555 },
+            { "com/nokia/mid/ui/DirectGraphics.TYPE_USHORT_1555_ARGB", 1555 },
+            { "com/nokia/mid/ui/DirectGraphics.TYPE_USHORT_565_RGB", 565 },
+            { "com/nokia/mid/ui/DirectGraphics.TYPE_INT_888_RGB", 888 },
+            { "com/nokia/mid/ui/DirectGraphics.TYPE_INT_8888_ARGB", 8888 },
         };
 
         public static object GetStatic(string owner, string name)
@@ -271,7 +305,7 @@ namespace MicroEmu.Interp
 
         public static bool IsHost(object o)
         {
-            return o is JGraphics || o is JDisplay || o is InterpCanvas || o is MidletState
+            return o is JGraphics || o is JDirectGraphics || o is JDisplay || o is InterpCanvas || o is MidletState
                    || o is MicroEmu.Lcdui.Image || o is MicroEmu.Lcdui.Displayable
                    || o is MicroEmu.Lcdui.Item || o is MicroEmu.Lcdui.Command
                    || o is MicroEmu.Lcdui.Font || o is Layer || o is LayerManager;
@@ -331,6 +365,27 @@ namespace MicroEmu.Interp
                     case "startVibra(IJ)V":
                     case "stopVibra()V":
                         return null;
+                }
+            }
+            if (owner == "com/nokia/mid/ui/DirectUtils")
+            {
+                switch (name + desc)
+                {
+                    case "getDirectGraphics(Ljavax/microedition/lcdui/Graphics;)Lcom/nokia/mid/ui/DirectGraphics;":
+                    {
+                        var jg = args[0] as JGraphics;
+                        if (jg == null) throw new ArgumentNullException("g");
+                        return new JDirectGraphics(jg.G);
+                    }
+                    case "createImage(III)Ljavax/microedition/lcdui/Image;":
+                    {
+                        int w = (int)args[0], h = (int)args[1], argb = (int)args[2];
+                        var img = MicroEmu.Lcdui.Image.CreateImage(w, h);
+                        for (int i = 0; i < img.Pixels.Length; i++) img.Pixels[i] = argb;
+                        return img;
+                    }
+                    case "createImage([BII)Ljavax/microedition/lcdui/Image;":
+                        return MicroEmu.Lcdui.Image.CreateImage((byte[])args[0], (int)args[1], (int)args[2]);
                 }
             }
             if (M3g.IsM3g(owner))
@@ -1259,6 +1314,282 @@ namespace MicroEmu.Interp
         {
             MicroEmu.Lcdui.Image.ResourceLoader = resourceLoader;
             return StartMidlet(table, dottedClassName);
+        }
+
+        private static int NokiaManipulationToSpriteTransform(int manip)
+        {
+            bool flipH = (manip & 8192) != 0;
+            bool flipV = (manip & 16384) != 0;
+            int rot = manip & ~(8192 | 16384);
+            if (flipH && flipV)
+            {
+                flipH = false;
+                flipV = false;
+                rot = (rot + 180) % 360;
+            }
+            if (!flipH && !flipV)
+            {
+                switch (rot)
+                {
+                    case 90: return Sprite.TRANS_ROT270;
+                    case 180: return Sprite.TRANS_ROT180;
+                    case 270: return Sprite.TRANS_ROT90;
+                    default: return Sprite.TRANS_NONE;
+                }
+            }
+            if (flipH)
+            {
+                switch (rot)
+                {
+                    case 90: return Sprite.TRANS_MIRROR_ROT270;
+                    case 180: return Sprite.TRANS_MIRROR_ROT180;
+                    case 270: return Sprite.TRANS_MIRROR_ROT90;
+                    default: return Sprite.TRANS_MIRROR;
+                }
+            }
+            // flipV
+            switch (rot)
+            {
+                case 90: return Sprite.TRANS_MIRROR_ROT90;
+                case 180: return Sprite.TRANS_MIRROR;
+                case 270: return Sprite.TRANS_MIRROR_ROT270;
+                default: return Sprite.TRANS_MIRROR_ROT180;
+            }
+        }
+
+        private static int DecodeShortPixel(ushort v, int format, bool transparency)
+        {
+            switch (format)
+            {
+                case 4444: // TYPE_USHORT_4444_ARGB
+                {
+                    int a = transparency ? (((v >> 12) & 0xF) * 255 / 15) : 255;
+                    int r = ((v >> 8) & 0xF) * 255 / 15;
+                    int g = ((v >> 4) & 0xF) * 255 / 15;
+                    int b = (v & 0xF) * 255 / 15;
+                    return (a << 24) | (r << 16) | (g << 8) | b;
+                }
+                case 444: // TYPE_USHORT_444_RGB
+                {
+                    int r = ((v >> 8) & 0xF) * 255 / 15;
+                    int g = ((v >> 4) & 0xF) * 255 / 15;
+                    int b = (v & 0xF) * 255 / 15;
+                    return unchecked((int)0xFF000000) | (r << 16) | (g << 8) | b;
+                }
+                case 1555: // TYPE_USHORT_1555_ARGB
+                {
+                    int a = (!transparency || (v & 0x8000) != 0) ? 255 : 0;
+                    int r = ((v >> 10) & 0x1F) * 255 / 31;
+                    int g = ((v >> 5) & 0x1F) * 255 / 31;
+                    int b = (v & 0x1F) * 255 / 31;
+                    return (a << 24) | (r << 16) | (g << 8) | b;
+                }
+                case 555: // TYPE_USHORT_555_RGB
+                {
+                    int r = ((v >> 10) & 0x1F) * 255 / 31;
+                    int g = ((v >> 5) & 0x1F) * 255 / 31;
+                    int b = (v & 0x1F) * 255 / 31;
+                    return unchecked((int)0xFF000000) | (r << 16) | (g << 8) | b;
+                }
+                default: // 565 TYPE_USHORT_565_RGB
+                {
+                    int r = ((v >> 11) & 0x1F) * 255 / 31;
+                    int g = ((v >> 5) & 0x3F) * 255 / 63;
+                    int b = (v & 0x1F) * 255 / 31;
+                    return unchecked((int)0xFF000000) | (r << 16) | (g << 8) | b;
+                }
+            }
+        }
+
+        private static short EncodeShortPixel(int argb, int format)
+        {
+            int a = (argb >> 24) & 0xFF, r = (argb >> 16) & 0xFF, g = (argb >> 8) & 0xFF, b = argb & 0xFF;
+            switch (format)
+            {
+                case 4444:
+                    return unchecked((short)(((a >> 4) << 12) | ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4)));
+                case 444:
+                    return unchecked((short)(((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4)));
+                case 1555:
+                    return unchecked((short)(((a >= 128 ? 1 : 0) << 15) | ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3)));
+                case 555:
+                    return unchecked((short)(((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3)));
+                default: // 565
+                    return unchecked((short)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3)));
+            }
+        }
+
+        public static object InvokeDirectGraphics(JDirectGraphics dg, string name, string desc, object[] args)
+        {
+            Graphics g = dg.G;
+            switch (name + desc)
+            {
+                case "setARGBColor(I)V":
+                    g.SetArgbColor((int)args[0]);
+                    return null;
+                case "getAlphaComponent()I":
+                    return g.AlphaComponent;
+                case "getNativePixelFormat()I":
+                    return 8888;
+                case "drawImage(Ljavax/microedition/lcdui/Image;IIII)V":
+                {
+                    var img = (MicroEmu.Lcdui.Image)args[0];
+                    if (img == null) throw new NullReferenceException("img");
+                    int x = (int)args[1], y = (int)args[2], anchor = (int)args[3], manip = (int)args[4];
+                    int trans = NokiaManipulationToSpriteTransform(manip);
+                    g.DrawRegion(img, 0, 0, img.Width, img.Height, trans, x, y, anchor);
+                    return null;
+                }
+                case "drawTriangle(IIIIIII)V":
+                    g.DrawTriangleArgb((int)args[0], (int)args[1], (int)args[2], (int)args[3], (int)args[4], (int)args[5], (int)args[6]);
+                    return null;
+                case "fillTriangle(IIIIIII)V":
+                    g.FillTriangleArgb((int)args[0], (int)args[1], (int)args[2], (int)args[3], (int)args[4], (int)args[5], (int)args[6]);
+                    return null;
+                case "drawPolygon([II[IIII)V":
+                    g.DrawPolygonArgb((int[])args[0], (int)args[1], (int[])args[2], (int)args[3], (int)args[4], (int)args[5]);
+                    return null;
+                case "fillPolygon([II[IIII)V":
+                    g.FillPolygonArgb((int[])args[0], (int)args[1], (int[])args[2], (int)args[3], (int)args[4], (int)args[5]);
+                    return null;
+                case "drawPixels([IZIIIIIIII)V":
+                {
+                    var pix = (int[])args[0];
+                    bool trans = (int)args[1] != 0;
+                    int off = (int)args[2], scan = (int)args[3], x = (int)args[4], y = (int)args[5], w = (int)args[6], h = (int)args[7], manip = (int)args[8], fmt = (int)args[9];
+                    if (pix == null || w <= 0 || h <= 0) return null;
+                    var argb = new int[w * h];
+                    for (int row = 0; row < h; row++)
+                    {
+                        for (int col = 0; col < w; col++)
+                        {
+                            int c = pix[off + row * scan + col];
+                            if (fmt == 888 || !trans) c = unchecked((int)0xFF000000) | (c & 0x00FFFFFF);
+                            argb[row * w + col] = c;
+                        }
+                    }
+                    var tmp = MicroEmu.Lcdui.Image.CreateRGBImage(argb, w, h, trans);
+                    g.DrawRegion(tmp, 0, 0, w, h, NokiaManipulationToSpriteTransform(manip), x, y, Graphics.LEFT | Graphics.TOP);
+                    return null;
+                }
+                case "drawPixels([SZIIIIIIII)V":
+                {
+                    var pix = (short[])args[0];
+                    bool trans = (int)args[1] != 0;
+                    int off = (int)args[2], scan = (int)args[3], x = (int)args[4], y = (int)args[5], w = (int)args[6], h = (int)args[7], manip = (int)args[8], fmt = (int)args[9];
+                    if (pix == null || w <= 0 || h <= 0) return null;
+                    var argb = new int[w * h];
+                    for (int row = 0; row < h; row++)
+                    {
+                        for (int col = 0; col < w; col++)
+                        {
+                            argb[row * w + col] = DecodeShortPixel(unchecked((ushort)pix[off + row * scan + col]), fmt, trans);
+                        }
+                    }
+                    var tmp = MicroEmu.Lcdui.Image.CreateRGBImage(argb, w, h, trans);
+                    g.DrawRegion(tmp, 0, 0, w, h, NokiaManipulationToSpriteTransform(manip), x, y, Graphics.LEFT | Graphics.TOP);
+                    return null;
+                }
+                case "drawPixels([B[BIIIIIIII)V":
+                {
+                    var pix = (byte[])args[0];
+                    var mask = (byte[])args[1];
+                    int off = (int)args[2], scan = (int)args[3], x = (int)args[4], y = (int)args[5], w = (int)args[6], h = (int)args[7], manip = (int)args[8], fmt = (int)args[9];
+                    if (pix == null || w <= 0 || h <= 0) return null;
+                    var argb = new int[w * h];
+                    for (int row = 0; row < h; row++)
+                    {
+                        for (int col = 0; col < w; col++)
+                        {
+                            int idx = off + row * scan + col;
+                            byte bv = pix[idx];
+                            int c;
+                            if (fmt == 332)
+                            {
+                                int r = ((bv >> 5) & 0x7) * 255 / 7;
+                                int gg = ((bv >> 2) & 0x7) * 255 / 7;
+                                int b = (bv & 0x3) * 255 / 3;
+                                c = unchecked((int)0xFF000000) | (r << 16) | (gg << 8) | b;
+                            }
+                            else
+                            {
+                                int gray = bv & 0xFF;
+                                c = unchecked((int)0xFF000000) | (gray << 16) | (gray << 8) | gray;
+                            }
+                            if (mask != null && idx < mask.Length) c = ((mask[idx] & 0xFF) << 24) | (c & 0x00FFFFFF);
+                            argb[row * w + col] = c;
+                        }
+                    }
+                    var tmp = MicroEmu.Lcdui.Image.CreateRGBImage(argb, w, h, mask != null);
+                    g.DrawRegion(tmp, 0, 0, w, h, NokiaManipulationToSpriteTransform(manip), x, y, Graphics.LEFT | Graphics.TOP);
+                    return null;
+                }
+                case "getPixels([IIIIIIII)V":
+                {
+                    var pix = (int[])args[0];
+                    int off = (int)args[1], scan = (int)args[2], x = (int)args[3] + g.TranslateX, y = (int)args[4] + g.TranslateY, w = (int)args[5], h = (int)args[6], fmt = (int)args[7];
+                    if (pix == null || w <= 0 || h <= 0) return null;
+                    int[] buf = g.BufferPixels;
+                    int bw = g.BufferWidth, bh = g.BufferHeight;
+                    for (int row = 0; row < h; row++)
+                    {
+                        int sy = y + row;
+                        for (int col = 0; col < w; col++)
+                        {
+                            int sx = x + col;
+                            int c = (sx >= 0 && sx < bw && sy >= 0 && sy < bh) ? buf[sy * bw + sx] : 0;
+                            if (fmt == 888) c &= 0x00FFFFFF;
+                            pix[off + row * scan + col] = c;
+                        }
+                    }
+                    return null;
+                }
+                case "getPixels([SIIIIIII)V":
+                {
+                    var pix = (short[])args[0];
+                    int off = (int)args[1], scan = (int)args[2], x = (int)args[3] + g.TranslateX, y = (int)args[4] + g.TranslateY, w = (int)args[5], h = (int)args[6], fmt = (int)args[7];
+                    if (pix == null || w <= 0 || h <= 0) return null;
+                    int[] buf = g.BufferPixels;
+                    int bw = g.BufferWidth, bh = g.BufferHeight;
+                    for (int row = 0; row < h; row++)
+                    {
+                        int sy = y + row;
+                        for (int col = 0; col < w; col++)
+                        {
+                            int sx = x + col;
+                            int c = (sx >= 0 && sx < bw && sy >= 0 && sy < bh) ? buf[sy * bw + sx] : 0;
+                            pix[off + row * scan + col] = EncodeShortPixel(c, fmt);
+                        }
+                    }
+                    return null;
+                }
+                case "getPixels([B[BIIIIIII)V":
+                {
+                    var pix = (byte[])args[0];
+                    var mask = (byte[])args[1];
+                    int off = (int)args[2], scan = (int)args[3], x = (int)args[4] + g.TranslateX, y = (int)args[5] + g.TranslateY, w = (int)args[6], h = (int)args[7], fmt = (int)args[8];
+                    if (pix == null || w <= 0 || h <= 0) return null;
+                    int[] buf = g.BufferPixels;
+                    int bw = g.BufferWidth, bh = g.BufferHeight;
+                    for (int row = 0; row < h; row++)
+                    {
+                        int sy = y + row;
+                        for (int col = 0; col < w; col++)
+                        {
+                            int sx = x + col;
+                            int c = (sx >= 0 && sx < bw && sy >= 0 && sy < bh) ? buf[sy * bw + sx] : 0;
+                            int idx = off + row * scan + col;
+                            if (fmt == 332)
+                                pix[idx] = (byte)((((c >> 21) & 0x7) << 5) | (((c >> 13) & 0x7) << 2) | ((c >> 6) & 0x3));
+                            else
+                                pix[idx] = (byte)((((c >> 16) & 0xFF) + ((c >> 8) & 0xFF) + (c & 0xFF)) / 3);
+                            if (mask != null && idx < mask.Length) mask[idx] = (byte)((c >> 24) & 0xFF);
+                        }
+                    }
+                    return null;
+                }
+            }
+            throw new MissingMethodException("com/nokia/mid/ui/DirectGraphics." + name + desc + " is not supported yet");
         }
     }
 }

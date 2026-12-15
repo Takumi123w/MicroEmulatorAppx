@@ -76,6 +76,7 @@ namespace MicroEmu.Interp
             { "javax/microedition/lcdui/Displayable", "java/lang/Object" },
             { "javax/microedition/lcdui/Canvas", "javax/microedition/lcdui/Displayable" },
             { "javax/microedition/lcdui/game/GameCanvas", "javax/microedition/lcdui/Canvas" },
+            { "com/nokia/mid/ui/FullCanvas", "javax/microedition/lcdui/Canvas" },
             { "java/lang/Thread", "java/lang/Object" },
         };
 
@@ -160,9 +161,11 @@ namespace MicroEmu.Interp
         public static void InitLibrarySuper(Vm vm, JObject jo, string owner, string desc, object[] args)
         {
             if (owner == "java/lang/Object") return;
-            if (owner == "javax/microedition/lcdui/Canvas" || owner == "javax/microedition/lcdui/game/GameCanvas")
+            if (owner == "javax/microedition/lcdui/Canvas" || owner == "javax/microedition/lcdui/game/GameCanvas" || owner == "com/nokia/mid/ui/FullCanvas")
             {
-                jo.Host = new InterpCanvas(vm, jo, owner == "javax/microedition/lcdui/game/GameCanvas");
+                var ic = new InterpCanvas(vm, jo, owner == "javax/microedition/lcdui/game/GameCanvas");
+                if (owner == "com/nokia/mid/ui/FullCanvas") ic.SetFullScreenMode(true);
+                jo.Host = ic;
                 return;
             }
             if (owner.StartsWith("javax/microedition/lcdui/", StringComparison.Ordinal))
@@ -253,6 +256,7 @@ namespace MicroEmu.Interp
             if (o is JThread) return "java/lang/Thread";
             if (o is JDisplay) return "javax/microedition/lcdui/Display";
             if (o is JGraphics) return "javax/microedition/lcdui/Graphics";
+            if (o is JDirectGraphics) return "com/nokia/mid/ui/DirectGraphics";
             if (o is MicroEmu.Lcdui.Image) return "javax/microedition/lcdui/Image";
             if (o is MicroEmu.Lcdui.Font) return "javax/microedition/lcdui/Font";
             if (o is MicroEmu.Lcdui.Ticker) return "javax/microedition/lcdui/Ticker";
@@ -286,6 +290,7 @@ namespace MicroEmu.Interp
 
         public static object InvokeVirtual(Vm vm, object recv, string owner, string name, string desc, object[] args)
         {
+            if (recv is JDirectGraphics) return Javax.InvokeDirectGraphics((JDirectGraphics)recv, name, desc, args);
             if (recv is JM3GObject) return M3g.InvokeVirtual((JM3GObject)recv, name, desc, args);
             var cls = recv as JClassObj;
             if (cls != null)
@@ -613,6 +618,7 @@ namespace MicroEmu.Interp
             if (jt != null) return LibraryIsA(jt.ClassName, cn);
             if (o is JDisplay) return cn == "javax/microedition/lcdui/Display";
             if (o is JGraphics) return cn == "javax/microedition/lcdui/Graphics";
+            if (o is JDirectGraphics) return cn == "com/nokia/mid/ui/DirectGraphics";
             if (o is MicroEmu.Lcdui.Image) return cn == "javax/microedition/lcdui/Image";
             if (o is MicroEmu.Lcdui.Font) return cn == "javax/microedition/lcdui/Font";
             if (o is MicroEmu.Lcdui.Ticker) return cn == "javax/microedition/lcdui/Ticker";
