@@ -797,6 +797,11 @@ namespace MicroEmu.Interp
                     return null;
                 case "isColor()Z": return 1;
                 case "numColors()I": return 256;
+                case "numAlphaLevels()I": return 256;
+                case "getColor(I)I": return ((int)a[0] == 0 || (int)a[0] == 2) ? 0x00FFFFFF : 0x00000000;
+                case "getBorderStyle(Z)I": return 0;
+                case "getBestImageWidth(I)I":
+                case "getBestImageHeight(I)I": return 32;
                 case "flashBacklight(I)V":
                 case "vibrate(I)V": return null;
                 case "flashBacklight(I)Z":
@@ -859,6 +864,8 @@ namespace MicroEmu.Interp
                 case "getText()Ljava/lang/String;": return si.GetText();
                 case "setText(Ljava/lang/String;)V": si.SetText((string)a[0]); return null;
                 case "getAppearanceMode()I": return si.GetAppearanceMode();
+                case "getFont()Ljavax/microedition/lcdui/Font;": return Font.DefaultFont;
+                case "setFont(Ljavax/microedition/lcdui/Font;)V": return null;
             }
             return ItemCall(vm, si, name, desc, a);
         }
@@ -918,6 +925,7 @@ namespace MicroEmu.Interp
                 case "addCommand(Ljavax/microedition/lcdui/Command;)V": it.AddCommand((Command)a[0]); return null;
                 case "removeCommand(Ljavax/microedition/lcdui/Command;)V": it.RemoveCommand((Command)a[0]); return null;
                 case "setDefaultCommand(Ljavax/microedition/lcdui/Command;)V": it.SetDefaultCommand((Command)a[0]); return null;
+                case "notifyStateChanged()V": return null;
                 case "setItemCommandListener(Ljavax/microedition/lcdui/ItemCommandListener;)V":
                 {
                     var listenerObj = a[0] as JObject;
@@ -966,6 +974,8 @@ namespace MicroEmu.Interp
                 case "setSelectedFlags([Z)V": cg.SetSelectedFlags(ToBoolArray(a[0])); return null;
                 case "getFitPolicy()I": return cg.GetFitPolicy();
                 case "setFitPolicy(I)V": cg.SetFitPolicy((int)a[0]); return null;
+                case "getFont(I)Ljavax/microedition/lcdui/Font;": return Font.DefaultFont;
+                case "setFont(ILjavax/microedition/lcdui/Font;)V": return null;
             }
             return ItemCall(vm, cg, name, desc, a);
         }
@@ -986,6 +996,8 @@ namespace MicroEmu.Interp
                     tf.SetChars(data, 0, data.Length);
                     return null;
                 }
+                case "setChars([CII)V": tf.SetChars((char[])a[0], (int)a[1], (int)a[2]); return null;
+                case "insert([CIII)V": tf.Insert(new string((char[])a[0], (int)a[1], (int)a[2]), (int)a[3]); return null;
                 case "getMaxSize()I": return tf.GetMaxSize();
                 case "setMaxSize(I)I": return tf.SetMaxSize((int)a[0]);
                 case "getCaretPosition()I": return tf.GetCaretPosition();
@@ -1015,6 +1027,12 @@ namespace MicroEmu.Interp
             {
                 case "getInputMode()I": return df.GetInputMode();
                 case "setInputMode(I)V": df.SetInputMode((int)a[0]); return null;
+                case "getDate()Ljava/util/Date;":
+                    return new JDate { TimeMillis = new DateTimeOffset(df.GetDate(), TimeSpan.Zero).ToUnixTimeMilliseconds() };
+                case "setDate(Ljava/util/Date;)V":
+                    if (a[0] is JDate)
+                        df.SetDate(DateTimeOffset.FromUnixTimeMilliseconds(((JDate)a[0]).TimeMillis).LocalDateTime);
+                    return null;
             }
             return ItemCall(vm, df, name, desc, a);
         }
