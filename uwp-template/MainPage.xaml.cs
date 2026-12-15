@@ -1021,26 +1021,34 @@ namespace LumiaApp
         }
 
         // Runs the selected MIDlet from the loaded jar and shows its first screen.
-        private void StartFirstMidlet(int midletIndex)
+        private async void StartFirstMidlet(int midletIndex)
         {
             if (_jarInfo == null) return;
             int idx = _jarInfo.Midlets.Count > 0 ? Math.Max(0, Math.Min(midletIndex, _jarInfo.Midlets.Count - 1)) : 0;
             string midletClass = _jarInfo.Midlets.Count > 0 ? _jarInfo.Midlets[idx].ClassName : _jarInfo.MidletMainClass;
             string midletName = _jarInfo.Midlets.Count > 0 ? _jarInfo.Midlets[idx].Name : (_jarInfo.Name ?? midletClass);
             if (string.IsNullOrEmpty(midletClass)) return;
+            byte[] jarBytes = _jarData;
+            var attrs = _jarInfo.Attributes;
             try
             {
-                Vm.MonitorDepth = 0;
-                var table = JarClassLoader.Load(new MemoryStream(_jarData));
-                var resourceLoader = JarClassLoader.ResourceLoader(_jarData);
-                Connector.ResourceResolver = resourceLoader;
-                Javax.AppProperties = _jarInfo.Attributes;
-                Javax.StartMidlet(table, midletClass, resourceLoader);
+                if (TxtEmulatorTitle != null) TxtEmulatorTitle.Text = "Loading " + midletName + "...";
+                await System.Threading.Tasks.Task.Run(() =>
+                {
+                    Vm.MonitorDepth = 0;
+                    var table = JarClassLoader.Load(new MemoryStream(jarBytes));
+                    var resourceLoader = JarClassLoader.ResourceLoader(jarBytes);
+                    Connector.ResourceResolver = resourceLoader;
+                    Javax.AppProperties = attrs;
+                    Javax.StartMidlet(table, midletClass, resourceLoader);
+                });
+                if (TxtEmulatorTitle != null) TxtEmulatorTitle.Text = midletName;
                 RenderScreen();
                 AppendLog("Running " + midletName + ". Use the arrow keys, Enter and number keys.\n", false);
             }
             catch (Exception ex)
             {
+                if (TxtEmulatorTitle != null) TxtEmulatorTitle.Text = midletName;
                 AppendLog("\nThe MIDlet stopped: " + ex + "\n", true);
             }
         }

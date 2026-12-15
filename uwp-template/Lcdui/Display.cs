@@ -13,8 +13,10 @@ namespace MicroEmu.Lcdui
 
         private Displayable _current;
         private bool _repaintPending;
+        private bool _paintedOnce;
         private long _tickerRemainder;
         private readonly Queue<Action> _serial = new Queue<Action>();
+        private int[] _whiteFrame;
 
         public int[] Frame { get; private set; }
 
@@ -43,6 +45,7 @@ namespace MicroEmu.Lcdui
             if (_current == next) return;
             if (_current != null) _current.HideNotifyInternal();
             _current = next;
+            _paintedOnce = false;
             if (next != null) next.ShowNotifyInternal(this);
             RequestRepaint();
         }
@@ -102,6 +105,16 @@ namespace MicroEmu.Lcdui
             }
         }
 
+        private void ClearFrameWhite(int len)
+        {
+            if (_whiteFrame == null || _whiteFrame.Length != len)
+            {
+                _whiteFrame = new int[len];
+                for (int i = 0; i < len; i++) _whiteFrame[i] = unchecked((int)0xFFFFFFFF);
+            }
+            Array.Copy(_whiteFrame, 0, Frame, 0, len);
+        }
+
         // Paints the current screen into Frame if a repaint was requested: the content first, then
         // the title, ticker, soft keys and command menu on top.
         public void Render()
@@ -111,25 +124,37 @@ namespace MicroEmu.Lcdui
 
             int w = Displayable.ScreenWidth;
             int h = Displayable.ScreenHeight;
-            if (Frame.Length != w * h) Frame = new int[w * h];
-            for (int i = 0; i < Frame.Length; i++) Frame[i] = unchecked((int)0xFFFFFFFF);
+            if (Frame.Length != w * h)
+            {
+                Frame = new int[w * h];
+                _paintedOnce = false;
+            }
 
             int top = _current.ContentTop;
             var gc = _current as GameCanvas;
             if (gc != null && gc.ShowsFrontBuffer)
             {
+                ClearFrameWhite(Frame.Length);
                 // A GameCanvas shows the last frame it flushed.
                 int[] front = gc.FrontBuffer.Pixels;
                 int rows = Math.Min(_current.Height, h - top);
                 for (int r = 0; r < rows; r++)
                     Array.Copy(front, r * w, Frame, (top + r) * w, w);
+                _paintedOnce = true;
             }
             else
             {
+                if (!(_current is Canvas) || !_paintedOnce)
+                    ClearFrameWhite(Frame.Length);
                 var content = new Graphics(Frame, w, h);
                 content.Translate(0, top);
                 content.SetClip(0, 0, _current.Width, _current.Height);
-                _current.Paint(content);
+                if (!_current.TryPaint(content))
+                {
+                    _repaintPending = true;
+                    return;
+                }
+                _paintedOnce = true;
             }
 
             _current.PaintDecorations(new Graphics(Frame, w, h));

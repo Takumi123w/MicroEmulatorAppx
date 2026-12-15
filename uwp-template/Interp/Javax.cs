@@ -30,6 +30,8 @@ namespace MicroEmu.Interp
         private readonly Vm _vm;
         private readonly JObject _self;
         private readonly bool _game;
+        private readonly bool _overridesPaint;
+        private bool _hasFlushed;
 
         // game: the interpreted class extends javax.microedition.lcdui.game.GameCanvas (front-buffer
         // display, key states) rather than a plain Canvas (paint callback).
@@ -38,9 +40,18 @@ namespace MicroEmu.Interp
             _vm = vm;
             _self = self;
             _game = game;
+            if (game && vm != null && self != null)
+            {
+                var pm = vm.FindMethod(self.Cls, "paint", "(Ljavax/microedition/lcdui/Graphics;)V");
+                _overridesPaint = pm != null && pm.Owner != null &&
+                    pm.Owner.Name != "javax/microedition/lcdui/game/GameCanvas" &&
+                    pm.Owner.Name != "javax/microedition/lcdui/Canvas";
+            }
         }
 
-        public override bool ShowsFrontBuffer { get { return _game; } }
+        public override bool ShowsFrontBuffer { get { return _game && (_hasFlushed || !_overridesPaint); } }
+
+        internal void MarkFlushed() { _hasFlushed = true; }
 
         public JObject Self { get { return _self; } }
 
@@ -56,6 +67,22 @@ namespace MicroEmu.Interp
             try
             {
                 Call("paint", "(Ljavax/microedition/lcdui/Graphics;)V", new JGraphics(g));
+            }
+            finally
+            {
+                Vm.SuppressYield = prev;
+            }
+        }
+
+        protected internal override bool TryPaint(Graphics g)
+        {
+            bool prev = Vm.SuppressYield;
+            Vm.SuppressYield = true;
+            try
+            {
+                object unused;
+                return _vm.TryInvokeVirtualInternal(15, 182, _self, "javax/microedition/lcdui/Canvas",
+                    "paint", "(Ljavax/microedition/lcdui/Graphics;)V", new object[] { new JGraphics(g) }, out unused);
             }
             finally
             {
@@ -528,6 +555,7 @@ namespace MicroEmu.Interp
                 case "setColor(III)V": g.SetColor((int)a[0], (int)a[1], (int)a[2]); return null;
                 case "setGrayScale(I)V": g.SetGrayScale((int)a[0]); return null;
                 case "getColor()I": return g.Color;
+                case "getDisplayColor(I)I": return (int)a[0] & 0x00FFFFFF;
                 case "getRedComponent()I": return g.RedComponent;
                 case "getGreenComponent()I": return g.GreenComponent;
                 case "getBlueComponent()I": return g.BlueComponent;
@@ -578,7 +606,9 @@ namespace MicroEmu.Interp
                 case "repaint()V":
                 case "repaint(IIII)V":
                     c.Repaint(); return null;
-                case "serviceRepaints()V": return null;
+                case "serviceRepaints()V":
+                    Vm.YieldIfWaiting();
+                    return null;
                 case "setFullScreenMode(Z)V": c.SetFullScreenMode((int)a[0] != 0); return null;
                 case "getGameAction(I)I": return c.GetGameAction((int)a[0]);
                 case "getKeyCode(I)I": return c.GetKeyCode((int)a[0]);
@@ -593,8 +623,8 @@ namespace MicroEmu.Interp
                 case "hasRepeatEvents()Z":
                 case "isDoubleBuffered()Z": return 1;
                 case "getGraphics()Ljavax/microedition/lcdui/Graphics;": return new JGraphics(c.GetGraphics());
-                case "flushGraphics()V": c.FlushGraphics(); return null;
-                case "flushGraphics(IIII)V": c.FlushGraphics((int)a[0], (int)a[1], (int)a[2], (int)a[3]); return null;
+                case "flushGraphics()V": c.MarkFlushed(); c.FlushGraphics(); return null;
+                case "flushGraphics(IIII)V": c.MarkFlushed(); c.FlushGraphics((int)a[0], (int)a[1], (int)a[2], (int)a[3]); return null;
                 case "getKeyStates()I": return c.GetKeyStates();
             }
             // The default Canvas callbacks do nothing, so an interpreted subclass that does not override them is fine.

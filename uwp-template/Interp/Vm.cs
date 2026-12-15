@@ -423,8 +423,28 @@ namespace MicroEmu.Interp
         private static void WaitGil()
         {
             System.Threading.Interlocked.Increment(ref _gilWaiting);
-            Gil.Wait();
-            System.Threading.Interlocked.Decrement(ref _gilWaiting);
+            try { Gil.Wait(); }
+            finally { System.Threading.Interlocked.Decrement(ref _gilWaiting); }
+        }
+
+        internal static bool TryEnterGil(int timeoutMs)
+        {
+            if (_gilDepth++ > 0) return true;
+            System.Threading.Interlocked.Increment(ref _gilWaiting);
+            bool acquired = false;
+            try { acquired = Gil.Wait(timeoutMs); }
+            finally { System.Threading.Interlocked.Decrement(ref _gilWaiting); }
+            if (!acquired) _gilDepth--;
+            return acquired;
+        }
+
+        internal static void YieldIfWaiting()
+        {
+            if (SuppressYield || _gilDepth <= 0 || MonitorDepth != 0) return;
+            if (System.Threading.Volatile.Read(ref _gilWaiting) == 0) return;
+            Gil.Release();
+            System.Threading.Tasks.Task.Delay(1).Wait();
+            WaitGil();
         }
 
         // Gives the lock up while blocked (sleep), if this thread holds it.
@@ -507,6 +527,25 @@ namespace MicroEmu.Interp
             {
                 MaybeYield();
                 return InvokeVirtualCore(op, recv, owner, name, desc, args);
+            }
+            finally
+            {
+                ExitGil();
+            }
+        }
+
+        internal bool TryInvokeVirtualInternal(int timeoutMs, int op, object recv, string owner, string name, string desc, object[] args, out object result)
+        {
+            NormalizeArgs(desc, args);
+            if (!TryEnterGil(timeoutMs))
+            {
+                result = null;
+                return false;
+            }
+            try
+            {
+                result = InvokeVirtualCore(op, recv, owner, name, desc, args);
+                return true;
             }
             finally
             {

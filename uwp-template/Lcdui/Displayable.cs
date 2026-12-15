@@ -301,6 +301,12 @@ namespace MicroEmu.Lcdui
         // Draws the content. The origin is ContentTop; the clip is Width x Height.
         protected internal abstract void Paint(Graphics g);
 
+        protected internal virtual bool TryPaint(Graphics g)
+        {
+            Paint(g);
+            return true;
+        }
+
         public void Repaint()
         {
             if (CurrentDisplay != null) CurrentDisplay.RequestRepaint();
