@@ -56,8 +56,10 @@ namespace MicroEmu.Interp
                     int h = vm.FindHandler(m, f.Ipc, ex);
                     if (h < 0)
                     {
-                        if (t is JavaThrow) throw;
-                        throw new JavaThrow(ex);
+                        var jt = t as JavaThrow;
+                        if (jt == null) jt = new JavaThrow(ex);
+                        jt.AddFrame(m.Owner.Name + "." + m.Name + m.Desc + " (pc=" + f.Ipc + ")");
+                        throw jt;
                     }
                     f.Sp = 0;
                     f.Push(ex);

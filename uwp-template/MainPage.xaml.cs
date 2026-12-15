@@ -63,6 +63,7 @@ namespace LumiaApp
         private volatile bool _logOverlayOpen;
         private object _activeTextInput;
         private SoftKeyboard _softKeyboard;
+        private bool _midletStopped;
 
         public MainPage()
         {
@@ -230,6 +231,7 @@ namespace LumiaApp
             }
             catch (Exception ex)
             {
+                _midletStopped = true;
                 _tickTimer.Stop();
                 AppendLog("\nThe MIDlet stopped: " + ex + "\n", true);
             }
@@ -376,6 +378,7 @@ namespace LumiaApp
             }
 
             AppendLog("\n" + info.Describe(fileName) + "\n[RMS] Scope: " + _currentRmsScope + "\n", false);
+            _midletStopped = false;
             ShowEmulatorPage(midletName);
             StartFirstMidlet(settings.MidletIndex);
         }
@@ -1088,6 +1091,7 @@ namespace LumiaApp
 
         private void Page_KeyDown(object sender, KeyRoutedEventArgs e)
         {
+            if (_midletStopped) return;
             if (LogOverlay != null && LogOverlay.Visibility == Visibility.Visible) return;
             if (JarSettingsOverlay != null && JarSettingsOverlay.Visibility == Visibility.Visible) return;
             if (EmulatorPanel == null || EmulatorPanel.Visibility != Visibility.Visible) return;
@@ -1165,6 +1169,7 @@ namespace LumiaApp
         // Keys pressed on the on-screen keypad go to the MIDlet exactly like hardware keys.
         private void OnVirtualKey(int code, bool down)
         {
+            if (_midletStopped) return;
             try
             {
                 if (down) Javax.LcduiDisplay.KeyPressed(code);
@@ -1173,6 +1178,8 @@ namespace LumiaApp
             }
             catch (Exception ex)
             {
+                _midletStopped = true;
+                if (_tickTimer != null && _tickTimer.IsEnabled) _tickTimer.Stop();
                 AppendLog("\nThe MIDlet stopped: " + ex + "\n", true);
             }
         }
@@ -1296,6 +1303,7 @@ namespace LumiaApp
 
         private void ScreenImage_PointerPressed(object sender, PointerRoutedEventArgs e)
         {
+            if (_midletStopped) return;
             if (EmulatorPanel == null || EmulatorPanel.Visibility != Visibility.Visible) return;
             int x, y;
             if (!MapScreenPoint(e, out x, out y)) return;

@@ -25,7 +25,24 @@ namespace MicroEmu.Interp
     public sealed class JavaThrow : Exception
     {
         public readonly object Obj;
+        public readonly List<string> JavaFrames = new List<string>();
         public JavaThrow(object obj) : base(Describe(obj)) { Obj = obj; }
+
+        public void AddFrame(string frame)
+        {
+            if (JavaFrames.Count < 32) JavaFrames.Add(frame);
+        }
+
+        public override string ToString()
+        {
+            if (JavaFrames.Count == 0) return base.ToString();
+            var sb = new System.Text.StringBuilder();
+            sb.Append(Message).Append('\n');
+            foreach (string fr in JavaFrames)
+                sb.Append("  at ").Append(fr).Append('\n');
+            sb.Append(base.ToString());
+            return sb.ToString();
+        }
 
         private static string Describe(object o)
         {
