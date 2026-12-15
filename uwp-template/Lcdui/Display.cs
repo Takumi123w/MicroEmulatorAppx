@@ -46,6 +46,19 @@ namespace MicroEmu.Lcdui
             Frame = new int[Displayable.ScreenWidth * Displayable.ScreenHeight];
         }
 
+        public void Reset()
+        {
+            NotifyTextInputDismissed();
+            if (_current != null) _current.HideNotifyInternal();
+            _current = null;
+            _repaintPending = false;
+            _paintedOnce = false;
+            _tickerRemainder = 0;
+            _serial.Clear();
+            _whiteFrame = null;
+            Frame = new int[Displayable.ScreenWidth * Displayable.ScreenHeight];
+        }
+
         public Displayable Current { get { return _current; } }
 
         public bool IsShown(Displayable d) { return _current == d; }

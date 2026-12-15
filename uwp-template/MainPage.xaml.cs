@@ -64,6 +64,7 @@ namespace LumiaApp
         private object _activeTextInput;
         private SoftKeyboard _softKeyboard;
         private bool _midletStopped;
+        private int _launchGeneration;
 
         public MainPage()
         {
@@ -383,6 +384,7 @@ namespace LumiaApp
             }
 
             AppendLog("\n" + info.Describe(fileName) + "\n[RMS] Scope: " + _currentRmsScope + "\n", false);
+            Javax.LcduiDisplay.Reset();
             _midletStopped = false;
             ShowEmulatorPage(midletName);
             StartFirstMidlet(settings.MidletIndex);
@@ -398,6 +400,7 @@ namespace LumiaApp
 
         private void StopAndResetEmulator(bool resetLog)
         {
+            _launchGeneration++;
             HideTextInput();
             _midletStopped = true;
             if (_tickTimer != null && _tickTimer.IsEnabled) _tickTimer.Stop();
@@ -405,7 +408,7 @@ namespace LumiaApp
             Vm.StopCurrent();
             Vm.Current = null;
             Vm.MonitorDepth = 0;
-            Javax.LcduiDisplay.SetCurrent(null);
+            Javax.LcduiDisplay.Reset();
             MicroEmu.Lcdui.Image.ResourceLoader = null;
             Connector.ResourceResolver = null;
             Javax.AppProperties = null;
@@ -1152,6 +1155,7 @@ namespace LumiaApp
         private async void StartFirstMidlet(int midletIndex)
         {
             if (_jarInfo == null) return;
+            int gen = _launchGeneration;
             int idx = _jarInfo.Midlets.Count > 0 ? Math.Max(0, Math.Min(midletIndex, _jarInfo.Midlets.Count - 1)) : 0;
             string midletClass = _jarInfo.Midlets.Count > 0 ? _jarInfo.Midlets[idx].ClassName : _jarInfo.MidletMainClass;
             string midletName = _jarInfo.Midlets.Count > 0 ? _jarInfo.Midlets[idx].Name : (_jarInfo.Name ?? midletClass);
@@ -1172,16 +1176,18 @@ namespace LumiaApp
                     Javax.AppProperties = attrs;
                     Javax.StartMidlet(table, midletClass, resourceLoader);
                 });
+                if (gen != _launchGeneration) return;
                 if (TxtEmulatorTitle != null) TxtEmulatorTitle.Text = midletName;
                 RenderScreen();
                 AppendLog("Running " + midletName + ". Use the arrow keys, Enter and number keys.\n", false);
             }
             catch (VmStoppedException)
             {
-                if (TxtEmulatorTitle != null) TxtEmulatorTitle.Text = midletName;
+                if (gen == _launchGeneration && TxtEmulatorTitle != null) TxtEmulatorTitle.Text = midletName;
             }
             catch (Exception ex)
             {
+                if (gen != _launchGeneration) return;
                 if (TxtEmulatorTitle != null) TxtEmulatorTitle.Text = midletName;
                 AppendLog("\nThe MIDlet stopped: " + ex + "\n", true);
             }
