@@ -42,6 +42,7 @@ namespace MicroEmu.Interp
             var f = new Frame(m, locals);
             while (!f.Returned)
             {
+                if (vm.Stopped) throw new VmStoppedException();
                 f.Ipc = f.Pc;
                 try
                 {

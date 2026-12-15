@@ -214,6 +214,12 @@ namespace LumiaApp
             _tickTimer.Interval = TimeSpan.FromMilliseconds(50);
             _tickTimer.Tick += TickTimer_Tick;
 
+            try
+            {
+                Windows.UI.Core.SystemNavigationManager.GetForCurrentView().BackRequested += OnSystemBackRequested;
+            }
+            catch { }
+
             if (!string.IsNullOrEmpty(_pendingTileJar))
             {
                 string target = _pendingTileJar;
@@ -355,6 +361,7 @@ namespace LumiaApp
 
         private void LoadAndRunJar(byte[] data, string fileName)
         {
+            StopAndResetEmulator(false);
             JarInfo info;
             using (var ms = new MemoryStream(data))
             {
@@ -364,8 +371,6 @@ namespace LumiaApp
             _jarInfo = info;
             string midletName = info.Midlets.Count > 0 ? info.Midlets[0].Name : (info.Name ?? fileName);
             _currentRmsScope = ComputeRmsScope(info, fileName);
-            if (_mediaSink != null) _mediaSink.StopAll();
-            Rms.Reset();
             AddRecentJar(fileName, midletName, data, info);
 
             string stored = SafeRecentFileName(fileName);
@@ -391,12 +396,72 @@ namespace LumiaApp
             if (_tickTimer != null && !_tickTimer.IsEnabled) _tickTimer.Start();
         }
 
-        private void BtnBackToStart_Click(object sender, RoutedEventArgs e)
+        private void StopAndResetEmulator(bool resetLog)
         {
             HideTextInput();
+            _midletStopped = true;
             if (_tickTimer != null && _tickTimer.IsEnabled) _tickTimer.Stop();
             if (_mediaSink != null) _mediaSink.StopAll();
+            Vm.StopCurrent();
+            Vm.Current = null;
             Vm.MonitorDepth = 0;
+            Javax.LcduiDisplay.SetCurrent(null);
+            MicroEmu.Lcdui.Image.ResourceLoader = null;
+            Connector.ResourceResolver = null;
+            Javax.AppProperties = null;
+            Rms.Reset();
+            _jarData = null;
+            _jarInfo = null;
+            _frameBytes = null;
+            _lastCmdDisplayable = null;
+            _lastCmdSig = null;
+            if (CommandButtonsPanel != null) CommandButtonsPanel.Children.Clear();
+            if (_bitmap != null)
+            {
+                try
+                {
+                    int clearLen = _bitmap.PixelWidth * _bitmap.PixelHeight * 4;
+                    var blank = new byte[clearLen];
+                    using (var s = _bitmap.PixelBuffer.AsStream())
+                    {
+                        s.Write(blank, 0, blank.Length);
+                    }
+                    _bitmap.Invalidate();
+                }
+                catch { }
+            }
+            if (resetLog)
+            {
+                lock (_logLock) { _logBuilder.Clear(); }
+                AppendLog("No jar loaded.\n", false);
+            }
+        }
+
+        private void OnSystemBackRequested(object sender, Windows.UI.Core.BackRequestedEventArgs e)
+        {
+            if (LogOverlay != null && LogOverlay.Visibility == Visibility.Visible)
+            {
+                LogOverlay.Visibility = Visibility.Collapsed;
+                _logOverlayOpen = false;
+                e.Handled = true;
+                return;
+            }
+            if (JarSettingsOverlay != null && JarSettingsOverlay.Visibility == Visibility.Visible)
+            {
+                JarSettingsOverlay.Visibility = Visibility.Collapsed;
+                e.Handled = true;
+                return;
+            }
+            if (EmulatorPanel != null && EmulatorPanel.Visibility == Visibility.Visible)
+            {
+                e.Handled = true;
+                BtnBackToStart_Click(this, null);
+            }
+        }
+
+        private void BtnBackToStart_Click(object sender, RoutedEventArgs e)
+        {
+            StopAndResetEmulator(true);
             if (EmulatorPanel != null) EmulatorPanel.Visibility = Visibility.Collapsed;
             if (StartPagePanel != null) StartPagePanel.Visibility = Visibility.Visible;
             RefreshRecentJarsUi();
@@ -1110,6 +1175,10 @@ namespace LumiaApp
                 if (TxtEmulatorTitle != null) TxtEmulatorTitle.Text = midletName;
                 RenderScreen();
                 AppendLog("Running " + midletName + ". Use the arrow keys, Enter and number keys.\n", false);
+            }
+            catch (VmStoppedException)
+            {
+                if (TxtEmulatorTitle != null) TxtEmulatorTitle.Text = midletName;
             }
             catch (Exception ex)
             {

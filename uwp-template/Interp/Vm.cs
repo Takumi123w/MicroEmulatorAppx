@@ -75,10 +75,22 @@ namespace MicroEmu.Interp
         public JThrowable(string className, string message, object cause = null) { ClassName = className; Message = message; Cause = cause; }
     }
 
+    public sealed class VmStoppedException : Exception
+    {
+        public VmStoppedException() : base("VM stopped") { }
+    }
+
     public sealed class Vm
     {
         public readonly ClassTable Classes;
         private static readonly JMethod NoMethod = new JMethod();
+        public volatile bool Stopped;
+
+        public static void StopCurrent()
+        {
+            var cur = Current;
+            if (cur != null) cur.Stopped = true;
+        }
 
         // The most recently created VM. Library code that must call back into interpreted code
         // (String.valueOf on an object, for example) uses it; the runtime runs one VM at a time.

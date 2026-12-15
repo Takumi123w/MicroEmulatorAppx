@@ -134,7 +134,11 @@ namespace MicroEmu.Interp
                 _current = this;
                 try
                 {
-                    _vm.InvokeVirtualInternal(182, target, owner, "run", "()V", new object[0]);
+                    if (!_vm.Stopped)
+                        _vm.InvokeVirtualInternal(182, target, owner, "run", "()V", new object[0]);
+                }
+                catch (VmStoppedException)
+                {
                 }
                 catch (Exception e)
                 {
@@ -151,10 +155,21 @@ namespace MicroEmu.Interp
         // Thread.sleep: the interpreter lock is free while this thread waits.
         public static void Sleep(long ms)
         {
+            JThread cur = _current;
+            Vm ownerVm = cur != null ? cur._vm : Vm.Current;
+            if (ownerVm != null && ownerVm.Stopped) throw new VmStoppedException();
             Vm.ReleaseGilWhileBlocked();
             try
             {
-                System.Threading.Tasks.Task.Delay((int)Math.Max(0, Math.Min(ms, int.MaxValue))).Wait();
+                long remaining = Math.Max(0, Math.Min(ms, int.MaxValue));
+                while (remaining > 0)
+                {
+                    if (ownerVm != null && ownerVm.Stopped) throw new VmStoppedException();
+                    int slice = (int)Math.Min(remaining, 100L);
+                    System.Threading.Tasks.Task.Delay(slice).Wait();
+                    remaining -= slice;
+                }
+                if (ownerVm != null && ownerVm.Stopped) throw new VmStoppedException();
             }
             finally
             {
