@@ -134,12 +134,43 @@ namespace MicroEmu.Interp
 
         public static void RenderNode(M3gGraphics3D g3d, M3gNode node, M3gTransform transform)
         {
-            if (node == null || g3d.BoundTarget == null || g3d.BoundTarget.G == null) return;
+            if (node == null || !node.RenderingEnabled || g3d.BoundTarget == null || g3d.BoundTarget.G == null) return;
             if (g3d.ActiveCamera == null) return;
             var rootT = transform != null ? new M3gTransform(transform) : new M3gTransform();
             var items = new List<DrawItem>();
             var sprites = new List<KeyValuePair<M3gSprite3D, M3gTransform>>();
-            CollectDrawItems(node, rootT, items, sprites, 1f);
+            // JSR-184: Graphics3D.render(Node, Transform) ignores node's own Transformable transform.
+            float alpha = node.AlphaFactor;
+            var mesh = node as M3gMesh;
+            if (mesh != null && mesh.Vertices != null)
+            {
+                for (int i = 0; i < mesh.Submeshes.Length; i++)
+                {
+                    var ib = mesh.Submeshes[i];
+                    var app = i < mesh.Appearances.Length ? mesh.Appearances[i] : null;
+                    if (ib == null || app == null) continue;
+                    bool transp = app.CompositingMode != null && app.CompositingMode.Blending != M3g.COMP_REPLACE;
+                    items.Add(new DrawItem
+                    {
+                        Vb = mesh.Vertices,
+                        Ib = ib,
+                        App = app,
+                        Model = rootT,
+                        AlphaFactor = alpha,
+                        Layer = app.Layer,
+                        Transparent = transp
+                    });
+                }
+            }
+            var spr = node as M3gSprite3D;
+            if (spr != null && spr.Image != null)
+                sprites.Add(new KeyValuePair<M3gSprite3D, M3gTransform>(spr, rootT));
+            var grp = node as M3gGroup;
+            if (grp != null)
+            {
+                for (int i = 0; i < grp.Children.Count; i++)
+                    CollectDrawItems(grp.Children[i], rootT, items, sprites, alpha);
+            }
             RenderCollected(g3d, items, sprites);
         }
 

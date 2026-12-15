@@ -443,6 +443,107 @@ namespace MicroEmu.Interp
             return true;
         }
 
+        public virtual void Align(M3gNode reference)
+        {
+            if (Parent == null) return;
+            var zRef = ZRef ?? reference;
+            var yRef = YRef ?? reference;
+            bool hasZ = ZTarget != M3g.NODE_NONE && zRef != null && !ReferenceEquals(zRef, this);
+            bool hasY = YTarget != M3g.NODE_NONE && yRef != null && !ReferenceEquals(yRef, this);
+            if (!hasZ && !hasY) return;
+
+            float zx = OrientMat[2], zy = OrientMat[6], zz = OrientMat[10];
+            float yx = OrientMat[1], yy = OrientMat[5], yz = OrientMat[9];
+
+            if (hasZ)
+            {
+                float dx, dy, dz;
+                if (TryGetAlignmentVector(zRef, ZTarget, out dx, out dy, out dz))
+                {
+                    zx = dx; zy = dy; zz = dz;
+                }
+                else hasZ = false;
+            }
+            if (hasY)
+            {
+                float dx, dy, dz;
+                if (TryGetAlignmentVector(yRef, YTarget, out dx, out dy, out dz))
+                {
+                    yx = dx; yy = dy; yz = dz;
+                }
+                else hasY = false;
+            }
+            if (!hasZ && !hasY) return;
+
+            if (hasZ)
+            {
+                if (!Normalize3(ref zx, ref zy, ref zz)) return;
+                float xx = yy * zz - yz * zy;
+                float xy = yz * zx - yx * zz;
+                float xz = yx * zy - yy * zx;
+                if (!Normalize3(ref xx, ref xy, ref xz))
+                {
+                    // Collinear hint: pick a fallback perpendicular axis
+                    float hx = Math.Abs(zx) < 0.9f ? 1f : 0f, hy = Math.Abs(zx) < 0.9f ? 0f : 1f, hz = 0f;
+                    xx = hy * zz - hz * zy; xy = hz * zx - hx * zz; xz = hx * zy - hy * zx;
+                    if (!Normalize3(ref xx, ref xy, ref xz)) return;
+                }
+                yx = zy * xz - zz * xy;
+                yy = zz * xx - zx * xz;
+                yz = zx * xy - zy * xx;
+                SetBasis(xx, xy, xz, yx, yy, yz, zx, zy, zz);
+            }
+            else
+            {
+                if (!Normalize3(ref yx, ref yy, ref yz)) return;
+                float xx = yy * zz - yz * zy;
+                float xy = yz * zx - yx * zz;
+                float xz = yx * zy - yy * zx;
+                if (!Normalize3(ref xx, ref xy, ref xz))
+                {
+                    float hx = Math.Abs(yx) < 0.9f ? 1f : 0f, hy = Math.Abs(yx) < 0.9f ? 0f : 1f, hz = 0f;
+                    xx = yy * hz - yz * hy; xy = yz * hx - yx * hz; xz = yx * hy - yy * hx;
+                    if (!Normalize3(ref xx, ref xy, ref xz)) return;
+                }
+                zx = xy * yz - xz * yy;
+                zy = xz * yx - xx * yz;
+                zz = xx * yy - xy * yx;
+                SetBasis(xx, xy, xz, yx, yy, yz, zx, zy, zz);
+            }
+        }
+
+        private bool TryGetAlignmentVector(M3gNode target, int mode, out float dx, out float dy, out float dz)
+        {
+            dx = dy = dz = 0f;
+            var t = new M3gTransform();
+            if (!target.GetTransformTo(Parent, t)) return false;
+            var m = t.M;
+            switch (mode)
+            {
+                case M3g.NODE_ORIGIN: dx = m[3] - Tx; dy = m[7] - Ty; dz = m[11] - Tz; return true;
+                case M3g.NODE_X_AXIS: dx = m[0]; dy = m[4]; dz = m[8]; return true;
+                case M3g.NODE_Y_AXIS: dx = m[1]; dy = m[5]; dz = m[9]; return true;
+                case M3g.NODE_Z_AXIS: dx = m[2]; dy = m[6]; dz = m[10]; return true;
+                default: return false;
+            }
+        }
+
+        private static bool Normalize3(ref float x, ref float y, ref float z)
+        {
+            float len = (float)Math.Sqrt(x * x + y * y + z * z);
+            if (len < 1e-6f) return false;
+            x /= len; y /= len; z /= len;
+            return true;
+        }
+
+        private void SetBasis(float xx, float xy, float xz, float yx, float yy, float yz, float zx, float zy, float zz)
+        {
+            OrientMat[0] = xx; OrientMat[1] = yx; OrientMat[2] = zx; OrientMat[3] = 0f;
+            OrientMat[4] = xy; OrientMat[5] = yy; OrientMat[6] = zy; OrientMat[7] = 0f;
+            OrientMat[8] = xz; OrientMat[9] = yz; OrientMat[10] = zz; OrientMat[11] = 0f;
+            OrientMat[12] = 0f; OrientMat[13] = 0f; OrientMat[14] = 0f; OrientMat[15] = 1f;
+        }
+
         protected override void ApplyAnimatedProperty(int prop, float[] val, float weight)
         {
             if (prop == M3g.ANIM_ALPHA && val.Length >= 1) { AlphaFactor = Math.Max(0f, Math.Min(1f, val[0])); return; }
@@ -478,6 +579,13 @@ namespace MicroEmu.Interp
             for (int i = 0; i < Children.Count; i++)
                 v = Math.Min(v, Children[i].Animate(time));
             return v;
+        }
+
+        public override void Align(M3gNode reference)
+        {
+            base.Align(reference);
+            for (int i = 0; i < Children.Count; i++)
+                Children[i].Align(reference);
         }
 
         public override M3gObject3D Find(int userId)
@@ -1750,7 +1858,9 @@ namespace MicroEmu.Interp
                     n.ZRef = args[0] as M3gNode; n.ZTarget = Vm.AsInt(args[1]);
                     n.YRef = args[2] as M3gNode; n.YTarget = Vm.AsInt(args[3]);
                     return true;
-                case "align": return true;
+                case "align":
+                    n.Align(args != null && args.Length > 0 ? args[0] as M3gNode : null);
+                    return true;
                 case "getAlignmentReference": res = Vm.AsInt(args[0]) == NODE_Z_AXIS ? n.ZRef : n.YRef; return true;
                 case "getAlignmentTarget": res = Vm.AsInt(args[0]) == NODE_Z_AXIS ? n.ZTarget : n.YTarget; return true;
             }

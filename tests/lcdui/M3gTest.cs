@@ -196,6 +196,25 @@ public static class M3gTest
         Check("Rasterized triangle center is red", centerPx == unchecked((int)0xFFFF0000));
         Check("Rasterized background corner is 0x102030", cornerPx == unchecked((int)0xFF102030));
 
+        // 5. RenderNode ignores node's own transform (uses passed Transform)
+        mesh.Tx = 50f; // move far off-screen if erroneously applied
+        M3g.InvokeVirtual(null, g3d, "bindTarget", "(Ljava/lang/Object;)V", new object[] { jg });
+        M3g.InvokeVirtual(null, g3d, "setViewport", "(IIII)V", new object[] { 0, 0, 64, 64 });
+        M3g.InvokeVirtual(null, g3d, "clear", "(Ljavax/microedition/m3g/Background;)V", new object[] { loadedWorld.Background });
+        M3g.InvokeVirtual(null, g3d, "render", "(Ljavax/microedition/m3g/Node;Ljavax/microedition/m3g/Transform;)V", new object[] { mesh, new M3gTransform() });
+        M3g.InvokeVirtual(null, g3d, "releaseTarget", "()V", null);
+        Check("RenderNode uses passed transform, ignoring node Tx", fb[32 * 64 + 32] == unchecked((int)0xFFFF0000));
+
+        // 6. Node.align aligns Z axis toward target ORIGIN
+        var alignTarget = new M3gGroup { Tx = 10f, Ty = 0f, Tz = 0f };
+        var alignNode = new M3gGroup { Tx = 0f, Ty = 0f, Tz = 0f };
+        loadedWorld.AddChild(alignTarget);
+        loadedWorld.AddChild(alignNode);
+        alignNode.ZRef = alignTarget;
+        alignNode.ZTarget = M3g.NODE_ORIGIN;
+        alignNode.Align(loadedWorld);
+        Check("Node.align points Z axis toward +X target", Math.Abs(alignNode.OrientMat[2] - 1f) < 1e-4f && Math.Abs(alignNode.OrientMat[10]) < 1e-4f);
+
         if (fail == 0) Console.WriteLine("ALL PASS");
         return fail == 0 ? 0 : 1;
     }

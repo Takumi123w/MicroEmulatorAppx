@@ -575,26 +575,26 @@ namespace MicroEmu.Interp
                     va.AnimationTracks.AddRange(tracks);
                     if (compSize == 1)
                     {
-                        int acc = 0;
+                        var acc = new int[compCount];
                         for (int i = 0; i < vCount; i++)
                         {
                             for (int c = 0; c < compCount; c++)
                             {
                                 int v = r.ReadSByte();
-                                if (enc == 1) { v = (sbyte)(acc + v); acc = v; }
+                                if (enc == 1) { v = (sbyte)(acc[c] + v); acc[c] = v; }
                                 va.ByteData[i * compCount + c] = (sbyte)v;
                             }
                         }
                     }
                     else
                     {
-                        int acc = 0;
+                        var acc = new int[compCount];
                         for (int i = 0; i < vCount; i++)
                         {
                             for (int c = 0; c < compCount; c++)
                             {
                                 int v = r.ReadInt16();
-                                if (enc == 1) { v = (short)(acc + v); acc = v; }
+                                if (enc == 1) { v = (short)(acc[c] + v); acc[c] = v; }
                                 va.ShortData[i * compCount + c] = (short)v;
                             }
                         }
