@@ -57,10 +57,11 @@ namespace MicroEmu.Interp
                     if (h < 0)
                     {
                         var jt = t as JavaThrow;
-                        if (jt == null)
+                        if (jt == null) jt = new JavaThrow(ex);
+                        if (string.IsNullOrEmpty(jt.Detail))
                         {
-                            jt = new JavaThrow(ex);
                             jt.Detail = FormatFrameDetail(f);
+                            Vm.Log("[VM] Uncaught " + jt.Message + " at " + m.Owner.Name + "." + m.Name + " | " + jt.Detail);
                         }
                         jt.AddFrame(m.Owner.Name + "." + m.Name + m.Desc + " (pc=" + f.Ipc + ")");
                         throw jt;
