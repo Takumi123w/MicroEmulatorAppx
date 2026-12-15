@@ -19,6 +19,7 @@ namespace LumiaApp
             public MediaElement Element;
             public MemoryStream BackingStream;
             public IRandomAccessStream RandomStream;
+            public byte[] SourceBytes;
             public byte[] PreparedBytes;
             public string PreparedMime;
             public int RemainingLoops;
@@ -97,7 +98,15 @@ namespace LumiaApp
             byte[] playBytes = data;
             string mime = DetectMimeType(data, locator, contentType);
 
-            if (playBytes != null && MidiSynth.IsMidi(playBytes, mime))
+            PlayerSlot existingSlot = null;
+            if (player != null) _slots.TryGetValue(player, out existingSlot);
+
+            if (existingSlot != null && existingSlot.PreparedBytes != null && ReferenceEquals(data, existingSlot.SourceBytes))
+            {
+                playBytes = existingSlot.PreparedBytes;
+                mime = existingSlot.PreparedMime;
+            }
+            else if (playBytes != null && MidiSynth.IsMidi(playBytes, mime))
             {
                 byte[] wav = MidiSynth.ConvertToWav(playBytes);
                 if (wav == null)
@@ -157,6 +166,7 @@ namespace LumiaApp
                 if (playBytes != null)
                 {
                     DisposeStreamPair(ref slot.RandomStream, ref slot.BackingStream);
+                    slot.SourceBytes = data;
                     slot.PreparedBytes = playBytes;
                     slot.PreparedMime = mime;
                     slot.BackingStream = new MemoryStream(playBytes, false);

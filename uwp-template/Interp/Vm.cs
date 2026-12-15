@@ -445,7 +445,7 @@ namespace MicroEmu.Interp
         {
             if (SuppressYield || _gilDepth <= 0 || MonitorDepth != 0) return;
             if (System.Threading.Volatile.Read(ref _gilWaiting) == 0) return;
-            if ((++_yieldCounter & 63) != 0) return;
+            if ((++_yieldCounter & 255) != 0) return;
             Gil.Release();
             System.Threading.Tasks.Task.Delay(1).Wait();
             WaitGil();

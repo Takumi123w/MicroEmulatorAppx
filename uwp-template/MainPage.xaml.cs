@@ -57,6 +57,10 @@ namespace LumiaApp
         private int _lastPointerX;
         private int _lastPointerY;
         private readonly UwpMediaSink _mediaSink;
+        private byte[] _frameBytes;
+        private Displayable _lastCmdDisplayable;
+        private string _lastCmdSig;
+        private volatile bool _logOverlayOpen;
 
         public MainPage()
         {
@@ -216,10 +220,25 @@ namespace LumiaApp
         private void RefreshCommandButtons()
         {
             if (CommandButtonsPanel == null) return;
-            CommandButtonsPanel.Children.Clear();
-
             Displayable cur = Javax.LcduiDisplay.Current;
-            if (cur == null || cur.Commands == null || cur.Commands.Count == 0) return;
+            int count = (cur != null && cur.Commands != null) ? cur.Commands.Count : 0;
+            string sig = null;
+            if (count > 0)
+            {
+                var sb = new System.Text.StringBuilder(count * 12);
+                for (int i = 0; i < count; i++)
+                {
+                    var c = cur.Commands[i];
+                    sb.Append(c != null ? (c.Label ?? "") : "").Append('\0');
+                }
+                sig = sb.ToString();
+            }
+            if (ReferenceEquals(cur, _lastCmdDisplayable) && sig == _lastCmdSig) return;
+            _lastCmdDisplayable = cur;
+            _lastCmdSig = sig;
+
+            CommandButtonsPanel.Children.Clear();
+            if (count == 0) return;
 
             foreach (Command cmd in cur.Commands)
             {
@@ -269,12 +288,14 @@ namespace LumiaApp
             }
             int[] frame = Javax.LcduiDisplay.Frame;
             if (frame == null || frame.Length < w * h) return;
-            byte[] bytes = new byte[w * h * 4];
-            System.Buffer.BlockCopy(frame, 0, bytes, 0, bytes.Length);
+            int byteCount = w * h * 4;
+            if (_frameBytes == null || _frameBytes.Length != byteCount)
+                _frameBytes = new byte[byteCount];
+            System.Buffer.BlockCopy(frame, 0, _frameBytes, 0, byteCount);
             using (Stream s = _bitmap.PixelBuffer.AsStream())
             {
                 s.Seek(0, SeekOrigin.Begin);
-                s.Write(bytes, 0, bytes.Length);
+                s.Write(_frameBytes, 0, byteCount);
             }
             _bitmap.Invalidate();
         }
@@ -1189,7 +1210,8 @@ namespace LumiaApp
         private void AppendLog(string text, bool isError)
         {
             if (string.IsNullOrEmpty(text)) return;
-            string snapshot;
+            string snapshot = null;
+            bool needUi = _logOverlayOpen || isError;
             lock (_logLock)
             {
                 _logBuilder.Append(text);
@@ -1198,8 +1220,9 @@ namespace LumiaApp
                     _logBuilder.Remove(0, _logBuilder.Length - 32768);
                 }
                 if (isError) _hasLogError = true;
-                snapshot = _logBuilder.ToString();
+                if (_logOverlayOpen) snapshot = _logBuilder.ToString();
             }
+            if (!needUi) return;
             var disp = this.Dispatcher;
             if (disp == null) return;
             if (disp.HasThreadAccess)
@@ -1222,7 +1245,7 @@ namespace LumiaApp
         {
             if (LogOverlay != null && LogOverlay.Visibility == Visibility.Visible)
             {
-                if (TxtFullLog != null) TxtFullLog.Text = snapshot;
+                if (snapshot != null && TxtFullLog != null) TxtFullLog.Text = snapshot;
                 _hasLogError = false;
                 SetLogButtonLabel("Log");
             }
@@ -1240,6 +1263,7 @@ namespace LumiaApp
                 _hasLogError = false;
                 snapshot = _logBuilder.ToString();
             }
+            _logOverlayOpen = true;
             if (TxtFullLog != null) TxtFullLog.Text = snapshot;
             SetLogButtonLabel("Log");
             if (BtnCopyLog != null) BtnCopyLog.Content = "Copy All";
@@ -1248,6 +1272,7 @@ namespace LumiaApp
 
         private void BtnCloseLog_Click(object sender, RoutedEventArgs e)
         {
+            _logOverlayOpen = false;
             if (LogOverlay != null) LogOverlay.Visibility = Visibility.Collapsed;
         }
 
