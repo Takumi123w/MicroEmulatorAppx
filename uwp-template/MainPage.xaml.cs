@@ -1359,6 +1359,7 @@ namespace LumiaApp
         {
             if (!_screenPointerDown) return;
             _screenPointerDown = false;
+            ScreenImage.ReleasePointerCapture(e.Pointer);
             int x = _lastPointerX, y = _lastPointerY;
             MapScreenPoint(e, out x, out y);
             e.Handled = true;
