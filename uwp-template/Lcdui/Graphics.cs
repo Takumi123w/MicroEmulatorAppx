@@ -309,7 +309,7 @@ namespace MicroEmu.Lcdui
             if (w < 0 || h < 0) throw new ArgumentException("negative region size");
             if (transform < 0 || transform > 7) throw new ArgumentException("bad transform");
 
-            bool swapped = (transform == 1 || transform == 3 || transform == 5 || transform == 7);
+            bool swapped = (transform == 4 || transform == 5 || transform == 6 || transform == 7);
             int dw = swapped ? h : w;
             int dh = swapped ? w : h;
             int left = xDest;
@@ -366,14 +366,14 @@ namespace MicroEmu.Lcdui
                     int sx, sy;
                     switch (transform)
                     {
-                        case 0: sx = dx; sy = dy; break;
-                        case 1: sx = dy; sy = h - 1 - dx; break;
-                        case 2: sx = w - 1 - dx; sy = h - 1 - dy; break;
-                        case 3: sx = w - 1 - dy; sy = dx; break;
-                        case 4: sx = w - 1 - dx; sy = dy; break;
-                        case 5: sx = w - 1 - dy; sy = h - 1 - dx; break;
-                        case 6: sx = dx; sy = h - 1 - dy; break;
-                        default: sx = dy; sy = dx; break;
+                        case 0: sx = dx; sy = dy; break; // TRANS_NONE
+                        case 1: sx = dx; sy = h - 1 - dy; break; // TRANS_MIRROR_ROT180
+                        case 2: sx = w - 1 - dx; sy = dy; break; // TRANS_MIRROR
+                        case 3: sx = w - 1 - dx; sy = h - 1 - dy; break; // TRANS_ROT180
+                        case 4: sx = dy; sy = dx; break; // TRANS_MIRROR_ROT270
+                        case 5: sx = dy; sy = h - 1 - dx; break; // TRANS_ROT90
+                        case 6: sx = w - 1 - dy; sy = dx; break; // TRANS_ROT270
+                        default: sx = w - 1 - dy; sy = h - 1 - dx; break; // TRANS_MIRROR_ROT90 (7)
                     }
                     if (sx < 0 || sy < 0 || sx >= w || sy >= h) continue;
                     int px = left + dx + _translateX;

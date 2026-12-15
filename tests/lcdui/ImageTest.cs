@@ -46,9 +46,19 @@ class IT
 
         b = Screen();
         g = new Graphics(b, Displayable.ScreenWidth, Displayable.ScreenHeight);
-        g.DrawRegion(img, 0, 0, 2, 2, 1, 10, 10, 0); // rotate 90 clockwise
+        g.DrawRegion(img, 0, 0, 2, 2, 5, 10, 10, 0); // TRANS_ROT90 (5): rotate 90 clockwise
         C(Px(b, 10, 10) == Blue, "drawRegion ROT90 top-left is source bottom-left");
         C(Px(b, 11, 10) == Red, "drawRegion ROT90 top-right is source top-left");
+
+        b = Screen();
+        g = new Graphics(b, Displayable.ScreenWidth, Displayable.ScreenHeight);
+        g.DrawRegion(img, 0, 0, 2, 2, 2, 10, 10, 0); // TRANS_MIRROR (2): horizontal flip
+        C(Px(b, 10, 11) == White && Px(b, 11, 11) == Blue, "drawRegion MIRROR flips horizontally");
+
+        b = Screen();
+        g = new Graphics(b, Displayable.ScreenWidth, Displayable.ScreenHeight);
+        g.DrawRegion(img, 0, 0, 2, 2, 1, 10, 10, 0); // TRANS_MIRROR_ROT180 (1): vertical flip
+        C(Px(b, 10, 10) == Blue && Px(b, 10, 11) == Red, "drawRegion MIRROR_ROT180 flips vertically");
 
         var m = Image.CreateImage(4, 4);
         C(m.IsMutable, "createImage(w,h) is mutable");
