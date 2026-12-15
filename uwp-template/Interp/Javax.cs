@@ -322,6 +322,17 @@ namespace MicroEmu.Interp
                     return libResult;
                 }
             }
+            if (owner == "com/nokia/mid/ui/DeviceControl")
+            {
+                switch (name + desc)
+                {
+                    case "setLights(II)V":
+                    case "flashLights(J)V":
+                    case "startVibra(IJ)V":
+                    case "stopVibra()V":
+                        return null;
+                }
+            }
             if (M3g.IsM3g(owner))
             {
                 if (owner == "javax/microedition/m3g/Graphics3D" && name == "getInstance"
