@@ -26,7 +26,8 @@ Goal: run J2ME (MIDlet) games in a Windows Phone / Lumia UWP app, built by GitHu
 - [x] CLDC runtime written in Java (`uwp-template/Runtime/src`, built into `rt.jar` by `tools/build-runtime.sh` and merged into every jar): `java.lang` throwable hierarchy, boxed types, `java.util` (Vector, Stack, Hashtable, Random with `nextInt(int)`, Timer), and `java.io` streams. `Interp/Libraries.cs` supplies the natives and CLDC-compatible number/string formatting.
 - [x] Differential corpus (`tests/corpus`): eight realistic CLDC-style programs; JVM output is the oracle and `CorpusTest` must match it exactly. All pass.
 - [x] Run real third-party jars: `tests/midlet/RealJarsTest.cs` reads the manifest, starts `MIDlet-1`, merges `rt.jar`, wires jar resources, renders a frame and sends d-pad/fire input. All 19 built NetBeans jars in `NetBeansProjects/` pass end-to-end (2DTop, browsers, chats, games, media players, m3g apps, …). `run-tests.sh` runs the corpus when it is present locally and skips it on CI, where it is not checked in.
-- Still open: real JSR-184 3D rendering, native UWP audio sink, `invokedynamic` (not emitted by javac for target 8), float/double stream IO edge cases, and the `org.microemu` device/app layer.
+- [x] Audio output for Windows 10 Mobile: `Media/AudioConverter.cs` turns formats the phone's `MediaElement` cannot play into playable ones — tone sequences and MIDI to 16-bit PCM WAV, Ogg Vorbis to WAV (vendored NVorbis, Ms-PL), raw AMR-NB to 3GP (`samr`/`damr`), and raw ADTS AAC to MP4 (`mp4a`/`esds`). WAV and MP3 pass through. `UwpMediaSink` converts before `SetSource`; tests in `tests/midlet/AudioFormatTest.cs`.
+- Still open: real JSR-184 3D rendering, AMR-WB / other codecs, `invokedynamic` (not emitted by javac for target 8), float/double stream IO edge cases, and the `org.microemu` device/app layer.
 - [x] Remove HERE Maps UI and add jar loader + lcdui demo start screen
 
 ONLY ALLOW USE GITHUB ACTION

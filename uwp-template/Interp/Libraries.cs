@@ -877,7 +877,7 @@ namespace MicroEmu.Interp
                     {
                         "audio/wav", "audio/x-wav", "audio/mpeg", "audio/mp3",
                         "audio/aac", "audio/mp4", "audio/ogg", "audio/amr",
-                        "audio/midi", "audio/mid", "audio/x-tone-seq"
+                        "audio/3gpp", "audio/midi", "audio/mid", "audio/x-tone-seq"
                     };
                     return true;
                 case "getSupportedProtocols(Ljava/lang/String;)[Ljava/lang/String;":

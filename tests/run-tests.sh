@@ -20,7 +20,8 @@ compile_lib() {
   "$DOTNET_BIN" "$CSC" -nologo -nostdlib -noconfig -nullable:disable -langversion:7.3 \
     -target:library -out:"$BUILD/microemu.dll" $REFS \
     "$ROOT"/uwp-template/Interp/*.cs "$ROOT"/uwp-template/Lcdui/*.cs "$ROOT"/uwp-template/Lcdui/Game/*.cs "$ROOT"/uwp-template/Jar/*.cs \
-    "$ROOT"/uwp-template/Io/*.cs "$ROOT"/uwp-template/Media/*.cs || exit 1
+    "$ROOT"/uwp-template/Io/*.cs "$ROOT"/uwp-template/Media/*.cs \
+    "$ROOT"/uwp-template/Media/Vorbis/*.cs "$ROOT"/uwp-template/Media/Vorbis/Ogg/*.cs || exit 1
 }
 compile_test() {
   local file="$1" name
@@ -119,7 +120,7 @@ PY
 fi
 
 if [ -f "$BUILD/java/fixtures/midlet/game/demo.jar" ]; then
-  for t in MidletBridgeTest GameCanvasBridgeTest WidgetsVmBridgeTest RmsTest ItemsBridgeTest RealGameTest; do
+  for t in MidletBridgeTest GameCanvasBridgeTest WidgetsVmBridgeTest RmsTest AudioFormatTest ItemsBridgeTest RealGameTest; do
     run_test "$BUILD/java/fixtures/midlet" "midlet/$t.cs"
   done
 fi

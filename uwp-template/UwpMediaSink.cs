@@ -60,7 +60,9 @@ namespace LumiaApp
                 }
 
                 DisposeStreamPair(ref _toneRandomStream, ref _toneStream);
-                _toneStream = new MemoryStream(wav, false);
+                _toneStream = new MemoryStream();
+                _toneStream.Write(wav, 0, wav.Length);
+                _toneStream.Position = 0;
                 _toneRandomStream = _toneStream.AsRandomAccessStream();
                 _toneElement.Volume = Math.Max(0.0, Math.Min(1.0, volume / 100.0));
                 _toneElement.IsLooping = false;
@@ -112,27 +114,18 @@ namespace LumiaApp
                 playBytes = existingSlot.PreparedBytes;
                 mime = existingSlot.PreparedMime;
             }
-            else if (playBytes != null && ToneSeqSynth.IsToneSequence(playBytes, mime))
+            else if (playBytes != null)
             {
-                byte[] wav = ToneSeqSynth.ConvertToWav(playBytes);
-                if (wav == null)
+                // Formats Windows 10 Mobile cannot play (tone sequences, MIDI, AMR,
+                // Vorbis, raw ADTS AAC) are converted into a playable format here.
+                AudioConversionResult converted = AudioConverter.Convert(playBytes, mime, contentType);
+                if (converted != null)
                 {
-                    Vm.Log("[Media] Could not decode tone sequence.");
-                    return;
+                    Vm.Log("[Media] Convert " + (contentType ?? "?") + " -> " + converted.Format +
+                           " (" + playBytes.Length + " -> " + converted.Bytes.Length + " bytes)");
+                    playBytes = converted.Bytes;
+                    mime = converted.Mime;
                 }
-                playBytes = wav;
-                mime = "audio/wav";
-            }
-            else if (playBytes != null && MidiSynth.IsMidi(playBytes, mime))
-            {
-                byte[] wav = MidiSynth.ConvertToWav(playBytes);
-                if (wav == null)
-                {
-                    Vm.Log("[Media] Could not decode MIDI stream.");
-                    return;
-                }
-                playBytes = wav;
-                mime = "audio/wav";
             }
 
             RunOnUi(() =>
@@ -186,7 +179,11 @@ namespace LumiaApp
                     slot.SourceBytes = data;
                     slot.PreparedBytes = playBytes;
                     slot.PreparedMime = mime;
-                    slot.BackingStream = new MemoryStream(playBytes, false);
+                    // A writable, rewound MemoryStream is the most reliable input for
+                    // MediaElement.SetSource on Windows 10 Mobile.
+                    slot.BackingStream = new MemoryStream();
+                    slot.BackingStream.Write(playBytes, 0, playBytes.Length);
+                    slot.BackingStream.Position = 0;
                     slot.RandomStream = slot.BackingStream.AsRandomAccessStream();
                     slot.Element.SetSource(slot.RandomStream, mime ?? "audio/wav");
                     slot.Element.Play();
