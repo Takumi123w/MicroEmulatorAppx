@@ -13,7 +13,7 @@ namespace LumiaApp
     {
         private sealed class KeyTile
         {
-            public int Code;
+            public int[] Codes;
             public bool Down;
             public Action<int, bool> Send;
 
@@ -21,14 +21,14 @@ namespace LumiaApp
             {
                 if (Down) return;
                 Down = true;
-                Send(Code, true);
+                foreach (int c in Codes) Send(c, true);
             }
 
             public void Release()
             {
                 if (!Down) return;
                 Down = false;
-                Send(Code, false);
+                foreach (int c in Codes) Send(c, false);
             }
         }
 
@@ -77,15 +77,19 @@ namespace LumiaApp
             return root;
         }
 
-        // Up, Left, Fire, Right and Down in a cross.
+        // 8-way D-pad (cardinals + diagonals) with OK in the center.
         private static Grid DPad(Action<int, bool> send)
         {
             var g = NewGrid(3, 3);
+            Place(g, Key("↖", new[] { GameAction.CODE_UP, GameAction.CODE_LEFT }, send, 42), 0, 0);
             Place(g, Key("▲", GameAction.CODE_UP, send, 42), 0, 1);
+            Place(g, Key("↗", new[] { GameAction.CODE_UP, GameAction.CODE_RIGHT }, send, 42), 0, 2);
             Place(g, Key("◀", GameAction.CODE_LEFT, send, 42), 1, 0);
             Place(g, Key("OK", GameAction.CODE_SELECT, send, 42), 1, 1);
             Place(g, Key("▶", GameAction.CODE_RIGHT, send, 42), 1, 2);
+            Place(g, Key("↙", new[] { GameAction.CODE_DOWN, GameAction.CODE_LEFT }, send, 42), 2, 0);
             Place(g, Key("▼", GameAction.CODE_DOWN, send, 42), 2, 1);
+            Place(g, Key("↘", new[] { GameAction.CODE_DOWN, GameAction.CODE_RIGHT }, send, 42), 2, 2);
             return g;
         }
 
@@ -122,7 +126,12 @@ namespace LumiaApp
 
         private static Button Key(string label, int code, Action<int, bool> send, double height)
         {
-            var tile = new KeyTile { Code = code, Send = send };
+            return Key(label, new[] { code }, send, height);
+        }
+
+        private static Button Key(string label, int[] codes, Action<int, bool> send, double height)
+        {
+            var tile = new KeyTile { Codes = codes, Send = send };
             var b = new Button
             {
                 Content = label,
