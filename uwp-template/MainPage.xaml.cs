@@ -62,7 +62,7 @@ namespace LumiaApp
         private string _lastCmdSig;
         private volatile bool _logOverlayOpen;
         private object _activeTextInput;
-        private bool _syncingHiddenInput;
+        private SoftKeyboard _softKeyboard;
 
         public MainPage()
         {
@@ -92,6 +92,16 @@ namespace LumiaApp
             {
                 // The keypad is optional; keep the emulator usable with the hardware keyboard.
                 if (ChkKeypad != null) ChkKeypad.IsEnabled = false;
+            }
+            if (SoftKeyboardPanel != null)
+            {
+                _softKeyboard = new SoftKeyboard(
+                    OnSoftKeyboardChar,
+                    OnSoftKeyboardBackspace,
+                    OnSoftKeyboardMoveCaret,
+                    OnSoftKeyboardEnter,
+                    HideTextInput);
+                SoftKeyboardPanel.Children.Add(_softKeyboard.Root);
             }
             WireRecordStorePersistence();
             AlertType.PlaySoundHook = (type, disp) =>
@@ -1081,7 +1091,11 @@ namespace LumiaApp
             if (LogOverlay != null && LogOverlay.Visibility == Visibility.Visible) return;
             if (JarSettingsOverlay != null && JarSettingsOverlay.Visibility == Visibility.Visible) return;
             if (EmulatorPanel == null || EmulatorPanel.Visibility != Visibility.Visible) return;
-            if (HiddenInputBox != null && FocusManager.GetFocusedElement() == HiddenInputBox) return;
+            if (_activeTextInput != null && HandleActiveTextKey(e.Key))
+            {
+                e.Handled = true;
+                return;
+            }
             int code = MapKey(e.Key);
             if (code == 0) return;
             try
@@ -1096,6 +1110,58 @@ namespace LumiaApp
             e.Handled = true;
         }
 
+        private bool HandleActiveTextKey(VirtualKey key)
+        {
+            if (key == VirtualKey.Escape)
+            {
+                HideTextInput();
+                return true;
+            }
+            if (key == VirtualKey.Enter)
+            {
+                OnSoftKeyboardEnter();
+                return true;
+            }
+            if (key == VirtualKey.Back)
+            {
+                OnSoftKeyboardBackspace();
+                return true;
+            }
+            if (key == VirtualKey.Left)
+            {
+                OnSoftKeyboardMoveCaret(-1);
+                return true;
+            }
+            if (key == VirtualKey.Right)
+            {
+                OnSoftKeyboardMoveCaret(1);
+                return true;
+            }
+            if (key == VirtualKey.Space)
+            {
+                OnSoftKeyboardChar(' ');
+                return true;
+            }
+            if (key >= VirtualKey.A && key <= VirtualKey.Z)
+            {
+                bool shift = (Windows.UI.Core.CoreWindow.GetForCurrentThread().GetKeyState(VirtualKey.Shift) & Windows.UI.Core.CoreVirtualKeyStates.Down) != 0;
+                char ch = (char)((shift ? 'A' : 'a') + ((int)key - (int)VirtualKey.A));
+                OnSoftKeyboardChar(ch);
+                return true;
+            }
+            if (key >= VirtualKey.Number0 && key <= VirtualKey.Number9)
+            {
+                OnSoftKeyboardChar((char)('0' + ((int)key - (int)VirtualKey.Number0)));
+                return true;
+            }
+            if (key >= VirtualKey.NumberPad0 && key <= VirtualKey.NumberPad9)
+            {
+                OnSoftKeyboardChar((char)('0' + ((int)key - (int)VirtualKey.NumberPad0)));
+                return true;
+            }
+            return false;
+        }
+
         // Keys pressed on the on-screen keypad go to the MIDlet exactly like hardware keys.
         private void OnVirtualKey(int code, bool down)
         {
@@ -1103,7 +1169,6 @@ namespace LumiaApp
             {
                 if (down) Javax.LcduiDisplay.KeyPressed(code);
                 else Javax.LcduiDisplay.KeyReleased(code);
-                if (down && _activeTextInput != null) SyncHiddenInputFromTarget();
                 RenderScreen();
             }
             catch (Exception ex)
@@ -1135,167 +1200,84 @@ namespace LumiaApp
             HideTextInput();
         }
 
-        private static InputScope BuildInputScope(int constraints)
+        private void ShowTextInputFor(object target)
         {
-            var scope = new InputScope();
-            var name = new InputScopeName();
-            switch (constraints & MicroEmu.Lcdui.TextField.CONSTRAINT_MASK)
-            {
-                case MicroEmu.Lcdui.TextField.NUMERIC:
-                case MicroEmu.Lcdui.TextField.DECIMAL:
-                    name.NameValue = InputScopeNameValue.Number;
-                    break;
-                case MicroEmu.Lcdui.TextField.PHONENUMBER:
-                    name.NameValue = InputScopeNameValue.TelephoneNumber;
-                    break;
-                case MicroEmu.Lcdui.TextField.EMAILADDR:
-                    name.NameValue = InputScopeNameValue.EmailSmtpAddress;
-                    break;
-                case MicroEmu.Lcdui.TextField.URL:
-                    name.NameValue = InputScopeNameValue.Url;
-                    break;
-                default:
-                    name.NameValue = InputScopeNameValue.Default;
-                    break;
-            }
-            scope.Names.Add(name);
-            return scope;
-        }
-
-        private void SyncHiddenInputFromTarget()
-        {
-            if (HiddenInputBox == null || _activeTextInput == null) return;
-            string text = "";
-            int caret = 0;
-            int maxSize = 0;
+            if (SoftKeyboardPanel == null || _softKeyboard == null) return;
+            _activeTextInput = target;
             int constraints = 0;
-            bool acceptsReturn = false;
-
-            var tf = _activeTextInput as MicroEmu.Lcdui.TextField;
+            bool multiLine = false;
+            var tf = target as MicroEmu.Lcdui.TextField;
             if (tf != null)
             {
-                text = tf.GetString() ?? "";
-                caret = tf.GetCaretPosition();
-                maxSize = tf.GetMaxSize();
                 constraints = tf.GetConstraints();
             }
             else
             {
-                var tb = _activeTextInput as MicroEmu.Lcdui.TextBox;
+                var tb = target as MicroEmu.Lcdui.TextBox;
                 if (tb == null) return;
-                text = tb.GetString() ?? "";
-                caret = tb.GetCaretPosition();
-                maxSize = tb.GetMaxSize();
                 constraints = tb.GetConstraints();
-                acceptsReturn = true;
+                multiLine = true;
             }
-
-            _syncingHiddenInput = true;
-            try
-            {
-                HiddenInputBox.MaxLength = maxSize > 0 ? maxSize : 0;
-                HiddenInputBox.AcceptsReturn = acceptsReturn;
-                HiddenInputBox.InputScope = BuildInputScope(constraints);
-                HiddenInputBox.Text = text;
-                int clamped = Math.Max(0, Math.Min(text.Length, caret));
-                HiddenInputBox.SelectionStart = clamped;
-                HiddenInputBox.SelectionLength = 0;
-            }
-            finally
-            {
-                _syncingHiddenInput = false;
-            }
-        }
-
-        private void ShowTextInputFor(object target)
-        {
-            if (HiddenInputBox == null) return;
-            _activeTextInput = target;
-            SyncHiddenInputFromTarget();
-            HiddenInputBox.Focus(FocusState.Programmatic);
-            try
-            {
-                Windows.UI.ViewManagement.InputPane.GetForCurrentView().TryShow();
-            }
-            catch { }
+            _softKeyboard.SetConstraints(constraints, multiLine);
+            if (KeypadPanel != null) KeypadPanel.Visibility = Visibility.Collapsed;
+            SoftKeyboardPanel.Visibility = Visibility.Visible;
         }
 
         private void HideTextInput()
         {
             _activeTextInput = null;
-            try
-            {
-                Windows.UI.ViewManagement.InputPane.GetForCurrentView().TryHide();
-            }
-            catch { }
-            if (HiddenInputBox != null && FocusManager.GetFocusedElement() == HiddenInputBox)
-            {
-                HiddenInputBox.IsEnabled = false;
-                HiddenInputBox.IsEnabled = true;
-            }
+            if (SoftKeyboardPanel != null) SoftKeyboardPanel.Visibility = Visibility.Collapsed;
+            ChkKeypad_Changed(null, null);
         }
 
-        private void HiddenInputBox_TextChanged(object sender, TextChangedEventArgs e)
+        private void OnSoftKeyboardChar(char c)
         {
-            if (_syncingHiddenInput || _activeTextInput == null || HiddenInputBox == null) return;
-            string raw = HiddenInputBox.Text ?? "";
-            int caret = HiddenInputBox.SelectionStart;
-
-            string sanitized = raw;
-            int newCaret = caret;
+            if (_activeTextInput == null) return;
             var tf = _activeTextInput as MicroEmu.Lcdui.TextField;
-            if (tf != null)
-            {
-                tf.ApplyHostText(raw, caret);
-                sanitized = tf.GetString() ?? "";
-                newCaret = tf.GetCaretPosition();
-            }
+            if (tf != null) tf.TypeChar(c);
             else
             {
                 var tb = _activeTextInput as MicroEmu.Lcdui.TextBox;
-                if (tb == null) return;
-                tb.ApplyHostText(raw, caret);
-                sanitized = tb.GetString() ?? "";
-                newCaret = tb.GetCaretPosition();
-            }
-
-            if (!string.Equals(sanitized, raw, StringComparison.Ordinal))
-            {
-                _syncingHiddenInput = true;
-                try
-                {
-                    HiddenInputBox.Text = sanitized;
-                    HiddenInputBox.SelectionStart = Math.Max(0, Math.Min(sanitized.Length, newCaret));
-                }
-                finally
-                {
-                    _syncingHiddenInput = false;
-                }
+                if (tb != null) tb.TypeChar(c);
             }
             RenderScreen();
         }
 
-        private void HiddenInputBox_KeyDown(object sender, KeyRoutedEventArgs e)
+        private void OnSoftKeyboardBackspace()
         {
-            if (e.Key == VirtualKey.Escape)
+            if (_activeTextInput == null) return;
+            var tf = _activeTextInput as MicroEmu.Lcdui.TextField;
+            if (tf != null) tf.Backspace();
+            else
             {
-                e.Handled = true;
-                HideTextInput();
-                return;
+                var tb = _activeTextInput as MicroEmu.Lcdui.TextBox;
+                if (tb != null) tb.Backspace();
             }
-            if (e.Key == VirtualKey.Enter && _activeTextInput is MicroEmu.Lcdui.TextField)
-            {
-                e.Handled = true;
-                HideTextInput();
-            }
+            RenderScreen();
         }
 
-        private void HiddenInputBox_LostFocus(object sender, RoutedEventArgs e)
+        private void OnSoftKeyboardMoveCaret(int delta)
         {
-            // Keep _activeTextInput null when focus leaves the hidden box unless re-requested.
-            if (!_syncingHiddenInput)
+            if (_activeTextInput == null) return;
+            var tf = _activeTextInput as MicroEmu.Lcdui.TextField;
+            if (tf != null) tf.MoveCaret(delta);
+            else
             {
-                _activeTextInput = null;
+                var tb = _activeTextInput as MicroEmu.Lcdui.TextBox;
+                if (tb != null) tb.MoveCaret(delta);
+            }
+            RenderScreen();
+        }
+
+        private void OnSoftKeyboardEnter()
+        {
+            if (_activeTextInput is MicroEmu.Lcdui.TextBox)
+            {
+                OnSoftKeyboardChar('\n');
+            }
+            else
+            {
+                HideTextInput();
             }
         }
 
@@ -1407,7 +1389,8 @@ namespace LumiaApp
         private void ChkKeypad_Changed(object sender, RoutedEventArgs e)
         {
             if (KeypadPanel == null) return;
-            KeypadPanel.Visibility = ChkKeypad != null && ChkKeypad.IsChecked == true
+            bool keyboardOpen = SoftKeyboardPanel != null && SoftKeyboardPanel.Visibility == Visibility.Visible;
+            KeypadPanel.Visibility = !keyboardOpen && ChkKeypad != null && ChkKeypad.IsChecked == true
                 ? Visibility.Visible : Visibility.Collapsed;
         }
 
@@ -1416,7 +1399,7 @@ namespace LumiaApp
             if (LogOverlay != null && LogOverlay.Visibility == Visibility.Visible) return;
             if (JarSettingsOverlay != null && JarSettingsOverlay.Visibility == Visibility.Visible) return;
             if (EmulatorPanel == null || EmulatorPanel.Visibility != Visibility.Visible) return;
-            if (HiddenInputBox != null && FocusManager.GetFocusedElement() == HiddenInputBox) return;
+            if (_activeTextInput != null) return;
             int code = MapKey(e.Key);
             if (code == 0) return;
             Javax.LcduiDisplay.KeyReleased(code);

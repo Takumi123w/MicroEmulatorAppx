@@ -108,6 +108,28 @@ namespace MicroEmu.Lcdui
             return changed;
         }
 
+        internal bool TypeChar(char c)
+        {
+            if (!_editor.InsertChar(c)) return false;
+            NotifyStateChanged();
+            Changed();
+            return true;
+        }
+
+        internal bool Backspace()
+        {
+            if (!_editor.Backspace()) return false;
+            NotifyStateChanged();
+            Changed();
+            return true;
+        }
+
+        internal void MoveCaret(int delta)
+        {
+            _editor.MoveCaret(delta);
+            Changed();
+        }
+
         internal override void HandleTap(int localX, int localBodyY, int width)
         {
             Font font = Font.DefaultFont;

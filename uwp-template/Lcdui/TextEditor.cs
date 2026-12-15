@@ -210,6 +210,28 @@ namespace MicroEmu.Lcdui
             return textChanged;
         }
 
+        // Inserts a single character at the caret (from a direct keyboard). Returns true when text changed.
+        public bool InsertChar(char c)
+        {
+            if ((Constraints & UNEDITABLE) != 0) return false;
+            if (!Allowed(c) || Text.Length >= MaxSize) return false;
+            Text = Text.Insert(Caret, c.ToString());
+            Caret++;
+            ResetTap();
+            return true;
+        }
+
+        // Deletes the character before the caret. Returns true when text changed.
+        public bool Backspace()
+        {
+            if ((Constraints & UNEDITABLE) != 0) return false;
+            if (Caret <= 0 || Text.Length == 0) return false;
+            Text = Text.Remove(Caret - 1, 1);
+            Caret--;
+            ResetTap();
+            return true;
+        }
+
         // Shown text: asterisks for PASSWORD.
         public string Display
         {
