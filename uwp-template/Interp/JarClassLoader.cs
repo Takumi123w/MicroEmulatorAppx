@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
+using MicroEmu.Media;
 
 namespace MicroEmu.Interp
 {
@@ -37,6 +38,57 @@ namespace MicroEmu.Interp
 
     public static class JarClassLoader
     {
+        /// <summary>
+        /// Logs the real audio format of every resource in a jar. J2ME games often
+        /// mislabel their sound streams, so this scan runs as soon as a jar opens
+        /// and shows exactly what the converter will have to handle.
+        /// </summary>
+        public static void LogAudioResources(byte[] jarData, Action<string> log)
+        {
+            if (jarData == null || log == null) return;
+            try
+            {
+                using (var ms = new MemoryStream(jarData))
+                using (var zip = new ZipArchive(ms, ZipArchiveMode.Read, false))
+                {
+                    foreach (var entry in zip.Entries)
+                    {
+                        string name = entry.FullName;
+                        if (name.EndsWith("/", StringComparison.Ordinal) || entry.Length == 0) continue;
+                        bool audioName = false;
+                        string lower = name.ToLowerInvariant();
+                        if (lower.EndsWith(".mid") || lower.EndsWith(".midi") || lower.EndsWith(".wav") ||
+                            lower.EndsWith(".mp3") || lower.EndsWith(".ogg") || lower.EndsWith(".amr") ||
+                            lower.EndsWith(".aac") || lower.EndsWith(".snd") || lower.EndsWith(".bin"))
+                            audioName = true;
+                        if (!audioName && lower.IndexOf("sound", StringComparison.Ordinal) < 0 &&
+                            lower.IndexOf("music", StringComparison.Ordinal) < 0 &&
+                            lower.IndexOf("audio", StringComparison.Ordinal) < 0)
+                            continue;
+
+                        byte[] data;
+                        using (var s = entry.Open())
+                        using (var outMs = new MemoryStream())
+                        {
+                            s.CopyTo(outMs);
+                            data = outMs.ToArray();
+                        }
+                        int off;
+                        AudioKind kind = AudioFormatScanner.Scan(data, null, out off);
+                        if (kind == AudioKind.Unknown && !audioName) continue;
+                        string hdr = data.Length > 0
+                            ? BitConverter.ToString(data, 0, Math.Min(12, data.Length)) : "none";
+                        log("[Scan] " + name + " -> " + AudioFormatScanner.Name(kind) +
+                            "@" + off + " len=" + data.Length + " hdr=" + hdr);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                log("[Scan] failed: " + ex.Message);
+            }
+        }
+
         // Supplies rt.jar, the CLDC runtime written in Java (uwp-template/Runtime). Every loaded jar gets
         // these classes unless it defines the same name. Returns null when no runtime is available.
         public static Func<Stream> RuntimeProvider;

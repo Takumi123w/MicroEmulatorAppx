@@ -855,6 +855,49 @@ namespace MicroEmu.Interp
             }
         }
 
+        // Gameloft-style MIDlets often hand Manager.createPlayer() an interpreted
+        // java.io.InputStream subclass (decrypting/buffered wrapper), not a host
+        // Stream. Read either kind eagerly so the player has real bytes to decode.
+        private static byte[] ReadPlayerInput(object input)
+        {
+            if (input == null || input == System.IO.Stream.Null) return null;
+            var s = input as System.IO.Stream;
+            if (s != null)
+            {
+                try
+                {
+                    if (s.CanSeek) s.Position = 0;
+                    var ms = new System.IO.MemoryStream();
+                    s.CopyTo(ms);
+                    return ms.ToArray();
+                }
+                catch { return null; }
+            }
+
+            var jo = input as JObject;
+            var vm = Vm.Current;
+            if (jo == null || vm == null) return null;
+            try
+            {
+                var ms = new System.IO.MemoryStream();
+                byte[] buf = new byte[4096];
+                while (ms.Length < 64L * 1024 * 1024)
+                {
+                    object[] args = { buf, 0, buf.Length };
+                    object r = vm.InvokeVirtualInternal(185, jo, "java/io/InputStream",
+                        "read", "([BII)I", args);
+                    int n = r is int ? (int)r : 0;
+                    if (n <= 0) break;
+                    ms.Write(buf, 0, n);
+                }
+                return ms.ToArray();
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+
         private static bool MediaManagerCall(string name, string desc, object[] a, out object result)
         {
             result = null;
@@ -869,8 +912,19 @@ namespace MicroEmu.Interp
                     return true;
                 case "createPlayer(Ljava/io/InputStream;Ljava/lang/String;)Ljavax/microedition/media/Player;":
                     if (a[0] == null) throw new NullReferenceException("createPlayer");
-                    Vm.Log("[Media] createPlayer(stream, " + a[1] + ")");
-                    result = Manager.CreatePlayer(a[0] as System.IO.Stream ?? System.IO.Stream.Null, (string)a[1]);
+                    {
+                        byte[] data = ReadPlayerInput(a[0]);
+                        int off;
+                        AudioKind kind = AudioFormatScanner.Scan(data, (string)a[1], out off);
+                        Vm.Log("[Media] createPlayer(stream=" +
+                               (a[0] is JObject ? "jobject" : (a[0] is System.IO.Stream ? "host" : "other")) +
+                               ", " + a[1] + ") scan=" + AudioFormatScanner.Name(kind) + "@" + off +
+                               " len=" + (data != null ? data.Length : 0) +
+                               " hdr=" + (data != null && data.Length > 0
+                                   ? BitConverter.ToString(data, 0, Math.Min(8, data.Length)) : "none"));
+                        result = Manager.CreatePlayer(
+                            new System.IO.MemoryStream(data ?? new byte[0], false), (string)a[1]);
+                    }
                     return true;
                 case "getSupportedContentTypes(Ljava/lang/String;)[Ljava/lang/String;":
                     result = new object[]
@@ -1348,7 +1402,10 @@ namespace MicroEmu.Interp
             {
                 case "realize()V": p.Realize(); return true;
                 case "prefetch()V": p.Prefetch(); return true;
-                case "start()V": p.Start(); return true;
+                case "start()V":
+                    Vm.Log("[Media] Player.start ct=" + p.ContentType + " state=" + p.State);
+                    p.Start();
+                    return true;
                 case "stop()V": p.Stop(); return true;
                 case "close()V": p.Close(); return true;
                 case "getState()I": result = p.State; return true;

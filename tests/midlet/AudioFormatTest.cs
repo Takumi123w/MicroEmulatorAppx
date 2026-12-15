@@ -142,6 +142,21 @@ class AudioFormatTest
         C(lastEvent == "endOfMedia", "Player can dispatch endOfMedia");
         p.Close();
 
+        // Jar-wide scanning runs in the emulator when a jar is opened.
+        {
+            var jarMs = new MemoryStream();
+            using (var zip = new System.IO.Compression.ZipArchive(jarMs,
+                System.IO.Compression.ZipArchiveMode.Create, true))
+            {
+                var e = zip.CreateEntry("res/spring.mid");
+                using (var s = e.Open()) s.Write(midi, 0, midi.Length);
+            }
+            var logs = new System.Collections.Generic.List<string>();
+            MicroEmu.Interp.JarClassLoader.LogAudioResources(jarMs.ToArray(), logs.Add);
+            C(logs.Count == 1 && logs[0].Contains("midi@0") && logs[0].Contains("spring.mid"),
+              "Jar scan reports embedded audio format in the emulator");
+        }
+
         Console.WriteLine(fails == 0 ? "ALL PASS" : fails + " FAILED");
     }
 }

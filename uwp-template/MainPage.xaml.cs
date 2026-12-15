@@ -1047,6 +1047,8 @@ namespace LumiaApp
                 await System.Threading.Tasks.Task.Run(() =>
                 {
                     Vm.MonitorDepth = 0;
+                    Vm.Log("[Scan] Scanning jar audio resources...");
+                    JarClassLoader.LogAudioResources(jarBytes, msg => Vm.Log(msg));
                     var table = JarClassLoader.Load(new MemoryStream(jarBytes));
                     var resourceLoader = JarClassLoader.ResourceLoader(jarBytes);
                     Connector.ResourceResolver = resourceLoader;
