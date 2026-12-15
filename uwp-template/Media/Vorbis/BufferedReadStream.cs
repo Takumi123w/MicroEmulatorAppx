@@ -23,7 +23,8 @@ namespace NVorbis
         StreamReadBuffer _buffer;
         long _readPosition;
         object _localLock = new object();
-        System.Threading.Thread _owningThread;
+        // UWP has no System.Threading.Thread type. Since decoding happens on a
+        // single thread, a lock counter is enough to verify balanced lock use.
         int _lockCount;
 
         public BufferedReadStream(Stream baseStream)
@@ -78,15 +79,12 @@ namespace NVorbis
         public void TakeLock()
         {
             System.Threading.Monitor.Enter(_localLock);
-            if (++_lockCount == 1)
-            {
-                _owningThread = System.Threading.Thread.CurrentThread;
-            }
+            _lockCount++;
         }
 
         void CheckLock()
         {
-            if (_owningThread != System.Threading.Thread.CurrentThread)
+            if (_lockCount <= 0)
             {
                 throw new System.Threading.SynchronizationLockException();
             }
@@ -95,10 +93,7 @@ namespace NVorbis
         public void ReleaseLock()
         {
             CheckLock();
-            if (--_lockCount == 0)
-            {
-                _owningThread = null;
-            }
+            _lockCount--;
             System.Threading.Monitor.Exit(_localLock);
         }
 

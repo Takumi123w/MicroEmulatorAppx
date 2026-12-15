@@ -15,7 +15,7 @@ namespace NVorbis
     /// <summary>
     /// Event data for when a logical stream has a parameter change.
     /// </summary>
-    [Serializable]
+    // [Serializable] removed: not available in the UWP profile.
     public class ParameterChangeEventArgs : EventArgs
     {
         /// <summary>

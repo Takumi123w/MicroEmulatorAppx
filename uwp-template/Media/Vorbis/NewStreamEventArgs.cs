@@ -12,7 +12,7 @@ namespace NVorbis
     /// <summary>
     /// Event data for when a new logical stream is found in a container.
     /// </summary>
-    [Serializable]
+    // [Serializable] removed: not available in the UWP profile.
     public class NewStreamEventArgs : EventArgs
     {
         /// <summary>

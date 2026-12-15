@@ -77,22 +77,17 @@ namespace NVorbis
 
         #region Buffer Handling
 
-        // This addresses the two constraints we have to deal with:
-        //  1) Each Mdct instance must maintain a buffer of n / 2 size without allocating each pass
-        //  2) Mdct must be thread-safe
-        // To handle these constraints, we use a "thread-local" dictionary
+        // Each Mdct instance keeps one n/2 scratch buffer. UWP has no
+        // System.Threading.Thread type, and decoding here is single-threaded,
+        // so a single cached buffer replaces the upstream thread-local dictionary.
 
-        Dictionary<int, float[]> _threadLocalBuffers = new Dictionary<int, float[]>(1);
+        readonly object _bufferLock = new object();
+        float[] _buffer;
         float[] GetBuffer()
         {
-            lock (_threadLocalBuffers)
+            lock (_bufferLock)
             {
-                float[] buf;
-                if (!_threadLocalBuffers.TryGetValue(System.Threading.Thread.CurrentThread.ManagedThreadId, out buf))
-                {
-                    _threadLocalBuffers[System.Threading.Thread.CurrentThread.ManagedThreadId] = (buf = new float[_n2]);
-                }
-                return buf;
+                return _buffer ?? (_buffer = new float[_n2]);
             }
         }
 
