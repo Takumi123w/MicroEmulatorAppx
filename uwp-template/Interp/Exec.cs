@@ -113,6 +113,31 @@ namespace MicroEmu.Interp
                     }
                     sb.Append(']');
                 }
+                var refs = new System.Text.StringBuilder();
+                for (int i = lo; i + 2 < hi; i++)
+                {
+                    int bop = f.Code[i] & 0xff;
+                    if (bop >= 178 && bop <= 185)
+                    {
+                        int idx = U2(f.Code, i + 1);
+                        if (idx > 0 && idx < f.Tags.Length)
+                        {
+                            if (bop <= 181 && f.Tags[idx] == 9)
+                            {
+                                FieldRef fr = FieldRefAt(f, idx);
+                                if (refs.Length > 0) refs.Append(", ");
+                                refs.Append('@').Append(i).Append(':').Append(fr.Owner).Append('.').Append(fr.Name).Append(':').Append(fr.Desc);
+                            }
+                            else if (bop >= 182 && (f.Tags[idx] == 10 || f.Tags[idx] == 11))
+                            {
+                                MemberRef mr = MemberRefAt(f, idx);
+                                if (refs.Length > 0) refs.Append(", ");
+                                refs.Append('@').Append(i).Append(':').Append(mr.Owner).Append('.').Append(mr.Name).Append(mr.Desc);
+                            }
+                        }
+                    }
+                }
+                if (refs.Length > 0) sb.Append(" refs=[").Append(refs).Append(']');
                 return sb.ToString();
             }
             catch { return ""; }
