@@ -11,10 +11,15 @@ namespace MicroEmu.Media
 
         public static byte[] BuildToneWav(int note, int durationMs, int volume)
         {
-            if (durationMs <= 0) return null;
+            double freq = 440.0 * Math.Pow(2.0, (note - 69) / 12.0);
+            return BuildFreqWav(freq, durationMs, volume);
+        }
+
+        public static byte[] BuildFreqWav(double freq, int durationMs, int volume)
+        {
+            if (durationMs <= 0 || freq <= 0) return null;
             int clampedMs = Math.Min(durationMs, 10000);
             int sampleCount = Math.Max(1, (int)((long)SampleRate * clampedMs / 1000L));
-            double freq = 440.0 * Math.Pow(2.0, (note - 69) / 12.0);
             double amp = Math.Max(0, Math.Min(100, volume)) / 100.0 * 0.45;
             int fadeSamples = Math.Min(sampleCount / 4, SampleRate / 200); // ~5ms fade
 
@@ -60,6 +65,173 @@ namespace MicroEmu.Media
                     bw.Write(pcm[i]);
             }
             return ms.ToArray();
+        }
+    }
+
+    // Renders JSR-135 ToneControl sequences (audio/x-tone-seq) to 22050 Hz 16-bit mono WAV.
+    public static class ToneSeqSynth
+    {
+        private const sbyte SILENCE = -1;
+        private const sbyte VERSION = -2;
+        private const sbyte TEMPO = -3;
+        private const sbyte RESOLUTION = -4;
+        private const sbyte BLOCK_START = -5;
+        private const sbyte BLOCK_END = -6;
+        private const sbyte PLAY_BLOCK = -7;
+        private const sbyte SET_VOLUME = -8;
+        private const sbyte REPEAT = -9;
+
+        public static bool IsToneSequence(byte[] data, string contentType)
+        {
+            if (!string.IsNullOrEmpty(contentType) &&
+                contentType.IndexOf("tone-seq", StringComparison.OrdinalIgnoreCase) >= 0)
+                return true;
+            if (data != null && data.Length >= 2 && (sbyte)data[0] == VERSION && data[1] == 1)
+                return true;
+            return false;
+        }
+
+        public static byte[] ConvertToWav(byte[] seq, int maxSeconds = 60)
+        {
+            if (seq == null || seq.Length < 2) return null;
+            int tempo = 30; // 120 bpm (tempo * 4)
+            int resolution = 64;
+            int volume = 100;
+            var blocks = new Dictionary<int, int>();
+            var events = new List<int[]>(); // { note (-1 = rest), durationMs, volume }
+            int maxMs = maxSeconds * 1000;
+            int totalMs = 0;
+
+            int i = 0;
+            if ((sbyte)seq[0] == VERSION) i = 2;
+            while (i + 1 < seq.Length && totalMs < maxMs)
+            {
+                sbyte cmd = (sbyte)seq[i++];
+                sbyte val = (sbyte)seq[i++];
+                if (cmd == TEMPO)
+                {
+                    if (val >= 5 && val <= 127) tempo = val;
+                }
+                else if (cmd == RESOLUTION)
+                {
+                    if (val >= 1 && val <= 127) resolution = val;
+                }
+                else if (cmd == SET_VOLUME)
+                {
+                    volume = Math.Max(0, Math.Min(100, (int)val));
+                }
+                else if (cmd == BLOCK_START)
+                {
+                    blocks[val] = i;
+                    while (i + 1 < seq.Length)
+                    {
+                        sbyte bc = (sbyte)seq[i];
+                        sbyte bv = (sbyte)seq[i + 1];
+                        i += 2;
+                        if (bc == BLOCK_END && bv == val) break;
+                    }
+                }
+                else if (cmd == BLOCK_END)
+                {
+                    // End of played block when reached inline.
+                }
+                else if (cmd == PLAY_BLOCK)
+                {
+                    int bStart;
+                    if (blocks.TryGetValue(val, out bStart))
+                    {
+                        EmitRange(seq, bStart, val, ref tempo, ref resolution, ref volume, events, ref totalMs, maxMs);
+                    }
+                }
+                else if (cmd == REPEAT && i + 1 < seq.Length)
+                {
+                    int count = Math.Max(1, Math.Min(64, (int)val));
+                    sbyte rNote = (sbyte)seq[i++];
+                    int rDur = Math.Max(1, (int)(sbyte)seq[i++]);
+                    int ms = Math.Max(1, (60000 * rDur) / (Math.Max(1, tempo) * Math.Max(1, resolution)));
+                    for (int r = 0; r < count && totalMs < maxMs; r++)
+                    {
+                        events.Add(new[] { (int)rNote, ms, volume });
+                        totalMs += ms;
+                    }
+                }
+                else if (cmd >= SILENCE)
+                {
+                    int dur = Math.Max(1, (int)val);
+                    int ms = Math.Max(1, (60000 * dur) / (Math.Max(1, tempo) * Math.Max(1, resolution)));
+                    events.Add(new[] { (int)cmd, ms, volume });
+                    totalMs += ms;
+                }
+            }
+
+            if (events.Count == 0) return null;
+            int totalSamples = 0;
+            for (int e = 0; e < events.Count; e++)
+                totalSamples += Math.Max(1, (int)((long)ToneSynth.SampleRate * events[e][1] / 1000L));
+
+            short[] pcm = new short[totalSamples];
+            int pos = 0;
+            for (int e = 0; e < events.Count; e++)
+            {
+                int note = events[e][0];
+                int ms = events[e][1];
+                int vol = events[e][2];
+                int len = Math.Max(1, (int)((long)ToneSynth.SampleRate * ms / 1000L));
+                if (note >= 0 && vol > 0)
+                {
+                    double freq = 440.0 * Math.Pow(2.0, (note - 69) / 12.0);
+                    double amp = vol / 100.0 * 0.45;
+                    double step = 2.0 * Math.PI * freq / ToneSynth.SampleRate;
+                    int fade = Math.Min(len / 4, ToneSynth.SampleRate / 200);
+                    for (int s = 0; s < len; s++)
+                    {
+                        double env = 1.0;
+                        if (fade > 0)
+                        {
+                            if (s < fade) env = (double)s / fade;
+                            else if (s > len - fade) env = (double)(len - s) / fade;
+                        }
+                        double sample = Math.Sin(s * step) * 0.8 + Math.Sin(s * step * 2.0) * 0.2;
+                        int v = (int)(sample * amp * env * 32767.0);
+                        pcm[pos + s] = (short)Math.Max(-32768, Math.Min(32767, v));
+                    }
+                }
+                pos += len;
+            }
+            return ToneSynth.WrapPcm16MonoWav(pcm, ToneSynth.SampleRate);
+        }
+
+        private static void EmitRange(byte[] seq, int start, int blockId, ref int tempo, ref int resolution, ref int volume, List<int[]> events, ref int totalMs, int maxMs)
+        {
+            int i = start;
+            while (i + 1 < seq.Length && totalMs < maxMs)
+            {
+                sbyte cmd = (sbyte)seq[i++];
+                sbyte val = (sbyte)seq[i++];
+                if (cmd == BLOCK_END && val == blockId) break;
+                if (cmd == TEMPO && val >= 5) tempo = val;
+                else if (cmd == RESOLUTION && val >= 1) resolution = val;
+                else if (cmd == SET_VOLUME) volume = Math.Max(0, Math.Min(100, (int)val));
+                else if (cmd == REPEAT && i + 1 < seq.Length)
+                {
+                    int count = Math.Max(1, Math.Min(64, (int)val));
+                    sbyte rNote = (sbyte)seq[i++];
+                    int rDur = Math.Max(1, (int)(sbyte)seq[i++]);
+                    int ms = Math.Max(1, (60000 * rDur) / (Math.Max(1, tempo) * Math.Max(1, resolution)));
+                    for (int r = 0; r < count && totalMs < maxMs; r++)
+                    {
+                        events.Add(new[] { (int)rNote, ms, volume });
+                        totalMs += ms;
+                    }
+                }
+                else if (cmd >= SILENCE)
+                {
+                    int dur = Math.Max(1, (int)val);
+                    int ms = Math.Max(1, (60000 * dur) / (Math.Max(1, tempo) * Math.Max(1, resolution)));
+                    events.Add(new[] { (int)cmd, ms, volume });
+                    totalMs += ms;
+                }
+            }
         }
     }
 

@@ -106,6 +106,17 @@ namespace LumiaApp
                 playBytes = existingSlot.PreparedBytes;
                 mime = existingSlot.PreparedMime;
             }
+            else if (playBytes != null && ToneSeqSynth.IsToneSequence(playBytes, mime))
+            {
+                byte[] wav = ToneSeqSynth.ConvertToWav(playBytes);
+                if (wav == null)
+                {
+                    Vm.Log("[Media] Could not decode tone sequence.");
+                    return;
+                }
+                playBytes = wav;
+                mime = "audio/wav";
+            }
             else if (playBytes != null && MidiSynth.IsMidi(playBytes, mime))
             {
                 byte[] wav = MidiSynth.ConvertToWav(playBytes);
@@ -296,15 +307,27 @@ namespace LumiaApp
                 if (data[0] == 'M' && data[1] == 'T' && data[2] == 'h' && data[3] == 'd')
                     return "audio/midi";
                 if ((data[0] == 'I' && data[1] == 'D' && data[2] == '3') ||
-                    (data[0] == 0xFF && (data[1] & 0xE0) == 0xE0))
+                    (data[0] == 0xFF && (data[1] & 0xE0) == 0xE0 && (data[1] & 0x06) != 0))
                     return "audio/mpeg";
+                if ((data[0] == 'A' && data[1] == 'D' && data[2] == 'I' && data[3] == 'F') ||
+                    (data[0] == 0xFF && (data[1] & 0xF6) == 0xF0))
+                    return "audio/aac";
+                if (data[0] == 'O' && data[1] == 'g' && data[2] == 'g' && data[3] == 'S')
+                    return "audio/ogg";
+                if (data.Length >= 8 && data[4] == 'f' && data[5] == 't' && data[6] == 'y' && data[7] == 'p')
+                    return "audio/mp4";
                 if (data[0] == '#' && data[1] == '!' && data[2] == 'A' && data[3] == 'M')
                     return "audio/amr";
             }
             if (!string.IsNullOrEmpty(contentType))
             {
-                if (contentType.Equals("audio/x-wav", StringComparison.OrdinalIgnoreCase))
+                if (contentType.Equals("audio/x-wav", StringComparison.OrdinalIgnoreCase) ||
+                    contentType.Equals("audio/wave", StringComparison.OrdinalIgnoreCase))
                     return "audio/wav";
+                if (contentType.Equals("audio/mp3", StringComparison.OrdinalIgnoreCase))
+                    return "audio/mpeg";
+                if (contentType.Equals("audio/x-aac", StringComparison.OrdinalIgnoreCase))
+                    return "audio/aac";
                 return contentType;
             }
             if (!string.IsNullOrEmpty(locator))
@@ -312,6 +335,9 @@ namespace LumiaApp
                 string lower = locator.ToLowerInvariant();
                 if (lower.EndsWith(".wav")) return "audio/wav";
                 if (lower.EndsWith(".mp3")) return "audio/mpeg";
+                if (lower.EndsWith(".aac")) return "audio/aac";
+                if (lower.EndsWith(".m4a") || lower.EndsWith(".mp4")) return "audio/mp4";
+                if (lower.EndsWith(".ogg")) return "audio/ogg";
                 if (lower.EndsWith(".mid") || lower.EndsWith(".midi")) return "audio/midi";
                 if (lower.EndsWith(".amr")) return "audio/amr";
             }

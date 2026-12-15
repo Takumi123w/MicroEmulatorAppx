@@ -36,6 +36,24 @@ namespace MicroEmu.Media
         bool Muted { get; set; }
     }
 
+    public interface IToneControl : IControl
+    {
+        byte[] Sequence { get; }
+        void SetSequence(byte[] sequence);
+    }
+
+    public sealed class DefaultToneControl : IToneControl
+    {
+        public byte[] Sequence { get; private set; }
+        internal Action<byte[]> OnChanged;
+
+        public void SetSequence(byte[] sequence)
+        {
+            Sequence = sequence != null ? (byte[])sequence.Clone() : null;
+            if (OnChanged != null) OnChanged(Sequence);
+        }
+    }
+
     public sealed class DefaultVolumeControl : IVolumeControl
     {
         private int _level;
@@ -89,6 +107,7 @@ namespace MicroEmu.Media
         private readonly string _locator;
         private readonly string _contentType;
         private readonly DefaultVolumeControl _volume = new DefaultVolumeControl();
+        private readonly DefaultToneControl _toneControl = new DefaultToneControl();
         private byte[] _cachedData;
 
         public int State { get; private set; }
@@ -108,24 +127,44 @@ namespace MicroEmu.Media
                 if (ps != null && State != CLOSED)
                     ps.UpdatePlayerVolume(this, _volume.Level, _volume.Muted);
             };
+            _toneControl.OnChanged = seq =>
+            {
+                _cachedData = seq;
+            };
         }
 
         public string ContentType { get { return _contentType; } }
 
         private byte[] EnsureStreamData()
         {
+            if (_toneControl.Sequence != null) return _toneControl.Sequence;
             if (_cachedData != null) return _cachedData;
-            if (_stream == null || _stream == Stream.Null) return null;
-            try
+            if (_stream != null && _stream != Stream.Null)
             {
-                if (_stream.CanSeek) _stream.Position = 0;
-                var ms = new MemoryStream();
-                _stream.CopyTo(ms);
-                _cachedData = ms.ToArray();
+                try
+                {
+                    if (_stream.CanSeek) _stream.Position = 0;
+                    var ms = new MemoryStream();
+                    _stream.CopyTo(ms);
+                    _cachedData = ms.ToArray();
+                }
+                catch
+                {
+                    _cachedData = null;
+                }
+                return _cachedData;
             }
-            catch
+            if (!string.IsNullOrEmpty(_locator) && MicroEmu.Lcdui.Image.ResourceLoader != null)
             {
-                _cachedData = null;
+                string resPath = _locator;
+                if (resPath.StartsWith("resource://", StringComparison.OrdinalIgnoreCase))
+                    resPath = resPath.Substring("resource://".Length);
+                if (resPath.StartsWith("/", StringComparison.Ordinal) ||
+                    resPath.IndexOf("://", StringComparison.Ordinal) < 0)
+                {
+                    try { _cachedData = MicroEmu.Lcdui.Image.ResourceLoader(resPath); }
+                    catch { _cachedData = null; }
+                }
             }
             return _cachedData;
         }
@@ -211,8 +250,104 @@ namespace MicroEmu.Media
             if (string.IsNullOrEmpty(controlType)) return null;
             if (controlType.IndexOf("VolumeControl", StringComparison.OrdinalIgnoreCase) >= 0)
                 return _volume;
+            if (controlType.IndexOf("ToneControl", StringComparison.OrdinalIgnoreCase) >= 0)
+                return _toneControl;
             return null;
         }
+
+        public IControl[] GetControls()
+        {
+            return new IControl[] { _volume, _toneControl };
+        }
+    }
+
+    // Minimal com.nokia.mid.sound.Sound implementation backed by ToneSynth / IPlayerMediaSink.
+    public sealed class NokiaSound
+    {
+        public const int SOUND_PLAYING = 0;
+        public const int SOUND_STOPPED = 1;
+        public const int SOUND_UNINITIALIZED = 3;
+        public const int FORMAT_TONE = 1;
+        public const int FORMAT_WAV = 5;
+
+        private Player _player;
+        private int _gain = 255;
+        private int _state = SOUND_UNINITIALIZED;
+
+        public NokiaSound(byte[] data, int type) { Init(data, type); }
+        public NokiaSound(int freq, long duration) { Init(freq, duration); }
+
+        public void Init(byte[] data, int type)
+        {
+            Release();
+            if (data == null || data.Length == 0) return;
+            string mime = type == FORMAT_WAV ? "audio/wav" : "audio/x-tone-seq";
+            _player = Manager.CreatePlayer(new MemoryStream(data, false), mime);
+            _state = SOUND_STOPPED;
+            ApplyGain();
+        }
+
+        public void Init(int freq, long duration)
+        {
+            Release();
+            byte[] wav = ToneSynth.BuildFreqWav(freq, (int)Math.Max(1, Math.Min(duration, 10000L)), GainToPercent(_gain));
+            if (wav == null) return;
+            _player = Manager.CreatePlayer(new MemoryStream(wav, false), "audio/wav");
+            _state = SOUND_STOPPED;
+            ApplyGain();
+        }
+
+        public void Play(int loop)
+        {
+            if (_player == null) return;
+            _player.SetLoopCount(loop == 0 ? -1 : Math.Max(1, loop));
+            ApplyGain();
+            _player.Start();
+            _state = SOUND_PLAYING;
+        }
+
+        public void Stop()
+        {
+            if (_player != null) _player.Stop();
+            if (_state == SOUND_PLAYING) _state = SOUND_STOPPED;
+        }
+
+        public void Resume()
+        {
+            if (_player != null && _state == SOUND_STOPPED)
+            {
+                _player.Start();
+                _state = SOUND_PLAYING;
+            }
+        }
+
+        public void Release()
+        {
+            if (_player != null)
+            {
+                try { _player.Close(); } catch { }
+                _player = null;
+            }
+            _state = SOUND_UNINITIALIZED;
+        }
+
+        public void SetGain(int gain)
+        {
+            _gain = Math.Max(0, Math.Min(255, gain));
+            ApplyGain();
+        }
+
+        public int GetGain() { return _gain; }
+        public int GetState() { return _state; }
+
+        private void ApplyGain()
+        {
+            if (_player == null) return;
+            var vc = _player.GetControl("VolumeControl") as IVolumeControl;
+            if (vc != null) vc.Level = GainToPercent(_gain);
+        }
+
+        private static int GainToPercent(int gain) { return (int)Math.Round(gain * 100.0 / 255.0); }
     }
 
     public static class MediaManager
