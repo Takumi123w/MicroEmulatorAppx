@@ -153,6 +153,19 @@ namespace MicroEmu.Lcdui
             return copy;
         }
 
+        public static Image CreateImage(Image src, int x, int y, int width, int height, int transform)
+        {
+            if (src == null) throw new ArgumentNullException("src");
+            if (width <= 0 || height <= 0 || x < 0 || y < 0 || x + width > src.Width || y + height > src.Height)
+                throw new ArgumentOutOfRangeException("region");
+            bool swap = (transform & 4) != 0;
+            int dw = swap ? height : width;
+            int dh = swap ? width : height;
+            var tmp = new Image(dw, dh, new int[dw * dh], true);
+            tmp.GetGraphics().DrawRegion(src, x, y, width, height, transform, 0, 0, Graphics.TOP | Graphics.LEFT);
+            return new Image(dw, dh, tmp.Pixels, false);
+        }
+
         public Graphics GetGraphics()
         {
             if (!IsMutable) throw new InvalidOperationException("image is immutable");

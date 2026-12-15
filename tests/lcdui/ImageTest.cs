@@ -72,6 +72,9 @@ class IT
         C(copy.IsMutable && copy.Pixels[0] == unchecked((int)0xFF123456), "createImage(Image) is an independent mutable copy");
         C(m.Pixels[0] == White, "original changed after the copy");
 
+        var sub = Image.CreateImage(img, 0, 0, 2, 2, 5);
+        C(!sub.IsMutable && sub.Width == 2 && sub.Height == 2 && sub.Pixels[1] == Red, "createImage(Image, region, TRANS_ROT90) works");
+
         Console.WriteLine(fails == 0 ? "ALL PASS" : fails + " FAILED");
     }
 }

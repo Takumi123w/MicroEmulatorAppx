@@ -341,6 +341,17 @@ namespace MicroEmu.Interp
                         return MicroEmu.Lcdui.Image.CreateImage((int)args[0], (int)args[1]);
                     case "(Ljavax/microedition/lcdui/Image;)Ljavax/microedition/lcdui/Image;":
                         return MicroEmu.Lcdui.Image.CreateImage((MicroEmu.Lcdui.Image)args[0]);
+                    case "(Ljavax/microedition/lcdui/Image;IIIII)Ljavax/microedition/lcdui/Image;":
+                        return MicroEmu.Lcdui.Image.CreateImage((MicroEmu.Lcdui.Image)args[0],
+                            (int)args[1], (int)args[2], (int)args[3], (int)args[4], (int)args[5]);
+                    case "(Ljava/io/InputStream;)Ljavax/microedition/lcdui/Image;":
+                    {
+                        if (args[0] == null) throw new NullReferenceException("Image.createImage(InputStream)");
+                        byte[] data = Libraries.ReadInputStream(args[0]);
+                        if (data == null || data.Length == 0)
+                            throw new System.IO.IOException("Image.createImage: empty or unreadable stream");
+                        return MicroEmu.Lcdui.Image.CreateImage(data);
+                    }
                 }
             }
             if (owner == "javax/microedition/lcdui/Image" && name == "createRGBImage"

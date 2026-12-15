@@ -877,6 +877,45 @@ namespace MicroEmu.Interp
             }
         }
 
+        internal static byte[] ReadInputStream(object input)
+        {
+            if (input == null || input == System.IO.Stream.Null) return null;
+            var s = input as System.IO.Stream;
+            if (s != null)
+            {
+                try
+                {
+                    var ms = new System.IO.MemoryStream();
+                    s.CopyTo(ms);
+                    return ms.ToArray();
+                }
+                catch { return null; }
+            }
+
+            var jo = input as JObject;
+            var vm = Vm.Current;
+            if (jo == null || vm == null) return null;
+            try
+            {
+                var ms = new System.IO.MemoryStream();
+                byte[] buf = new byte[4096];
+                while (ms.Length < 64L * 1024 * 1024)
+                {
+                    object[] args = { buf, 0, buf.Length };
+                    object r = vm.InvokeVirtualInternal(185, jo, "java/io/InputStream",
+                        "read", "([BII)I", args);
+                    int n = r is int ? (int)r : 0;
+                    if (n <= 0) break;
+                    ms.Write(buf, 0, n);
+                }
+                return ms.ToArray();
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+
         // Gameloft-style MIDlets often hand Manager.createPlayer() an interpreted
         // java.io.InputStream subclass (decrypting/buffered wrapper), not a host
         // Stream. Read either kind eagerly so the player has real bytes to decode.
