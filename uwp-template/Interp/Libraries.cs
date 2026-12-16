@@ -460,7 +460,7 @@ namespace MicroEmu.Interp
                     if (name == "currentThread" && desc == "()Ljava/lang/Thread;") { result = JThread.Current(); return true; }
                     if (name == "sleep" && desc == "(J)V") { JThread.Sleep(J(a[0])); return true; }
                     if (name == "sleep" && desc == "(JI)V") { JThread.Sleep(J(a[0]) + (I(a[1]) > 0 ? 1 : 0)); return true; }
-                    if (name == "yield" && desc == "()V") { System.Threading.Tasks.Task.Delay(0).Wait(); return true; }
+                    if (name == "yield" && desc == "()V") { Vm.YieldThread(); return true; }
                     if (name == "interrupted" && desc == "()Z") { result = Bool(JThread.ClearInterrupted()); return true; }
                     if (name == "activeCount" && desc == "()I") { result = 1; return true; }
                     return false;

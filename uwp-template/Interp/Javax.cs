@@ -88,7 +88,9 @@ namespace MicroEmu.Interp
             try
             {
                 object unused;
-                return _vm.TryInvokeVirtualInternal(4, 182, _self, "javax/microedition/lcdui/Canvas",
+                // Wait long enough for a busy game loop to hand over the interpreter lock;
+                // a 4 ms window made the UI frequently miss paint and skip the frame.
+                return _vm.TryInvokeVirtualInternal(12, 182, _self, "javax/microedition/lcdui/Canvas",
                     "paint", "(Ljavax/microedition/lcdui/Graphics;)V", new object[] { new JGraphics(g) }, out unused);
             }
             finally
