@@ -245,21 +245,30 @@ namespace MicroEmu.Interp
 
         // Converts the arguments of a call to the primitive types in its descriptor. Host bridges
         // cast their arguments directly, so they must never see a JObject where Java declared int.
-        internal static void NormalizeArgs(string desc, object[] args)
+        // Descriptor parsing used to run on every bridge call (Graphics.setClip,
+        // drawRegion, ...). Cache the parsed argument kinds per descriptor and use a
+        // one-entry memo for the interned constant-pool string at the call site.
+        private const int ArgRef = 0, ArgInt = 1, ArgLong = 2, ArgFloat = 3, ArgDouble = 4;
+        private static readonly int[] NoArgs2 = new int[0];
+        private static readonly Dictionary<string, int[]> ArgKindCache = new Dictionary<string, int[]>();
+        private static string _lastNormDesc;
+        private static int[] _lastNormKinds;
+
+        private static int[] ParseArgKinds(string desc)
         {
-            if (desc == null || args == null) return;
             int end = desc.IndexOf(')');
-            if (end < 0) return;
-            int arg = 0;
-            for (int p = 1; p < end && arg < args.Length; )
+            if (end < 0) return NoArgs2;
+            var kinds = new System.Collections.Generic.List<int>(8);
+            int p = 1;
+            while (p < end)
             {
                 char c = desc[p];
                 if (c == 'L')
                 {
                     int semi = desc.IndexOf(';', p);
-                    if (semi < 0) return;
+                    if (semi < 0) break;
                     p = semi + 1;
-                    arg++;
+                    kinds.Add(ArgRef);
                     continue;
                 }
                 if (c == '[')
@@ -268,26 +277,55 @@ namespace MicroEmu.Interp
                     if (p < end && desc[p] == 'L')
                     {
                         int semi = desc.IndexOf(';', p);
-                        if (semi < 0) return;
+                        if (semi < 0) break;
                         p = semi + 1;
                     }
                     else p++;
-                    arg++;
+                    kinds.Add(ArgRef);
                     continue;
                 }
                 p++;
                 switch (c)
                 {
-                    case 'I': case 'B': case 'S': case 'C': case 'Z':
-                        args[arg] = AsInt(args[arg]); break;
-                    case 'J':
-                        args[arg] = AsLong(args[arg]); break;
-                    case 'F':
-                        args[arg] = AsFloat(args[arg]); break;
-                    case 'D':
-                        args[arg] = AsDouble(args[arg]); break;
+                    case 'I': case 'B': case 'S': case 'C': case 'Z': kinds.Add(ArgInt); break;
+                    case 'J': kinds.Add(ArgLong); break;
+                    case 'F': kinds.Add(ArgFloat); break;
+                    case 'D': kinds.Add(ArgDouble); break;
+                    default: kinds.Add(ArgRef); break;
                 }
-                arg++;
+            }
+            return kinds.Count == 0 ? NoArgs2 : kinds.ToArray();
+        }
+
+        internal static void NormalizeArgs(string desc, object[] args)
+        {
+            if (desc == null || args == null) return;
+            int[] kinds;
+            if (ReferenceEquals(desc, _lastNormDesc) && _lastNormKinds != null)
+                kinds = _lastNormKinds;
+            else
+            {
+                lock (ArgKindCache)
+                {
+                    if (!ArgKindCache.TryGetValue(desc, out kinds))
+                    {
+                        kinds = ParseArgKinds(desc);
+                        ArgKindCache[desc] = kinds;
+                    }
+                }
+                _lastNormDesc = desc;
+                _lastNormKinds = kinds;
+            }
+            int n = kinds.Length < args.Length ? kinds.Length : args.Length;
+            for (int i = 0; i < n; i++)
+            {
+                switch (kinds[i])
+                {
+                    case ArgInt: args[i] = AsInt(args[i]); break;
+                    case ArgLong: args[i] = AsLong(args[i]); break;
+                    case ArgFloat: args[i] = AsFloat(args[i]); break;
+                    case ArgDouble: args[i] = AsDouble(args[i]); break;
+                }
             }
         }
 

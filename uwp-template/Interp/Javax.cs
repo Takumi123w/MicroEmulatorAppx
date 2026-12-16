@@ -536,6 +536,23 @@ namespace MicroEmu.Interp
             var image = host as MicroEmu.Lcdui.Image;
             if (image != null)
             {
+                switch (HostSig.Resolve(HostSig.Image, name, desc))
+                {
+                    case (int)HostOp.Img_GetWidth: return image.Width;
+                    case (int)HostOp.Img_GetHeight: return image.Height;
+                    case (int)HostOp.Img_IsMutable: return image.IsMutable ? 1 : 0;
+                    case (int)HostOp.Img_GetGraphics: return new JGraphics(image.GetGraphics());
+                    case (int)HostOp.Img_GetRGB:
+                    {
+                        int[] rgb = (int[])a[0];
+                        int offset = (int)a[1], scan = (int)a[2];
+                        int x = (int)a[3], y = (int)a[4], w = (int)a[5], h = (int)a[6];
+                        for (int row = 0; row < h; row++)
+                            for (int col = 0; col < w; col++)
+                                rgb[offset + row * scan + col] = image.Pixels[(y + row) * image.Width + (x + col)];
+                        return null;
+                    }
+                }
                 switch (name + desc)
                 {
                     case "getWidth()I": return image.Width;
@@ -617,6 +634,15 @@ namespace MicroEmu.Interp
         // javax.microedition.lcdui.Font: metrics a game uses for layout and text positioning.
         private static object FontCall(Font f, string name, string desc, object[] a)
         {
+            switch (HostSig.Resolve(HostSig.Font, name, desc))
+            {
+                case (int)HostOp.F_GetHeight: return f.Height;
+                case (int)HostOp.F_GetBaseline: return f.BaselinePosition;
+                case (int)HostOp.F_CharWidth: return f.CharWidth((char)(int)a[0]);
+                case (int)HostOp.F_CharsWidth: return f.CharsWidth((char[])a[0], (int)a[1], (int)a[2]);
+                case (int)HostOp.F_StringWidth: return f.StringWidth((string)a[0]);
+                case (int)HostOp.F_SubstringWidth: return f.SubstringWidth((string)a[0], (int)a[1], (int)a[2]);
+            }
             switch (name + desc)
             {
                 case "getHeight()I": return f.Height;
@@ -638,6 +664,54 @@ namespace MicroEmu.Interp
 
         private static object GraphicsCall(Graphics g, string name, string desc, object[] a)
         {
+            // Fast path: integer opcode resolved once per call site, no string built
+            // or hashed on the per-pixel/per-sprite hot path. The old string switch
+            // below stays as a fallback for any signature not in the table.
+            switch (HostSig.Resolve(HostSig.Graphics, name, desc))
+            {
+                case (int)HostOp.G_SetColor_I: g.SetColor((int)a[0]); return null;
+                case (int)HostOp.G_SetColor_III: g.SetColor((int)a[0], (int)a[1], (int)a[2]); return null;
+                case (int)HostOp.G_SetGrayScale: g.SetGrayScale((int)a[0]); return null;
+                case (int)HostOp.G_GetColor: return g.Color;
+                case (int)HostOp.G_GetDisplayColor: return (int)a[0] & 0x00FFFFFF;
+                case (int)HostOp.G_GetRed: return g.RedComponent;
+                case (int)HostOp.G_GetGreen: return g.GreenComponent;
+                case (int)HostOp.G_GetBlue: return g.BlueComponent;
+                case (int)HostOp.G_GetGrayScale: return g.GrayScale;
+                case (int)HostOp.G_SetStrokeStyle: g.SetStrokeStyle((int)a[0]); return null;
+                case (int)HostOp.G_GetStrokeStyle: return g.StrokeStyle;
+                case (int)HostOp.G_FillRect: g.FillRect((int)a[0], (int)a[1], (int)a[2], (int)a[3]); return null;
+                case (int)HostOp.G_DrawRect: g.DrawRect((int)a[0], (int)a[1], (int)a[2], (int)a[3]); return null;
+                case (int)HostOp.G_DrawLine: g.DrawLine((int)a[0], (int)a[1], (int)a[2], (int)a[3]); return null;
+                case (int)HostOp.G_DrawRoundRect: g.DrawRoundRect((int)a[0], (int)a[1], (int)a[2], (int)a[3], (int)a[4], (int)a[5]); return null;
+                case (int)HostOp.G_FillRoundRect: g.FillRoundRect((int)a[0], (int)a[1], (int)a[2], (int)a[3], (int)a[4], (int)a[5]); return null;
+                case (int)HostOp.G_DrawArc: g.DrawArc((int)a[0], (int)a[1], (int)a[2], (int)a[3], (int)a[4], (int)a[5]); return null;
+                case (int)HostOp.G_FillArc: g.FillArc((int)a[0], (int)a[1], (int)a[2], (int)a[3], (int)a[4], (int)a[5]); return null;
+                case (int)HostOp.G_FillTriangle: g.FillTriangle((int)a[0], (int)a[1], (int)a[2], (int)a[3], (int)a[4], (int)a[5]); return null;
+                case (int)HostOp.G_DrawString: g.DrawString((string)a[0], (int)a[1], (int)a[2], (int)a[3]); return null;
+                case (int)HostOp.G_DrawSubstring: g.DrawSubstring((string)a[0], (int)a[1], (int)a[2], (int)a[3], (int)a[4], (int)a[5]); return null;
+                case (int)HostOp.G_DrawChar: g.DrawChar((char)(int)a[0], (int)a[1], (int)a[2], (int)a[3]); return null;
+                case (int)HostOp.G_DrawChars: g.DrawChars((char[])a[0], (int)a[1], (int)a[2], (int)a[3], (int)a[4], (int)a[5]); return null;
+                case (int)HostOp.G_Translate: g.Translate((int)a[0], (int)a[1]); return null;
+                case (int)HostOp.G_GetTranslateX: return g.TranslateX;
+                case (int)HostOp.G_GetTranslateY: return g.TranslateY;
+                case (int)HostOp.G_SetClip: g.SetClip((int)a[0], (int)a[1], (int)a[2], (int)a[3]); return null;
+                case (int)HostOp.G_ClipRect: g.ClipRect((int)a[0], (int)a[1], (int)a[2], (int)a[3]); return null;
+                case (int)HostOp.G_GetClipX: return g.ClipX;
+                case (int)HostOp.G_GetClipY: return g.ClipY;
+                case (int)HostOp.G_GetClipWidth: return g.ClipWidth;
+                case (int)HostOp.G_GetClipHeight: return g.ClipHeight;
+                case (int)HostOp.G_GetFont: return g.GetFont();
+                case (int)HostOp.G_SetFont: g.SetFont((Font)a[0]); return null;
+                case (int)HostOp.G_DrawImage:
+                    g.DrawImage((MicroEmu.Lcdui.Image)a[0], (int)a[1], (int)a[2], (int)a[3]); return null;
+                case (int)HostOp.G_DrawRegion:
+                    g.DrawRegion((MicroEmu.Lcdui.Image)a[0], (int)a[1], (int)a[2], (int)a[3], (int)a[4],
+                                 (int)a[5], (int)a[6], (int)a[7], (int)a[8]); return null;
+                case (int)HostOp.G_DrawRGB:
+                    g.DrawRGB((int[])a[0], (int)a[1], (int)a[2], (int)a[3], (int)a[4], (int)a[5], (int)a[6], (int)a[7] != 0);
+                    return null;
+            }
             switch (name + desc)
             {
                 case "setColor(I)V": g.SetColor((int)a[0]); return null;

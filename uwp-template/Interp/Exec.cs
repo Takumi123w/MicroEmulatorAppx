@@ -62,8 +62,13 @@ namespace MicroEmu.Interp
             public bool ReturnsVoid;
             public JMethod CachedStatic;
             public bool StaticChecked;
-            public JClass LastCls;
-            public JMethod LastMethod;
+            // Polymorphic inline cache: a virtual call site in a game is often hit by
+            // several receiver classes (player, several enemy types, ...). One entry
+            // meant a method lookup on every switch; four cover the common cases.
+            public readonly JClass[] PolyCls = new JClass[4];
+            public readonly JMethod[] PolyMethod = new JMethod[4];
+            public int PolyCount;
+            public int PolyNext;
             public JMethod CachedSpecial;
             public bool SpecialChecked;
         }
@@ -499,17 +504,32 @@ namespace MicroEmu.Interp
                                             else
                                             {
                                                 var jo = recv as JObject;
-                                                if (jo != null && ReferenceEquals(jo.Cls, mr.LastCls) && mr.LastMethod != null)
+                                                JMethod cached = null;
+                                                if (jo != null)
                                                 {
-                                                    res = vm.InvokeMethodFast(mr.LastMethod, jo, args);
+                                                    for (int k = 0; k < mr.PolyCount; k++)
+                                                    {
+                                                        if (ReferenceEquals(mr.PolyCls[k], jo.Cls))
+                                                        {
+                                                            cached = mr.PolyMethod[k];
+                                                            break;
+                                                        }
+                                                    }
+                                                }
+                                                if (cached != null)
+                                                {
+                                                    res = vm.InvokeMethodFast(cached, jo, args);
                                                 }
                                                 else
                                                 {
                                                     res = vm.InvokeVirtualInternal(op, recv, mr.Owner, mr.Name, mr.Desc, args);
                                                     if (jo != null && mr.Name != "getClass" && !Monitors.IsMonitorCall(mr.Name, mr.Desc))
                                                     {
-                                                        mr.LastCls = jo.Cls;
-                                                        mr.LastMethod = vm.FindMethod(jo.Cls, mr.Name, mr.Desc);
+                                                        int slot;
+                                                        if (mr.PolyCount < 4) slot = mr.PolyCount++;
+                                                        else { slot = mr.PolyNext; mr.PolyNext = (mr.PolyNext + 1) & 3; }
+                                                        mr.PolyCls[slot] = jo.Cls;
+                                                        mr.PolyMethod[slot] = vm.FindMethod(jo.Cls, mr.Name, mr.Desc);
                                                     }
                                                 }
                                             }
