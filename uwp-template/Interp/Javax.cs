@@ -389,7 +389,7 @@ namespace MicroEmu.Interp
         {
             return o is JGraphics || o is JDirectGraphics || o is JDisplay || o is InterpCanvas || o is MidletState
                    || o is MicroEmu.Lcdui.Image || o is MicroEmu.Lcdui.Displayable
-                   || o is MicroEmu.Lcdui.Item || o is MicroEmu.Lcdui.Command
+                   || o is MicroEmu.Lcdui.Item || o is MicroEmu.Lcdui.Command || o is MicroEmu.Lcdui.Ticker
                    || o is MicroEmu.Lcdui.Font || o is Layer || o is LayerManager;
         }
 
@@ -574,6 +574,10 @@ namespace MicroEmu.Interp
                     if (desc == "(Ljava/lang/String;I)V")
                         return new DateField((string)a[0], (int)a[1]);
                     break;
+                case "javax/microedition/lcdui/Ticker":
+                    if (desc == "(Ljava/lang/String;)V")
+                        return new Ticker((string)a[0]);
+                    break;
                 case "javax/microedition/lcdui/Alert":
                     if (desc == "(Ljava/lang/String;)V")
                         return new Alert((string)a[0]);
@@ -667,6 +671,9 @@ namespace MicroEmu.Interp
 
             var cmd = host as Command;
             if (cmd != null) return CommandCall(cmd, name, desc);
+
+            var ticker = host as Ticker;
+            if (ticker != null) return TickerCall(ticker, name, desc, a);
 
             var si = host as StringItem;
             if (si != null) return StringItemCall(vm, si, name, desc, a);
@@ -1431,6 +1438,16 @@ namespace MicroEmu.Interp
             if (baseResult != null || name == "setTitle" || name == "addCommand" || name == "removeCommand" || name == "setCommandListener" || name == "setTicker")
                 return baseResult;
             throw new MissingMethodException("Alert." + name + desc + " is not supported yet");
+        }
+
+        private static object TickerCall(Ticker ticker, string name, string desc, object[] a)
+        {
+            switch (name + desc)
+            {
+                case "getString()Ljava/lang/String;": return ticker.GetString();
+                case "setString(Ljava/lang/String;)V": ticker.SetString((string)a[0]); return null;
+            }
+            throw new MissingMethodException("Ticker." + name + desc + " is not supported yet");
         }
 
         private static bool[] ToBoolArray(object raw)
