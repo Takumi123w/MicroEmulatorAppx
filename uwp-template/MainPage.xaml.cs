@@ -59,6 +59,7 @@ namespace LumiaApp
 
         private RecentJarEntry _settingsEntry;
         private string _pendingTileJar;
+        private StorageFile _pendingFile;
         private bool _screenPointerDown;
         private int _lastPointerX;
         private int _lastPointerY;
@@ -231,6 +232,40 @@ namespace LumiaApp
             }
         }
 
+        public void HandleActivationArgument(string arg)
+        {
+            if (string.IsNullOrEmpty(arg) || !arg.StartsWith("recent:", StringComparison.Ordinal)) return;
+            string target = arg.Substring("recent:".Length);
+            if (_tickTimer == null)
+            {
+                _pendingTileJar = target;
+                return;
+            }
+            _pendingTileJar = null;
+            _screenPointerDown = false;
+            _logOverlayOpen = false;
+            if (LogOverlay != null) LogOverlay.Visibility = Visibility.Collapsed;
+            if (JarSettingsOverlay != null) JarSettingsOverlay.Visibility = Visibility.Collapsed;
+            LaunchRecentByName(target);
+        }
+
+        public void HandleActivatedFile(StorageFile file)
+        {
+            if (file == null) return;
+            if (_tickTimer == null)
+            {
+                _pendingFile = file;
+                return;
+            }
+            _pendingFile = null;
+            _pendingTileJar = null;
+            _screenPointerDown = false;
+            _logOverlayOpen = false;
+            if (LogOverlay != null) LogOverlay.Visibility = Visibility.Collapsed;
+            if (JarSettingsOverlay != null) JarSettingsOverlay.Visibility = Visibility.Collapsed;
+            LoadStorageFileAsync(file);
+        }
+
         private void MainPage_Loaded(object sender, RoutedEventArgs e)
         {
             _bitmap = new WriteableBitmap(MicroEmu.Lcdui.Displayable.ScreenWidth, MicroEmu.Lcdui.Displayable.ScreenHeight);
@@ -256,7 +291,14 @@ namespace LumiaApp
             }
             catch { }
 
-            if (!string.IsNullOrEmpty(_pendingTileJar))
+            if (_pendingFile != null)
+            {
+                StorageFile file = _pendingFile;
+                _pendingFile = null;
+                _pendingTileJar = null;
+                LoadStorageFileAsync(file);
+            }
+            else if (!string.IsNullOrEmpty(_pendingTileJar))
             {
                 string target = _pendingTileJar;
                 _pendingTileJar = null;
@@ -372,6 +414,12 @@ namespace LumiaApp
             StorageFile file = await picker.PickSingleFileAsync();
             if (file == null) return;
 
+            LoadStorageFileAsync(file);
+        }
+
+        private async void LoadStorageFileAsync(StorageFile file)
+        {
+            if (file == null) return;
             try
             {
                 byte[] data;
