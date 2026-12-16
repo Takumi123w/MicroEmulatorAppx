@@ -500,6 +500,18 @@ namespace MicroEmu.Interp
         internal object InvokeMethodFast(JMethod m, object recv, object[] args)
         {
             NormalizeArgs(m.Desc, args);
+            // Interpreted call sites with a cached target come through here, not InvokeStaticInternal,
+            // so the level-placement diagnostics hook in at this point too.
+            string owner = m.Owner != null ? m.Owner.Name : null;
+            bool levelLoad = owner == "dp" && m.Name == "a" && m.Desc == "(Ljava/lang/String;)Z";
+            bool prevDiag = _diagLevel;
+            if (levelLoad)
+            {
+                _diagLevel = true;
+                Log("[Diag] level load start: " + (args.Length > 0 ? args[0] : null));
+            }
+            if (_diagLevel && owner == "cp" && m.Name == "a" && recv is JObject)
+                LogPlacement((JObject)recv, m.Desc, args);
             EnterGil();
             try
             {
@@ -509,7 +521,22 @@ namespace MicroEmu.Interp
             finally
             {
                 ExitGil();
+                if (levelLoad)
+                {
+                    Log("[Diag] level load end");
+                    _diagLevel = prevDiag;
+                }
             }
+        }
+
+        // One line per cp.a placement: the args, plus the bird and block counts before the call.
+        private static void LogPlacement(JObject cpo, string desc, object[] args)
+        {
+            object birds, blocks;
+            cpo.Fields.TryGetValue("cp.a:I", out birds);
+            cpo.Fields.TryGetValue("cp.b:I", out blocks);
+            Log("[Diag] cp.a" + desc + " args=" + string.Join(",", args) +
+                " birdCount=" + (birds ?? "?") + " blockCount=" + (blocks ?? "?"));
         }
 
         // ---------- invocation ----------
