@@ -168,8 +168,8 @@ namespace MicroEmu.Media
                 dcd.WriteByte(0x15); // streamType 5 (audio), upstream 0, reserved 1
                 WriteU24(dcd, 6144);
                 dcd.WriteU32(128000); dcd.WriteU32(128000);
+                dcd.WriteByte(0x05); WriteDescLen(dcd, asc.Length); dcd.Write(asc, 0, asc.Length);
                 es.WriteByte(0x04); WriteDescLen(es, (int)dcd.Length); es.Write(dcd.ToArray(), 0, (int)dcd.Length);
-                es.WriteByte(0x05); WriteDescLen(es, asc.Length); es.Write(asc, 0, asc.Length);
                 es.WriteByte(0x06); WriteDescLen(es, 1); es.WriteByte(0x02);
                 w.Write((byte)0x03); WriteDescLen(w, (int)es.Length); w.Write(es.ToArray(), 0, (int)es.Length);
             });
@@ -185,7 +185,7 @@ namespace MicroEmu.Media
             });
 
             var stsd = FullBox("stsd", w => { w.Write(1); w.Write(mp4a); });
-            var stts = FullBox("stts", w => { w.Write(1); w.Write((uint)totalSamples); w.Write(1024); });
+            var stts = FullBox("stts", w => { w.Write(1); w.Write(entryCount); w.Write(1024); });
             var stsc = FullBox("stsc", w => { w.Write(1); w.Write(1); w.Write(entryCount); w.Write(1); });
             var stsz = FullBox("stsz", w =>
             {

@@ -164,13 +164,47 @@ namespace MicroEmu.Interp
             { "javax/microedition/lcdui/Canvas.GAME_C", GameAction.GAME_C },
             { "javax/microedition/lcdui/Canvas.GAME_D", GameAction.GAME_D },
             { "javax/microedition/lcdui/Canvas.KEY_NUM0", GameAction.KEY_NUM0 },
+            { "javax/microedition/lcdui/Canvas.KEY_NUM1", GameAction.KEY_NUM1 },
+            { "javax/microedition/lcdui/Canvas.KEY_NUM2", GameAction.KEY_NUM2 },
+            { "javax/microedition/lcdui/Canvas.KEY_NUM3", GameAction.KEY_NUM3 },
+            { "javax/microedition/lcdui/Canvas.KEY_NUM4", GameAction.KEY_NUM4 },
             { "javax/microedition/lcdui/Canvas.KEY_NUM5", GameAction.KEY_NUM5 },
+            { "javax/microedition/lcdui/Canvas.KEY_NUM6", GameAction.KEY_NUM6 },
+            { "javax/microedition/lcdui/Canvas.KEY_NUM7", GameAction.KEY_NUM7 },
+            { "javax/microedition/lcdui/Canvas.KEY_NUM8", GameAction.KEY_NUM8 },
+            { "javax/microedition/lcdui/Canvas.KEY_NUM9", GameAction.KEY_NUM9 },
             { "javax/microedition/lcdui/Canvas.KEY_STAR", GameAction.KEY_STAR },
             { "javax/microedition/lcdui/Canvas.KEY_POUND", GameAction.KEY_POUND },
-            { "javax/microedition/lcdui/Font.STYLE_PLAIN", 0 },
-            { "javax/microedition/lcdui/Font.STYLE_BOLD", 1 },
-            { "javax/microedition/lcdui/Font.FACE_SYSTEM", 0 },
-            { "javax/microedition/lcdui/Font.SIZE_MEDIUM", 0 },
+            { "javax/microedition/lcdui/Font.STYLE_PLAIN", Font.STYLE_PLAIN },
+            { "javax/microedition/lcdui/Font.STYLE_BOLD", Font.STYLE_BOLD },
+            { "javax/microedition/lcdui/Font.STYLE_ITALIC", Font.STYLE_ITALIC },
+            { "javax/microedition/lcdui/Font.STYLE_UNDERLINED", Font.STYLE_UNDERLINED },
+            { "javax/microedition/lcdui/Font.FACE_SYSTEM", Font.FACE_SYSTEM },
+            { "javax/microedition/lcdui/Font.FACE_MONOSPACE", Font.FACE_MONOSPACE },
+            { "javax/microedition/lcdui/Font.FACE_PROPORTIONAL", Font.FACE_PROPORTIONAL },
+            { "javax/microedition/lcdui/Font.SIZE_SMALL", Font.SIZE_SMALL },
+            { "javax/microedition/lcdui/Font.SIZE_MEDIUM", Font.SIZE_MEDIUM },
+            { "javax/microedition/lcdui/Font.SIZE_LARGE", Font.SIZE_LARGE },
+            { "javax/microedition/lcdui/Font.FONT_STATIC_TEXT", Font.FONT_STATIC_TEXT },
+            { "javax/microedition/lcdui/Font.FONT_INPUT_TEXT", Font.FONT_INPUT_TEXT },
+            { "javax/microedition/lcdui/Display.LIST_ELEMENT", 1 },
+            { "javax/microedition/lcdui/Display.CHOICE_GROUP_ELEMENT", 2 },
+            { "javax/microedition/lcdui/Display.ALERT", 3 },
+            { "javax/microedition/lcdui/Display.COLOR_BACKGROUND", 0 },
+            { "javax/microedition/lcdui/Display.COLOR_FOREGROUND", 1 },
+            { "javax/microedition/lcdui/Display.COLOR_HIGHLIGHTED_BACKGROUND", 2 },
+            { "javax/microedition/lcdui/Display.COLOR_HIGHLIGHTED_FOREGROUND", 3 },
+            { "javax/microedition/lcdui/Display.COLOR_BORDER", 4 },
+            { "javax/microedition/lcdui/Display.COLOR_HIGHLIGHTED_BORDER", 5 },
+            { "javax/microedition/lcdui/CustomItem.NONE", 0 },
+            { "javax/microedition/lcdui/CustomItem.TRAVERSE_HORIZONTAL", 1 },
+            { "javax/microedition/lcdui/CustomItem.TRAVERSE_VERTICAL", 2 },
+            { "javax/microedition/lcdui/CustomItem.KEY_PRESS", 4 },
+            { "javax/microedition/lcdui/CustomItem.KEY_RELEASE", 8 },
+            { "javax/microedition/lcdui/CustomItem.KEY_REPEAT", 16 },
+            { "javax/microedition/lcdui/CustomItem.POINTER_PRESS", 32 },
+            { "javax/microedition/lcdui/CustomItem.POINTER_RELEASE", 64 },
+            { "javax/microedition/lcdui/CustomItem.POINTER_DRAG", 128 },
             { "javax/microedition/lcdui/game/GameCanvas.UP_PRESSED", 1 << Canvas.UP },
             { "javax/microedition/lcdui/game/GameCanvas.DOWN_PRESSED", 1 << Canvas.DOWN },
             { "javax/microedition/lcdui/game/GameCanvas.LEFT_PRESSED", 1 << Canvas.LEFT },
@@ -219,6 +253,9 @@ namespace MicroEmu.Interp
             { "javax/microedition/lcdui/ChoiceGroup.MULTIPLE", ChoiceGroup.MULTIPLE },
             { "javax/microedition/lcdui/ChoiceGroup.IMPLICIT", ChoiceGroup.IMPLICIT },
             { "javax/microedition/lcdui/ChoiceGroup.POPUP", ChoiceGroup.POPUP },
+            { "javax/microedition/lcdui/ChoiceGroup.TEXT_WRAP_DEFAULT", FitPolicy.TEXT_WRAP_DEFAULT },
+            { "javax/microedition/lcdui/ChoiceGroup.TEXT_WRAP_ON", FitPolicy.TEXT_WRAP_ON },
+            { "javax/microedition/lcdui/ChoiceGroup.TEXT_WRAP_OFF", FitPolicy.TEXT_WRAP_OFF },
             { "javax/microedition/lcdui/game/Sprite.TRANS_NONE", Sprite.TRANS_NONE },
             { "javax/microedition/lcdui/game/Sprite.TRANS_ROT90", Sprite.TRANS_ROT90 },
             { "javax/microedition/lcdui/game/Sprite.TRANS_ROT180", Sprite.TRANS_ROT180 },
@@ -233,10 +270,15 @@ namespace MicroEmu.Interp
             { "javax/microedition/lcdui/AlertType.INFO", AlertType.INFO },
             { "javax/microedition/lcdui/AlertType.WARNING", AlertType.WARNING },
             { "javax/microedition/lcdui/Alert.FOREVER", Alert.FOREVER },
+            { "javax/microedition/lcdui/Alert.DEFAULT_TIMEOUT", Alert.DEFAULT_TIMEOUT },
+            { "javax/microedition/lcdui/Alert.DISMISS_COMMAND", Alert.DISMISS_COMMAND },
             { "javax/microedition/lcdui/List.SELECT_COMMAND", List.SELECT_COMMAND },
             { "javax/microedition/lcdui/List.IMPLICIT", List.IMPLICIT },
             { "javax/microedition/lcdui/List.EXCLUSIVE", List.EXCLUSIVE },
             { "javax/microedition/lcdui/List.MULTIPLE", List.MULTIPLE },
+            { "javax/microedition/lcdui/List.TEXT_WRAP_DEFAULT", FitPolicy.TEXT_WRAP_DEFAULT },
+            { "javax/microedition/lcdui/List.TEXT_WRAP_ON", FitPolicy.TEXT_WRAP_ON },
+            { "javax/microedition/lcdui/List.TEXT_WRAP_OFF", FitPolicy.TEXT_WRAP_OFF },
             { "javax/microedition/lcdui/TextField.ANY", TextBox.ANY },
             { "javax/microedition/lcdui/TextField.EMAILADDR", TextBox.EMAILADDR },
             { "javax/microedition/lcdui/TextField.NUMERIC", TextBox.NUMERIC },
@@ -244,6 +286,25 @@ namespace MicroEmu.Interp
             { "javax/microedition/lcdui/TextField.URL", TextBox.URL },
             { "javax/microedition/lcdui/TextField.DECIMAL", TextBox.DECIMAL },
             { "javax/microedition/lcdui/TextField.PASSWORD", TextBox.PASSWORD },
+            { "javax/microedition/lcdui/TextField.UNEDITABLE", TextBox.UNEDITABLE },
+            { "javax/microedition/lcdui/TextField.SENSITIVE", TextBox.SENSITIVE },
+            { "javax/microedition/lcdui/TextField.NON_PREDICTIVE", TextBox.NON_PREDICTIVE },
+            { "javax/microedition/lcdui/TextField.INITIAL_CAPS_WORD", TextBox.INITIAL_CAPS_WORD },
+            { "javax/microedition/lcdui/TextField.INITIAL_CAPS_SENTENCE", TextBox.INITIAL_CAPS_SENTENCE },
+            { "javax/microedition/lcdui/TextField.CONSTRAINT_MASK", TextBox.CONSTRAINT_MASK },
+            { "javax/microedition/lcdui/TextBox.ANY", TextBox.ANY },
+            { "javax/microedition/lcdui/TextBox.EMAILADDR", TextBox.EMAILADDR },
+            { "javax/microedition/lcdui/TextBox.NUMERIC", TextBox.NUMERIC },
+            { "javax/microedition/lcdui/TextBox.PHONENUMBER", TextBox.PHONENUMBER },
+            { "javax/microedition/lcdui/TextBox.URL", TextBox.URL },
+            { "javax/microedition/lcdui/TextBox.DECIMAL", TextBox.DECIMAL },
+            { "javax/microedition/lcdui/TextBox.PASSWORD", TextBox.PASSWORD },
+            { "javax/microedition/lcdui/TextBox.UNEDITABLE", TextBox.UNEDITABLE },
+            { "javax/microedition/lcdui/TextBox.SENSITIVE", TextBox.SENSITIVE },
+            { "javax/microedition/lcdui/TextBox.NON_PREDICTIVE", TextBox.NON_PREDICTIVE },
+            { "javax/microedition/lcdui/TextBox.INITIAL_CAPS_WORD", TextBox.INITIAL_CAPS_WORD },
+            { "javax/microedition/lcdui/TextBox.INITIAL_CAPS_SENTENCE", TextBox.INITIAL_CAPS_SENTENCE },
+            { "javax/microedition/lcdui/TextBox.CONSTRAINT_MASK", TextBox.CONSTRAINT_MASK },
             { "javax/microedition/lcdui/Command.SCREEN", Command.SCREEN },
             { "javax/microedition/lcdui/Command.BACK", Command.BACK },
             { "javax/microedition/lcdui/Command.CANCEL", Command.CANCEL },
@@ -301,6 +362,25 @@ namespace MicroEmu.Interp
         {
             object v;
             if (Constants.TryGetValue(owner + "." + name, out v)) return v;
+            if (owner == "javax/microedition/lcdui/game/GameCanvas" || owner == "com/nokia/mid/ui/FullCanvas")
+            {
+                if (Constants.TryGetValue("javax/microedition/lcdui/Canvas." + name, out v)) return v;
+            }
+            if (owner == "javax/microedition/lcdui/ChoiceGroup" || owner == "javax/microedition/lcdui/List")
+            {
+                if (Constants.TryGetValue("javax/microedition/lcdui/Choice." + name, out v)) return v;
+            }
+            if (owner == "javax/microedition/lcdui/StringItem" ||
+                owner == "javax/microedition/lcdui/ImageItem" ||
+                owner == "javax/microedition/lcdui/TextField" ||
+                owner == "javax/microedition/lcdui/Gauge" ||
+                owner == "javax/microedition/lcdui/DateField" ||
+                owner == "javax/microedition/lcdui/ChoiceGroup" ||
+                owner == "javax/microedition/lcdui/Spacer" ||
+                owner == "javax/microedition/lcdui/CustomItem")
+            {
+                if (Constants.TryGetValue("javax/microedition/lcdui/Item." + name, out v)) return v;
+            }
             if (M3g.IsM3g(owner)) return M3g.GetStatic(owner, name);
             throw new MissingFieldException(owner + "." + name + " is not supported yet");
         }
