@@ -1618,6 +1618,11 @@ namespace MicroEmu.Interp
             }
         }
 
+        // InputStream.mark/reset state per host stream. A seekable stream starts at position 0, as a ByteArrayInputStream does.
+        private sealed class StreamMark { public long Position; }
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<System.IO.Stream, StreamMark> StreamMarks =
+            new System.Runtime.CompilerServices.ConditionalWeakTable<System.IO.Stream, StreamMark>();
+
         private static bool StreamCall(System.IO.Stream s, string name, string desc, object[] a, out object result)
         {
             result = null;
@@ -1667,6 +1672,24 @@ namespace MicroEmu.Interp
                     try { s.Write((byte[])a[0], I(a[1]), I(a[2])); }
                     finally { if (mayBlock) Vm.ReacquireGilAfterBlocking(); }
                     return true;
+                case "markSupported()Z":
+                    result = s.CanSeek;
+                    return true;
+                case "mark(I)V":
+                {
+                    if (!s.CanSeek) return true;
+                    StreamMark mark;
+                    if (StreamMarks.TryGetValue(s, out mark)) mark.Position = s.Position;
+                    else StreamMarks.Add(s, new StreamMark { Position = s.Position });
+                    return true;
+                }
+                case "reset()V":
+                {
+                    if (!s.CanSeek) throw new JavaThrow(new JThrowable("java/io/IOException", "mark/reset not supported"));
+                    StreamMark mark;
+                    s.Position = StreamMarks.TryGetValue(s, out mark) ? mark.Position : 0;
+                    return true;
+                }
                 case "skip(J)J":
                 {
                     // java.io.InputStream.skip: skip up to n bytes, return how many were skipped.

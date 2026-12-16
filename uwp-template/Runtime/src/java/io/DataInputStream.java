@@ -19,6 +19,18 @@ public class DataInputStream extends InputStream {
         return in.available();
     }
 
+    public boolean markSupported() {
+        return in.markSupported();
+    }
+
+    public void mark(int readlimit) {
+        in.mark(readlimit);
+    }
+
+    public void reset() throws IOException {
+        in.reset();
+    }
+
     public void close() throws IOException {
         in.close();
     }

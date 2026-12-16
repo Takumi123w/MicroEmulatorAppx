@@ -215,6 +215,24 @@ namespace MicroEmu.Interp
                 jo.Fields.TryGetValue(Vm.FieldKey("detailMessage", "Ljava/lang/String;"), out msg);
                 return msg;
             }
+            // Throwable methods on an interpreted exception (e.g. a runtime IOException) whose library base is native.
+            if (IsThrowableName(LibrarySuper(jo.Cls)))
+            {
+                object detail;
+                jo.Fields.TryGetValue(Vm.FieldKey("detailMessage", "Ljava/lang/String;"), out detail);
+                switch (name + desc)
+                {
+                    case "getLocalizedMessage()Ljava/lang/String;": return detail;
+                    case "fillInStackTrace()Ljava/lang/Throwable;": return jo;
+                    case "printStackTrace()V":
+                    {
+                        string line = jo.Cls.Name.Replace('/', '.') + (detail != null ? ": " + detail : "");
+                        System.Diagnostics.Debug.WriteLine(line);
+                        Libraries.LogLine(line);
+                        return null;
+                    }
+                }
+            }
             // java.lang.Object's own methods, for classes that do not override them.
             object objectResult;
             if (TryObjectMethod(jo, name + desc, args, out objectResult)) return objectResult;
