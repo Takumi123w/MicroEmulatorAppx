@@ -173,6 +173,13 @@ namespace MicroEmu.Interp
                 jo.Host = Javax.NewLcdui(vm, owner, desc, args);
                 return;
             }
+            // Interpreted subclasses of JSR-184 classes (e.g. a VertexArray subclass) need a native M3G peer
+            // so that super calls such as cc.set(II[B)V are answered by the emulator.
+            if (M3g.IsM3g(owner))
+            {
+                jo.Host = M3g.New(owner, desc, args);
+                return;
+            }
             if (owner == "javax/microedition/midlet/MIDlet")
             {
                 jo.Host = new MidletState();
@@ -198,6 +205,8 @@ namespace MicroEmu.Interp
         {
             if (jo.Host != null)
             {
+                var m3gHost = jo.Host as JM3GObject;
+                if (m3gHost != null) return M3g.InvokeVirtual(vm, m3gHost, name, desc, args);
                 if (Javax.IsHost(jo.Host))
                 {
                     // Javax hosts (MIDlet, Canvas, ...) do not answer java.lang.Object methods, so answer them here.
