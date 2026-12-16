@@ -2332,8 +2332,8 @@ namespace MicroEmu.Interp
             switch (name)
             {
                 case "getVertexBuffer": res = m.Vertices; return true;
-                // Compatibility shim (Tank Battle): a plain Mesh has no skeleton.
-                case "getSkeleton": res = null; return true;
+                // Compatibility shim (Tank Battle): a plain Mesh has no skeleton, so return an empty one (no bones).
+                case "getSkeleton": res = new M3gGroup(); Libraries.LogLine("[Shim] Mesh.getSkeleton -> empty Group"); return true;
                 case "getSubmeshCount": res = m.Submeshes.Length; return true;
                 case "getIndexBuffer": res = m.Submeshes[Vm.AsInt(args[0])]; return true;
                 case "getAppearance": res = m.Appearances[Vm.AsInt(args[0])]; return true;
