@@ -571,7 +571,11 @@ namespace MicroEmu.Interp
                                 {
                                     string cn = ((ClassRef)insn.Obj).Name;
                                     object o = s[sp - 1];
-                                    if (o != null && !vm.IsInstance(o, cn)) throw new InvalidCastException(cn);
+                                    if (o != null && !vm.IsInstance(o, cn))
+                                    {
+                                        Libraries.LogLine("[Cast] checkcast " + cn + " failed: actual=" + HostBridge.RuntimeClassName(o));
+                                        throw new InvalidCastException(cn);
+                                    }
                                     ip++;
                                     continue;
                                 }

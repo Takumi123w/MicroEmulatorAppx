@@ -77,6 +77,14 @@ namespace MicroEmu.Interp
                 if (types[i] != 0 && types[i] != 255 && objects[i] != null && !refd.Contains(i))
                     roots.Add(objects[i]);
             }
+            // Diagnostics: every object in the file with its M3G type, user ID and emulator class.
+            Libraries.LogLine("[M3G] loaded " + objects.Count + " objects, " + roots.Count + " roots");
+            for (int i = 1; i < objects.Count; i++)
+            {
+                var m = objects[i] as M3gObject3D;
+                Libraries.LogLine("[M3G]   #" + i + " type=" + types[i] + " class=" + (objects[i] == null ? "null" : objects[i].GetType().Name)
+                    + (m != null ? " userID=" + m.UserId : "") + (refd.Contains(i) ? " (referenced)" : ""));
+            }
             return roots.ToArray();
         }
 
