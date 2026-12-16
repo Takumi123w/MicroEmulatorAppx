@@ -1217,6 +1217,8 @@ namespace MicroEmu.Interp
     {
         public M3gVertexBuffer Vertices;
         public M3gIndexBuffer[] Submeshes = new M3gIndexBuffer[0];
+        // The original submesh objects as the game passed them (may be interpreted subclasses such as bx).
+        public object[] SubmeshRefs;
         public M3gAppearance[] Appearances = new M3gAppearance[0];
 
         public M3gMesh(string className = "javax/microedition/m3g/Mesh") : base(className) { }
@@ -1793,7 +1795,11 @@ namespace MicroEmu.Interp
             if (args != null && args.Length >= 3)
             {
                 m.Vertices = args[0] as M3gVertexBuffer;
-                if (args[1] is object[]) m.Submeshes = ToArray<M3gIndexBuffer>(args[1]);
+                if (args[1] is object[])
+                {
+                    m.Submeshes = ToArray<M3gIndexBuffer>(args[1]);
+                    m.SubmeshRefs = (object[])((object[])args[1]).Clone();
+                }
                 else if (args[1] is M3gIndexBuffer) m.Submeshes = new[] { (M3gIndexBuffer)args[1] };
                 if (args[2] is object[]) m.Appearances = ToArray<M3gAppearance>(args[2]);
                 else if (args[2] is M3gAppearance) m.Appearances = new[] { (M3gAppearance)args[2] };
@@ -1801,12 +1807,20 @@ namespace MicroEmu.Interp
             return m;
         }
 
+        // An interpreted subclass of a JSR-184 class (e.g. Tank's bx extends TriangleStripArray) is a JObject
+        // whose native peer is the Host; use the peer so typed conversions succeed.
+        private static object Unwrap(object o)
+        {
+            var jo = o as JObject;
+            return jo != null && jo.Host != null ? jo.Host : o;
+        }
+
         private static T[] ToArray<T>(object arr) where T : class
         {
             var oa = arr as object[];
             if (oa == null) return new T[0];
             var res = new T[oa.Length];
-            for (int i = 0; i < oa.Length; i++) res[i] = oa[i] as T;
+            for (int i = 0; i < oa.Length; i++) res[i] = Unwrap(oa[i]) as T;
             return res;
         }
 
@@ -2335,7 +2349,12 @@ namespace MicroEmu.Interp
                 // Compatibility shim (Tank Battle): a plain Mesh has no skeleton, so return an empty one (no bones).
                 case "getSkeleton": res = new M3gGroup(); Libraries.LogLine("[Shim] Mesh.getSkeleton -> empty Group"); return true;
                 case "getSubmeshCount": res = m.Submeshes.Length; return true;
-                case "getIndexBuffer": res = m.Submeshes[Vm.AsInt(args[0])]; return true;
+                case "getIndexBuffer":
+                {
+                    int si = Vm.AsInt(args[0]);
+                    res = m.SubmeshRefs != null && m.SubmeshRefs[si] != null ? m.SubmeshRefs[si] : m.Submeshes[si];
+                    return true;
+                }
                 case "getAppearance": res = m.Appearances[Vm.AsInt(args[0])]; return true;
                 case "setAppearance": m.Appearances[Vm.AsInt(args[0])] = args[1] as M3gAppearance; return true;
             }
