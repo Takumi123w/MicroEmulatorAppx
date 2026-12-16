@@ -2,9 +2,11 @@
 // 3x4 phone keys (1-9, *, 0, #). A key sends a press when touched and a release when the pointer
 // lifts, is cancelled or leaves the key. Each key sends each transition once.
 using System;
+using Windows.UI;
 using Windows.UI.Xaml;
 using Windows.UI.Xaml.Controls;
 using Windows.UI.Xaml.Input;
+using Windows.UI.Xaml.Media;
 using MicroEmu.Lcdui;
 
 namespace LumiaApp
@@ -124,6 +126,12 @@ namespace LumiaApp
             g.Children.Add(b);
         }
 
+        private static readonly Brush BgPad = new SolidColorBrush(Color.FromArgb(255, 45, 45, 48));
+        private static readonly Brush BgSoft = new SolidColorBrush(Color.FromArgb(255, 34, 34, 38));
+        private static readonly Brush BgOk = new SolidColorBrush(Color.FromArgb(255, 0, 108, 195));
+        private static readonly Brush BorderPad = new SolidColorBrush(Color.FromArgb(255, 78, 78, 84));
+        private static readonly Brush BorderOk = new SolidColorBrush(Color.FromArgb(255, 40, 148, 235));
+
         private static Button Key(string label, int code, Action<int, bool> send, double height)
         {
             return Key(label, new[] { code }, send, height);
@@ -132,6 +140,8 @@ namespace LumiaApp
         private static Button Key(string label, int[] codes, Action<int, bool> send, double height)
         {
             var tile = new KeyTile { Codes = codes, Send = send };
+            bool isOk = label == "OK";
+            bool isSoft = label == "Soft 1" || label == "Soft 2";
             var b = new Button
             {
                 Content = label,
@@ -143,6 +153,9 @@ namespace LumiaApp
                 Margin = new Thickness(2),
                 Padding = new Thickness(0),
                 FontSize = 14,
+                Background = isOk ? BgOk : (isSoft ? BgSoft : BgPad),
+                BorderBrush = isOk ? BorderOk : BorderPad,
+                BorderThickness = new Thickness(1),
                 IsTabStop = false
             };
             // handledEventsToo: Button marks some pointer events handled, and the keypad still needs them.
