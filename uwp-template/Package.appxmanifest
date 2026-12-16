@@ -5,13 +5,13 @@
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
   IgnorableNamespaces="uap mp">
   <Identity
-    Name="LumiaBuilder.MicroEmulator"
-    Publisher="CN=LumiaBuilder"
+    Name="TakuruKagami.MicroEmulator"
+    Publisher="CN=TakuruKagami"
     Version="1.0.0.0" />
   <mp:PhoneIdentity PhoneProductId="b2c3d4e5-f6a7-4890-bcde-2345678901bc" PhonePublisherId="00000000-0000-0000-0000-000000000000"/>
   <Properties>
     <DisplayName>MicroEmulator</DisplayName>
-    <PublisherDisplayName>LumiaBuilder</PublisherDisplayName>
+    <PublisherDisplayName>TakuruKagami</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
   </Properties>
   <Dependencies>

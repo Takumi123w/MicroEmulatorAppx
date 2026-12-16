@@ -45,6 +45,7 @@ namespace LumiaApp
             public string DisplayName;
             public string StoredFile;
             public string IconFile;
+            public string Version;
         }
 
         private sealed class JarLaunchSettings
@@ -599,18 +600,21 @@ namespace LumiaApp
                     string fileName = parts[0].Trim();
                     string displayName = parts[1].Trim();
                     string storedFile = parts[2].Trim();
+                    string version = parts.Length >= 4 ? parts[3].Trim() : "";
                     if (string.IsNullOrEmpty(fileName) || !seen.Add(fileName)) continue;
                     string jarPath = Path.Combine(dir, storedFile);
                     if (!File.Exists(jarPath)) continue;
                     string iconFile = IconFileName(storedFile);
-                    if (!File.Exists(Path.Combine(dir, iconFile)))
+                    bool needIcon = !File.Exists(Path.Combine(dir, iconFile));
+                    if (needIcon || string.IsNullOrEmpty(version))
                     {
                         try
                         {
                             byte[] jarBytes = File.ReadAllBytes(jarPath);
                             JarInfo info;
                             using (var ms = new MemoryStream(jarBytes)) info = JarReader.Read(ms);
-                            SaveJarIcon(dir, storedFile, jarBytes, info);
+                            if (needIcon) SaveJarIcon(dir, storedFile, jarBytes, info);
+                            if (string.IsNullOrEmpty(version) && info != null) version = info.Version ?? "";
                         }
                         catch { }
                     }
@@ -619,7 +623,8 @@ namespace LumiaApp
                         FileName = fileName,
                         DisplayName = string.IsNullOrEmpty(displayName) ? fileName : displayName,
                         StoredFile = storedFile,
-                        IconFile = iconFile
+                        IconFile = iconFile,
+                        Version = version
                     });
                 }
             }
@@ -639,7 +644,8 @@ namespace LumiaApp
                 {
                     lines.Add((entry.FileName ?? "").Replace("\t", " ") + "\t"
                         + (entry.DisplayName ?? "").Replace("\t", " ") + "\t"
-                        + (entry.StoredFile ?? ""));
+                        + (entry.StoredFile ?? "") + "\t"
+                        + (entry.Version ?? "").Replace("\t", " "));
                 }
                 File.WriteAllLines(Path.Combine(dir, "index.txt"), lines.ToArray());
             }
@@ -671,7 +677,8 @@ namespace LumiaApp
                     FileName = fileName,
                     DisplayName = string.IsNullOrEmpty(displayName) ? fileName : displayName,
                     StoredFile = stored,
-                    IconFile = IconFileName(stored)
+                    IconFile = IconFileName(stored),
+                    Version = info != null ? (info.Version ?? "") : ""
                 });
                 while (_recentJars.Count > 20)
                 {
@@ -779,11 +786,19 @@ namespace LumiaApp
                     FontWeight = Windows.UI.Text.FontWeights.SemiBold,
                     TextTrimming = TextTrimming.CharacterEllipsis
                 });
-                if (!string.Equals(item.DisplayName, item.FileName, StringComparison.OrdinalIgnoreCase))
+                string ver = string.IsNullOrEmpty(item.Version) ? "" : ("v" + item.Version.TrimStart('v', 'V'));
+                string sub = "";
+                if (!string.IsNullOrEmpty(ver) && !string.Equals(item.DisplayName, item.FileName, StringComparison.OrdinalIgnoreCase))
+                    sub = ver + " • " + item.FileName;
+                else if (!string.IsNullOrEmpty(ver))
+                    sub = ver;
+                else if (!string.Equals(item.DisplayName, item.FileName, StringComparison.OrdinalIgnoreCase))
+                    sub = item.FileName;
+                if (!string.IsNullOrEmpty(sub))
                 {
                     textPanel.Children.Add(new TextBlock
                     {
-                        Text = item.FileName,
+                        Text = sub,
                         FontSize = 11,
                         Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 160, 160, 160)),
                         TextTrimming = TextTrimming.CharacterEllipsis
