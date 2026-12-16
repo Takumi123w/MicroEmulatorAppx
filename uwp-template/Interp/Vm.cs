@@ -587,9 +587,20 @@ namespace MicroEmu.Interp
             WaitGil();
         }
 
+        // Level-placement diagnostics. Only on while the game's level loader (dp.a) is running,
+        // so the log shows exactly which objects are placed and with what scale.
+        [ThreadStatic] private static bool _diagLevel;
+
         public object InvokeStaticInternal(string owner, string name, string desc, object[] args)
         {
             NormalizeArgs(desc, args);
+            bool levelLoad = owner == "dp" && name == "a" && desc == "(Ljava/lang/String;)Z";
+            bool prevDiag = _diagLevel;
+            if (levelLoad)
+            {
+                _diagLevel = true;
+                Log("[Diag] level load start: " + (args.Length > 0 ? args[0] : null));
+            }
             EnterGil();
             try
             {
@@ -599,6 +610,11 @@ namespace MicroEmu.Interp
             finally
             {
                 ExitGil();
+                if (levelLoad)
+                {
+                    Log("[Diag] level load end");
+                    _diagLevel = prevDiag;
+                }
             }
         }
 
@@ -632,12 +648,24 @@ namespace MicroEmu.Interp
                 if (m == null) throw new MissingMethodException(owner + "." + name + desc);
                 return Exec.Run(this, m, MakeLocals(m, null, args));
             }
+            if (_diagLevel && owner == "java/lang/Math" && name == "min")
+                Log("[Diag] Math.min" + desc + " " + string.Join(",", args));
             return HostBridge.InvokeStatic(this, owner, name, desc, args);
         }
 
         public object InvokeVirtualInternal(int op, object recv, string owner, string name, string desc, object[] args)
         {
             NormalizeArgs(desc, args);
+            if (_diagLevel && owner == "cp" && name == "a" && recv is JObject)
+            {
+                // Log each placement with the count before it: the object is dropped when the count is at capacity.
+                var cpo = (JObject)recv;
+                object birds, blocks;
+                cpo.Fields.TryGetValue("cp.a:I", out birds);
+                cpo.Fields.TryGetValue("cp.b:I", out blocks);
+                Log("[Diag] cp.a" + desc + " args=" + string.Join(",", args) +
+                    " birdCount=" + (birds ?? "?") + " blockCount=" + (blocks ?? "?"));
+            }
             EnterGil();
             try
             {
