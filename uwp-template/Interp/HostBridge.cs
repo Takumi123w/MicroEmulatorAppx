@@ -91,6 +91,7 @@ namespace MicroEmu.Interp
             for (string k = cn; k != null; )
             {
                 if (k == target) return true;
+                if (M3g.IsM3g(k)) return M3g.ClassIsA(k, target);
                 string parent;
                 if (ThrowableParent.TryGetValue(k, out parent) || JavaxParent.TryGetValue(k, out parent)) { k = parent; continue; }
                 return false;

@@ -1668,6 +1668,20 @@ namespace MicroEmu.Interp
             return className != null && className.StartsWith(Prefix, StringComparison.Ordinal);
         }
 
+        // True when JSR-184 class `className` is `target` or one of its supertypes.
+        public static bool ClassIsA(string className, string target)
+        {
+            string cur = className;
+            while (cur != null)
+            {
+                if (cur == target) return true;
+                string next;
+                if (!ParentMap.TryGetValue(cur, out next)) break;
+                cur = next;
+            }
+            return false;
+        }
+
         public static bool IsInstance(JM3GObject o, string targetClass)
         {
             if (o == null) return false;
