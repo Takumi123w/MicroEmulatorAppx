@@ -247,6 +247,10 @@ namespace MicroEmu.Interp
             if (jo != null) return jo.Cls.Name;
             if (o is string) return "java/lang/String";
             if (o is int) return "java/lang/Integer";
+            // new Integer(..) / Integer.valueOf(..) and the other library wrappers are JInteger / JBoxed objects.
+            // Without these, getClass() reports java/lang/Object and the game's Integer/String checks fail.
+            if (o is JInteger) return "java/lang/Integer";
+            if (o is JBoxed) return "java/lang/" + ((JBoxed)o).Kind;
             if (o is long) return "java/lang/Long";
             if (o is double) return "java/lang/Double";
             if (o is float) return "java/lang/Float";
