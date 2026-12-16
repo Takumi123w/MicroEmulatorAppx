@@ -12,7 +12,7 @@ namespace MicroEmu.Lcdui
         private const int TickerPixelsPerSecond = 40;
 
         private Displayable _current;
-        private bool _repaintPending;
+        private volatile bool _repaintPending;
         private bool _paintedOnce;
         private long _tickerRemainder;
         private readonly Queue<Action> _serial = new Queue<Action>();

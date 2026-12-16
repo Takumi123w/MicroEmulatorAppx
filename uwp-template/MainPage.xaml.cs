@@ -68,8 +68,32 @@ namespace LumiaApp
         private volatile bool _logOverlayOpen;
         private object _activeTextInput;
         private SoftKeyboard _softKeyboard;
-        private bool _midletStopped;
-        private int _launchGeneration;
+        private volatile bool _midletStopped;
+        private volatile int _launchGeneration;
+
+        private enum InputKind
+        {
+            KeyDown,
+            KeyUp,
+            PointerDown,
+            PointerMove,
+            PointerUp,
+            Command
+        }
+
+        private struct InputEvent
+        {
+            public InputKind Kind;
+            public int A;
+            public int B;
+            public Command Cmd;
+            public Displayable Target;
+            public int Generation;
+        }
+
+        private readonly object _inputLock = new object();
+        private readonly List<InputEvent> _inputQueue = new List<InputEvent>();
+        private bool _inputWorkerRunning;
 
         public MainPage()
         {
@@ -310,19 +334,8 @@ namespace LumiaApp
             Displayable cur = Javax.LcduiDisplay.Current;
             if (cmd == null || cur == null) return;
 
-            try
-            {
-                AppendLog("[LCDUI] Command: " + (string.IsNullOrEmpty(cmd.Label) ? "Command" : cmd.Label) + "\n", false);
-                if (cur.CommandListener != null)
-                {
-                    cur.CommandListener.CommandAction(cmd, cur);
-                }
-                RenderScreen();
-            }
-            catch (Exception ex)
-            {
-                AppendLog("\nThe MIDlet stopped: " + ex + "\n", true);
-            }
+            AppendLog("[LCDUI] Command: " + (string.IsNullOrEmpty(cmd.Label) ? "Command" : cmd.Label) + "\n", false);
+            EnqueueInput(InputKind.Command, 0, 0, cmd, cur);
         }
 
         // Frame is ARGB ints (0xAARRGGBB). Little-endian bytes are B,G,R,A, which is the bitmap's BGRA order.
@@ -422,6 +435,7 @@ namespace LumiaApp
         private void StopAndResetEmulator(bool resetLog)
         {
             _launchGeneration++;
+            lock (_inputLock) { _inputQueue.Clear(); }
             HideTextInput();
             _midletStopped = true;
             if (_tickTimer != null && _tickTimer.IsEnabled) _tickTimer.Stop();
@@ -1232,15 +1246,7 @@ namespace LumiaApp
             }
             int code = MapKey(e.Key);
             if (code == 0) return;
-            try
-            {
-                Javax.LcduiDisplay.KeyPressed(code);
-                RenderScreen();
-            }
-            catch (Exception ex)
-            {
-                AppendLog("\nThe MIDlet stopped: " + ex + "\n", true);
-            }
+            EnqueueInput(InputKind.KeyDown, code, 0);
             e.Handled = true;
         }
 
@@ -1296,21 +1302,114 @@ namespace LumiaApp
             return false;
         }
 
-        // Keys pressed on the on-screen keypad go to the MIDlet exactly like hardware keys.
+        // Keys pressed on the on-screen keypad go to the MIDlet off the UI thread so touch input never stalls rendering.
         private void OnVirtualKey(int code, bool down)
         {
             if (_midletStopped) return;
+            EnqueueInput(down ? InputKind.KeyDown : InputKind.KeyUp, code, 0);
+        }
+
+        private void EnqueueInput(InputKind kind, int a, int b, Command cmd = null, Displayable target = null)
+        {
+            if (_midletStopped) return;
+            bool startWorker = false;
+            lock (_inputLock)
+            {
+                int gen = _launchGeneration;
+                if (kind == InputKind.PointerMove)
+                {
+                    int last = _inputQueue.Count - 1;
+                    if (last >= 0 && _inputQueue[last].Kind == InputKind.PointerMove && _inputQueue[last].Generation == gen)
+                    {
+                        var ev = _inputQueue[last];
+                        ev.A = a;
+                        ev.B = b;
+                        _inputQueue[last] = ev;
+                    }
+                    else
+                    {
+                        _inputQueue.Add(new InputEvent { Kind = kind, A = a, B = b, Generation = gen });
+                    }
+                }
+                else
+                {
+                    _inputQueue.Add(new InputEvent { Kind = kind, A = a, B = b, Cmd = cmd, Target = target, Generation = gen });
+                }
+                if (!_inputWorkerRunning)
+                {
+                    _inputWorkerRunning = true;
+                    startWorker = true;
+                }
+            }
+            if (startWorker)
+            {
+                System.Threading.Tasks.Task.Run(() => DrainInputQueue());
+            }
+        }
+
+        private void DrainInputQueue()
+        {
             try
             {
-                if (down) Javax.LcduiDisplay.KeyPressed(code);
-                else Javax.LcduiDisplay.KeyReleased(code);
-                RenderScreen();
+                while (true)
+                {
+                    InputEvent ev;
+                    lock (_inputLock)
+                    {
+                        if (_inputQueue.Count == 0)
+                        {
+                            _inputWorkerRunning = false;
+                            return;
+                        }
+                        ev = _inputQueue[0];
+                        _inputQueue.RemoveAt(0);
+                    }
+                    if (_midletStopped || ev.Generation != _launchGeneration) continue;
+                    switch (ev.Kind)
+                    {
+                        case InputKind.KeyDown:
+                            Javax.LcduiDisplay.KeyPressed(ev.A);
+                            break;
+                        case InputKind.KeyUp:
+                            Javax.LcduiDisplay.KeyReleased(ev.A);
+                            break;
+                        case InputKind.PointerDown:
+                            Javax.LcduiDisplay.PointerPressed(ev.A, ev.B);
+                            break;
+                        case InputKind.PointerMove:
+                            Javax.LcduiDisplay.PointerDragged(ev.A, ev.B);
+                            break;
+                        case InputKind.PointerUp:
+                            Javax.LcduiDisplay.PointerReleased(ev.A, ev.B);
+                            break;
+                        case InputKind.Command:
+                            if (ev.Target != null && ev.Cmd != null && ev.Target.CommandListener != null)
+                                ev.Target.CommandListener.CommandAction(ev.Cmd, ev.Target);
+                            break;
+                    }
+                }
+            }
+            catch (VmStoppedException)
+            {
+                lock (_inputLock) { _inputWorkerRunning = false; }
             }
             catch (Exception ex)
             {
+                lock (_inputLock)
+                {
+                    _inputQueue.Clear();
+                    _inputWorkerRunning = false;
+                }
                 _midletStopped = true;
-                if (_tickTimer != null && _tickTimer.IsEnabled) _tickTimer.Stop();
-                AppendLog("\nThe MIDlet stopped: " + ex + "\n", true);
+                var disp = this.Dispatcher;
+                if (disp != null)
+                {
+                    var _ = disp.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, () =>
+                    {
+                        if (_tickTimer != null && _tickTimer.IsEnabled) _tickTimer.Stop();
+                        AppendLog("\nThe MIDlet stopped: " + ex + "\n", true);
+                    });
+                }
             }
         }
 
@@ -1442,15 +1541,7 @@ namespace LumiaApp
             _lastPointerY = y;
             ScreenImage.CapturePointer(e.Pointer);
             e.Handled = true;
-            try
-            {
-                Javax.LcduiDisplay.PointerPressed(x, y);
-                RenderScreen();
-            }
-            catch (Exception ex)
-            {
-                AppendLog("\nThe MIDlet stopped: " + ex + "\n", true);
-            }
+            EnqueueInput(InputKind.PointerDown, x, y);
         }
 
         private void ScreenImage_PointerMoved(object sender, PointerRoutedEventArgs e)
@@ -1464,15 +1555,7 @@ namespace LumiaApp
             _lastPointerX = x;
             _lastPointerY = y;
             e.Handled = true;
-            try
-            {
-                Javax.LcduiDisplay.PointerDragged(x, y);
-                RenderScreen();
-            }
-            catch (Exception ex)
-            {
-                AppendLog("\nThe MIDlet stopped: " + ex + "\n", true);
-            }
+            EnqueueInput(InputKind.PointerMove, x, y);
         }
 
         private void ScreenImage_PointerReleased(object sender, PointerRoutedEventArgs e)
@@ -1483,45 +1566,21 @@ namespace LumiaApp
             int x = _lastPointerX, y = _lastPointerY;
             MapScreenPoint(e, out x, out y);
             e.Handled = true;
-            try
-            {
-                Javax.LcduiDisplay.PointerReleased(x, y);
-                RenderScreen();
-            }
-            catch (Exception ex)
-            {
-                AppendLog("\nThe MIDlet stopped: " + ex + "\n", true);
-            }
+            EnqueueInput(InputKind.PointerUp, x, y);
         }
 
         private void ScreenImage_PointerCanceled(object sender, PointerRoutedEventArgs e)
         {
             if (!_screenPointerDown) return;
             _screenPointerDown = false;
-            try
-            {
-                Javax.LcduiDisplay.PointerReleased(_lastPointerX, _lastPointerY);
-                RenderScreen();
-            }
-            catch (Exception ex)
-            {
-                AppendLog("\nThe MIDlet stopped: " + ex + "\n", true);
-            }
+            EnqueueInput(InputKind.PointerUp, _lastPointerX, _lastPointerY);
         }
 
         private void ScreenImage_PointerCaptureLost(object sender, PointerRoutedEventArgs e)
         {
             if (!_screenPointerDown) return;
             _screenPointerDown = false;
-            try
-            {
-                Javax.LcduiDisplay.PointerReleased(_lastPointerX, _lastPointerY);
-                RenderScreen();
-            }
-            catch (Exception ex)
-            {
-                AppendLog("\nThe MIDlet stopped: " + ex + "\n", true);
-            }
+            EnqueueInput(InputKind.PointerUp, _lastPointerX, _lastPointerY);
         }
 
         private void ChkKeypad_Changed(object sender, RoutedEventArgs e)
@@ -1540,8 +1599,7 @@ namespace LumiaApp
             if (_activeTextInput != null) return;
             int code = MapKey(e.Key);
             if (code == 0) return;
-            Javax.LcduiDisplay.KeyReleased(code);
-            RenderScreen();
+            EnqueueInput(InputKind.KeyUp, code, 0);
             e.Handled = true;
         }
 
