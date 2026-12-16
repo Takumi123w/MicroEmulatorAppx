@@ -1566,6 +1566,113 @@ namespace MicroEmu.Interp
                     case "openOutputStream(J)Ljava/io/OutputStream;": result = fc.OpenOutputStream(J(a[0])); return true;
                 }
             }
+            var http = conn as HttpStreamConnection;
+            if (http != null)
+            {
+                switch (name + desc)
+                {
+                    case "close()V": http.Close(); return true;
+                    case "openInputStream()Ljava/io/InputStream;":
+                        Vm.ReleaseGilWhileBlocked();
+                        try { result = http.OpenInputStream(); }
+                        finally { Vm.ReacquireGilAfterBlocking(); }
+                        return true;
+                    case "openDataInputStream()Ljava/io/DataInputStream;":
+                    {
+                        System.IO.Stream s;
+                        Vm.ReleaseGilWhileBlocked();
+                        try { s = http.OpenInputStream(); }
+                        finally { Vm.ReacquireGilAfterBlocking(); }
+                        result = Vm.Current.NewInstance("java/io/DataInputStream", "(Ljava/io/InputStream;)V", s);
+                        return true;
+                    }
+                    case "openOutputStream()Ljava/io/OutputStream;":
+                        result = http.OpenOutputStream(); return true;
+                    case "openDataOutputStream()Ljava/io/DataOutputStream;":
+                        result = Vm.Current.NewInstance("java/io/DataOutputStream", "(Ljava/io/OutputStream;)V", http.OpenOutputStream());
+                        return true;
+                    case "setRequestMethod(Ljava/lang/String;)V":
+                        http.RequestMethod = a[0] as string; return true;
+                    case "getRequestMethod()Ljava/lang/String;":
+                        result = http.RequestMethod; return true;
+                    case "setRequestProperty(Ljava/lang/String;Ljava/lang/String;)V":
+                        http.SetRequestProperty(a[0] as string, a[1] as string); return true;
+                    case "getRequestProperty(Ljava/lang/String;)Ljava/lang/String;":
+                        result = http.GetRequestProperty(a[0] as string); return true;
+                    case "getResponseCode()I":
+                        Vm.ReleaseGilWhileBlocked();
+                        try { result = http.GetResponseCode(); }
+                        finally { Vm.ReacquireGilAfterBlocking(); }
+                        return true;
+                    case "getResponseMessage()Ljava/lang/String;":
+                        Vm.ReleaseGilWhileBlocked();
+                        try { result = http.GetResponseMessage(); }
+                        finally { Vm.ReacquireGilAfterBlocking(); }
+                        return true;
+                    case "getURL()Ljava/lang/String;": result = http.Url; return true;
+                    case "getProtocol()Ljava/lang/String;": result = http.Protocol; return true;
+                    case "getHost()Ljava/lang/String;": result = http.Host; return true;
+                    case "getFile()Ljava/lang/String;": result = http.File; return true;
+                    case "getPort()I": result = http.Port; return true;
+                    case "getRef()Ljava/lang/String;": result = http.Ref; return true;
+                    case "getQuery()Ljava/lang/String;": result = http.Query; return true;
+                    case "getHeaderField(Ljava/lang/String;)Ljava/lang/String;":
+                        Vm.ReleaseGilWhileBlocked();
+                        try { result = http.GetHeaderField(a[0] as string); }
+                        finally { Vm.ReacquireGilAfterBlocking(); }
+                        return true;
+                    case "getHeaderField(I)Ljava/lang/String;":
+                        Vm.ReleaseGilWhileBlocked();
+                        try { result = http.GetHeaderField(I(a[0])); }
+                        finally { Vm.ReacquireGilAfterBlocking(); }
+                        return true;
+                    case "getHeaderFieldKey(I)Ljava/lang/String;":
+                        Vm.ReleaseGilWhileBlocked();
+                        try { result = http.GetHeaderFieldKey(I(a[0])); }
+                        finally { Vm.ReacquireGilAfterBlocking(); }
+                        return true;
+                    case "getEncoding()Ljava/lang/String;":
+                        Vm.ReleaseGilWhileBlocked();
+                        try { result = http.GetEncoding(); }
+                        finally { Vm.ReacquireGilAfterBlocking(); }
+                        return true;
+                    case "getType()Ljava/lang/String;":
+                        Vm.ReleaseGilWhileBlocked();
+                        try { result = http.GetContentType(); }
+                        finally { Vm.ReacquireGilAfterBlocking(); }
+                        return true;
+                    case "getHeaderFieldInt(Ljava/lang/String;I)I":
+                        Vm.ReleaseGilWhileBlocked();
+                        try { result = http.GetHeaderFieldInt(a[0] as string, I(a[1])); }
+                        finally { Vm.ReacquireGilAfterBlocking(); }
+                        return true;
+                    case "getHeaderFieldDate(Ljava/lang/String;J)J":
+                        Vm.ReleaseGilWhileBlocked();
+                        try { result = http.GetHeaderFieldDate(a[0] as string, J(a[1])); }
+                        finally { Vm.ReacquireGilAfterBlocking(); }
+                        return true;
+                    case "getDate()J":
+                        Vm.ReleaseGilWhileBlocked();
+                        try { result = http.GetHeaderFieldDate("Date", 0L); }
+                        finally { Vm.ReacquireGilAfterBlocking(); }
+                        return true;
+                    case "getExpiration()J":
+                        Vm.ReleaseGilWhileBlocked();
+                        try { result = http.GetHeaderFieldDate("Expires", 0L); }
+                        finally { Vm.ReacquireGilAfterBlocking(); }
+                        return true;
+                    case "getLastModified()J":
+                        Vm.ReleaseGilWhileBlocked();
+                        try { result = http.GetHeaderFieldDate("Last-Modified", 0L); }
+                        finally { Vm.ReacquireGilAfterBlocking(); }
+                        return true;
+                    case "getLength()J":
+                        Vm.ReleaseGilWhileBlocked();
+                        try { result = http.GetLength(); }
+                        finally { Vm.ReacquireGilAfterBlocking(); }
+                        return true;
+                }
+            }
             switch (name + desc)
             {
                 case "close()V": conn.Close(); return true;

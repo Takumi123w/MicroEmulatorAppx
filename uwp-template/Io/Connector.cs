@@ -503,8 +503,7 @@ namespace MicroEmu.Io
             if (name.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
                 name.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
             {
-                byte[] data = DownloadBytes(name);
-                return new MemoryStreamConnection(data, false);
+                return new HttpStreamConnection(name, mode);
             }
 
             throw new NotSupportedException("Unsupported connection scheme: " + name);
@@ -533,13 +532,240 @@ namespace MicroEmu.Io
             }
             return outp.OpenOutputStream();
         }
+    }
 
-        private static byte[] DownloadBytes(string url)
+    public sealed class HttpStreamConnection : IStreamConnection
+    {
+        private static readonly HttpClient SharedClient = CreateClient();
+
+        private static HttpClient CreateClient()
         {
-            using (var client = new HttpClient())
+            var handler = new HttpClientHandler
             {
-                return client.GetByteArrayAsync(url).GetAwaiter().GetResult();
+                AllowAutoRedirect = true
+            };
+            var client = new HttpClient(handler);
+            client.Timeout = System.Threading.Timeout.InfiniteTimeSpan;
+            return client;
+        }
+
+        private readonly string _url;
+        private readonly Uri _uri;
+        private readonly int _mode;
+        private string _method = "GET";
+        private readonly Dictionary<string, string> _reqHeaders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        private MemoryStream _reqBody;
+        private HttpResponseMessage _response;
+        private Stream _respStream;
+        private readonly List<KeyValuePair<string, string>> _respHeaderList = new List<KeyValuePair<string, string>>();
+        private readonly Dictionary<string, string> _respHeaders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        private bool _closed;
+
+        public HttpStreamConnection(string url, int mode)
+        {
+            _url = url;
+            _uri = new Uri(url);
+            _mode = mode;
+        }
+
+        public string Url { get { return _url; } }
+        public string Protocol { get { return _uri.Scheme; } }
+        public string Host { get { return _uri.Host; } }
+        public int Port { get { return _uri.Port; } }
+        public string File { get { return _uri.AbsolutePath; } }
+        public string Ref { get { string f = _uri.Fragment; return string.IsNullOrEmpty(f) ? null : f.TrimStart('#'); } }
+        public string Query { get { string q = _uri.Query; return string.IsNullOrEmpty(q) ? null : q.TrimStart('?'); } }
+
+        public string RequestMethod
+        {
+            get { return _method; }
+            set { if (!string.IsNullOrEmpty(value)) _method = value.ToUpperInvariant(); }
+        }
+
+        public void SetRequestProperty(string key, string value)
+        {
+            if (key == null) return;
+            if (value == null) _reqHeaders.Remove(key);
+            else _reqHeaders[key] = value;
+        }
+
+        public string GetRequestProperty(string key)
+        {
+            if (key == null) return null;
+            string v;
+            return _reqHeaders.TryGetValue(key, out v) ? v : null;
+        }
+
+        public void EnsureResponse()
+        {
+            if (_closed) throw new IOException("Connection is closed");
+            if (_response != null) return;
+
+            var req = new HttpRequestMessage(new HttpMethod(_method), _uri);
+            string contentType = null;
+            foreach (var kv in _reqHeaders)
+            {
+                if (string.Equals(kv.Key, "Content-Type", StringComparison.OrdinalIgnoreCase))
+                {
+                    contentType = kv.Value;
+                    continue;
+                }
+                req.Headers.TryAddWithoutValidation(kv.Key, kv.Value);
             }
+            if (_reqBody != null && _reqBody.Length > 0)
+            {
+                var content = new ByteArrayContent(_reqBody.ToArray());
+                if (!string.IsNullOrEmpty(contentType))
+                    content.Headers.TryAddWithoutValidation("Content-Type", contentType);
+                req.Content = content;
+            }
+
+            _response = SharedClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead).GetAwaiter().GetResult();
+            foreach (var h in _response.Headers)
+            {
+                string val = string.Join(", ", h.Value);
+                _respHeaderList.Add(new KeyValuePair<string, string>(h.Key, val));
+                _respHeaders[h.Key] = val;
+            }
+            if (_response.Content != null)
+            {
+                foreach (var h in _response.Content.Headers)
+                {
+                    string val = string.Join(", ", h.Value);
+                    _respHeaderList.Add(new KeyValuePair<string, string>(h.Key, val));
+                    _respHeaders[h.Key] = val;
+                }
+            }
+        }
+
+        public int GetResponseCode()
+        {
+            EnsureResponse();
+            return (int)_response.StatusCode;
+        }
+
+        public string GetResponseMessage()
+        {
+            EnsureResponse();
+            return _response.ReasonPhrase ?? _response.StatusCode.ToString();
+        }
+
+        public string GetContentType()
+        {
+            EnsureResponse();
+            string v;
+            if (_respHeaders.TryGetValue("Content-Type", out v)) return v;
+            return _response.Content != null && _response.Content.Headers.ContentType != null
+                ? _response.Content.Headers.ContentType.ToString()
+                : null;
+        }
+
+        public string GetEncoding()
+        {
+            EnsureResponse();
+            string v;
+            return _respHeaders.TryGetValue("Content-Encoding", out v) ? v : null;
+        }
+
+        public long GetLength()
+        {
+            EnsureResponse();
+            return _response.Content != null && _response.Content.Headers.ContentLength.HasValue
+                ? _response.Content.Headers.ContentLength.Value
+                : -1L;
+        }
+
+        public string GetHeaderField(string name)
+        {
+            if (name == null) return null;
+            EnsureResponse();
+            string v;
+            return _respHeaders.TryGetValue(name, out v) ? v : null;
+        }
+
+        public string GetHeaderField(int n)
+        {
+            EnsureResponse();
+            return n >= 0 && n < _respHeaderList.Count ? _respHeaderList[n].Value : null;
+        }
+
+        public string GetHeaderFieldKey(int n)
+        {
+            EnsureResponse();
+            return n >= 0 && n < _respHeaderList.Count ? _respHeaderList[n].Key : null;
+        }
+
+        public int GetHeaderFieldInt(string name, int def)
+        {
+            string v = GetHeaderField(name);
+            int parsed;
+            return v != null && int.TryParse(v.Trim(), out parsed) ? parsed : def;
+        }
+
+        public long GetHeaderFieldDate(string name, long def)
+        {
+            string v = GetHeaderField(name);
+            DateTimeOffset dto;
+            if (v != null && DateTimeOffset.TryParse(v, out dto))
+                return dto.ToUnixTimeMilliseconds();
+            return def;
+        }
+
+        public Stream OpenInputStream()
+        {
+            EnsureResponse();
+            int code = (int)_response.StatusCode;
+            if (code >= 400)
+                throw new IOException("Response status code does not indicate success: " + code + " (" + _response.ReasonPhrase + ").");
+            if (_respStream == null)
+                _respStream = _response.Content.ReadAsStreamAsync().GetAwaiter().GetResult();
+            return _respStream;
+        }
+
+        public BinaryReader OpenDataInputStream()
+        {
+            return new BinaryReader(OpenInputStream(), Encoding.UTF8, false);
+        }
+
+        public Stream OpenOutputStream()
+        {
+            if (_closed) throw new IOException("Connection is closed");
+            if (_reqBody == null) _reqBody = new MemoryStream();
+            return new ReqBodyStream(_reqBody);
+        }
+
+        public BinaryWriter OpenDataOutputStream()
+        {
+            return new BinaryWriter(OpenOutputStream(), Encoding.UTF8, true);
+        }
+
+        public void Close()
+        {
+            if (_closed) return;
+            _closed = true;
+            try { if (_respStream != null) _respStream.Dispose(); } catch { }
+            try { if (_response != null) _response.Dispose(); } catch { }
+            try { if (_reqBody != null) _reqBody.Dispose(); } catch { }
+        }
+
+        private sealed class ReqBodyStream : Stream
+        {
+            private readonly MemoryStream _target;
+            public ReqBodyStream(MemoryStream target) { _target = target; }
+            public override bool CanRead { get { return false; } }
+            public override bool CanSeek { get { return false; } }
+            public override bool CanWrite { get { return true; } }
+            public override long Length { get { return _target.Length; } }
+            public override long Position
+            {
+                get { return _target.Position; }
+                set { throw new NotSupportedException(); }
+            }
+            public override void Flush() { _target.Flush(); }
+            public override int Read(byte[] buffer, int offset, int count) { throw new NotSupportedException(); }
+            public override long Seek(long offset, SeekOrigin origin) { throw new NotSupportedException(); }
+            public override void SetLength(long value) { throw new NotSupportedException(); }
+            public override void Write(byte[] buffer, int offset, int count) { _target.Write(buffer, offset, count); }
         }
     }
 }
