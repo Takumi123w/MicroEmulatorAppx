@@ -157,6 +157,15 @@ class AudioFormatTest
               "Jar scan reports embedded audio format in the emulator");
         }
 
+        // MP4/M4A container (ftypM4A ) even when declared audio/aac passes through as audio/mp4.
+        byte[] m4a = new byte[] { 0x00, 0x00, 0x00, 0x18, (byte)'f', (byte)'t', (byte)'y', (byte)'p', (byte)'M', (byte)'4', (byte)'A', (byte)' ' };
+        int m4aOff;
+        C(AudioFormatScanner.Scan(m4a, "audio/aac", out m4aOff) == AudioKind.Mp4 && m4aOff == 0,
+          "MP4/M4A ftyp box detected even with audio/aac hint");
+        var m4aRes = AudioConverter.Convert(m4a, null, "audio/aac");
+        C(m4aRes != null && m4aRes.Mime == AudioConverter.MimeMp4 && m4aRes.Bytes.Length == m4a.Length,
+          "MP4/M4A passes through unchanged as audio/mp4");
+
         Console.WriteLine(fails == 0 ? "ALL PASS" : fails + " FAILED");
     }
 }

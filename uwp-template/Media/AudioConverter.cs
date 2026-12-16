@@ -86,6 +86,8 @@ namespace MicroEmu.Media
                     byte[] mp4 = AdtsMp4Muxer.Wrap(payload);
                     return mp4 != null ? new AudioConversionResult(mp4, MimeMp4, "aac") : null;
                 }
+                case AudioKind.Mp4:
+                    return new AudioConversionResult(payload, MimeMp4, "mp4");
                 case AudioKind.Pcm:
                 {
                     // Headerless PCM: J2ME games that use this typically mean

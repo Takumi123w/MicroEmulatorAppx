@@ -1598,16 +1598,51 @@ namespace MicroEmu.Interp
                     return true;
                 }
                 case "setRequestMethod(Ljava/lang/String;)V":
-                case "setRequestProperty(Ljava/lang/String;Ljava/lang/String;)V":
                     return true;
+                case "getRequestMethod()Ljava/lang/String;":
+                    result = "GET"; return true;
+                case "setRequestProperty(Ljava/lang/String;Ljava/lang/String;)V":
+                {
+                    var key = a[0] as string;
+                    if (key != null)
+                    {
+                        var dict = HttpReqProps.GetOrCreateValue(conn);
+                        dict[key] = a[1] as string;
+                    }
+                    return true;
+                }
+                case "getRequestProperty(Ljava/lang/String;)Ljava/lang/String;":
+                {
+                    var key = a[0] as string;
+                    Dictionary<string, string> dict;
+                    string val = null;
+                    if (key != null && HttpReqProps.TryGetValue(conn, out dict))
+                        dict.TryGetValue(key, out val);
+                    result = val;
+                    return true;
+                }
                 case "getResponseCode()I": result = 200; return true;
                 case "getResponseMessage()Ljava/lang/String;": result = "OK"; return true;
+                case "getURL()Ljava/lang/String;": result = ""; return true;
+                case "getProtocol()Ljava/lang/String;": result = "http"; return true;
+                case "getHost()Ljava/lang/String;": result = ""; return true;
+                case "getFile()Ljava/lang/String;": result = "/"; return true;
+                case "getPort()I": result = 80; return true;
+                case "getRef()Ljava/lang/String;":
+                case "getQuery()Ljava/lang/String;":
                 case "getHeaderField(Ljava/lang/String;)Ljava/lang/String;":
                 case "getHeaderField(I)Ljava/lang/String;":
                 case "getHeaderFieldKey(I)Ljava/lang/String;":
                 case "getEncoding()Ljava/lang/String;":
                 case "getType()Ljava/lang/String;":
                     result = null; return true;
+                case "getHeaderFieldInt(Ljava/lang/String;I)I":
+                    result = I(a[1]); return true;
+                case "getHeaderFieldDate(Ljava/lang/String;J)J":
+                case "getDate()J":
+                case "getExpiration()J":
+                case "getLastModified()J":
+                    result = 0L; return true;
                 case "getLength()J":
                 {
                     var mem = conn as MemoryStreamConnection;
@@ -1617,6 +1652,9 @@ namespace MicroEmu.Interp
                 default: return false;
             }
         }
+
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<IConnection, Dictionary<string, string>> HttpReqProps =
+            new System.Runtime.CompilerServices.ConditionalWeakTable<IConnection, Dictionary<string, string>>();
 
         // InputStream.mark/reset state per host stream. A seekable stream starts at position 0, as a ByteArrayInputStream does.
         private sealed class StreamMark { public long Position; }

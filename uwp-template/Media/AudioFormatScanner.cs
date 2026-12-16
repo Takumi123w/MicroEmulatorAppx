@@ -17,6 +17,7 @@ namespace MicroEmu.Media
         Vorbis,
         Amr,
         Adts,
+        Mp4,        // ISO Base Media / MP4 / M4A container (ftyp)
         Pcm         // headerless 16-bit PCM
     }
 
@@ -63,6 +64,11 @@ namespace MicroEmu.Media
 
             byte b0 = data[0];
             byte b1 = data.Length > 1 ? data[1] : (byte)0;
+            if (data.Length >= 8 && data[4] == 'f' && data[5] == 't' && data[6] == 'y' && data[7] == 'p')
+            {
+                offset = 0;
+                return AudioKind.Mp4;
+            }
             if (b0 == 0xFE && b1 == 0x01) { offset = 0; return AudioKind.ToneSeq; }
             if (b0 == 0xFF && (b1 & 0xF6) == 0xF0) { offset = 0; return AudioKind.Adts; }
             if (b0 == 0xFF && (b1 & 0xE0) == 0xE0 && (b1 & 0x06) != 0) { offset = 0; return AudioKind.Mp3; }
@@ -94,6 +100,7 @@ namespace MicroEmu.Media
                 case AudioKind.Vorbis: return "vorbis";
                 case AudioKind.Amr: return "amr";
                 case AudioKind.Adts: return "aac";
+                case AudioKind.Mp4: return "mp4";
                 case AudioKind.Pcm: return "pcm";
                 default: return "unknown";
             }
