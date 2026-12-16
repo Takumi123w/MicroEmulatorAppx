@@ -1724,8 +1724,8 @@ namespace MicroEmu.Interp
             {
                 case "javax/microedition/m3g/Graphics3D": return _graphics3D;
                 case "javax/microedition/m3g/Transform":
-                    return (args != null && args.Length == 1 && args[0] is M3gTransform)
-                        ? new M3gTransform((M3gTransform)args[0]) : new M3gTransform();
+                    return (args != null && args.Length == 1 && Unwrap(args[0]) is M3gTransform)
+                        ? new M3gTransform((M3gTransform)Unwrap(args[0])) : new M3gTransform();
                 case "javax/microedition/m3g/Group": return new M3gGroup();
                 case "javax/microedition/m3g/World": return new M3gWorld();
                 case "javax/microedition/m3g/Camera": return new M3gCamera();
@@ -1752,13 +1752,13 @@ namespace MicroEmu.Interp
                     if (desc == "(ILjava/lang/Object;)V") return new M3gImage2D(Vm.AsInt(args[0]), args[1] as MicroEmu.Lcdui.Image);
                     return new M3gImage2D(IMG_RGBA, 1, 1);
                 case "javax/microedition/m3g/Texture2D":
-                    return new M3gTexture2D(args != null && args.Length > 0 ? args[0] as M3gImage2D : null);
+                    return new M3gTexture2D(args != null && args.Length > 0 ? Unwrap(args[0]) as M3gImage2D : null);
                 case "javax/microedition/m3g/Sprite3D":
                     return new M3gSprite3D
                     {
                         Scaled = args != null && args.Length > 0 && Vm.AsInt(args[0]) != 0,
-                        Image = args != null && args.Length > 1 ? args[1] as M3gImage2D : null,
-                        Appearance = args != null && args.Length > 2 ? args[2] as M3gAppearance : null,
+                        Image = args != null && args.Length > 1 ? Unwrap(args[1]) as M3gImage2D : null,
+                        Appearance = args != null && args.Length > 2 ? Unwrap(args[2]) as M3gAppearance : null,
                     };
                 case "javax/microedition/m3g/Mesh":
                     return InitMesh(new M3gMesh(), desc, args);
@@ -1766,7 +1766,7 @@ namespace MicroEmu.Interp
                 {
                     var sm = new M3gSkinnedMesh();
                     InitMesh(sm, desc, args);
-                    if (args != null && args.Length >= 4) sm.Skeleton = args[3] as M3gGroup;
+                    if (args != null && args.Length >= 4) sm.Skeleton = Unwrap(args[3]) as M3gGroup;
                     return sm;
                 }
                 case "javax/microedition/m3g/MorphingMesh":
@@ -1774,20 +1774,20 @@ namespace MicroEmu.Interp
                     var mm = new M3gMorphingMesh();
                     if (args != null && args.Length >= 4)
                     {
-                        mm.Vertices = args[0] as M3gVertexBuffer;
+                        mm.Vertices = Unwrap(args[0]) as M3gVertexBuffer;
                         mm.Targets = ToArray<M3gVertexBuffer>(args[1]);
                         mm.Weights = new float[mm.Targets.Length];
                         if (args[2] is object[]) mm.Submeshes = ToArray<M3gIndexBuffer>(args[2]);
-                        else if (args[2] is M3gIndexBuffer) mm.Submeshes = new[] { (M3gIndexBuffer)args[2] };
+                        else if (Unwrap(args[2]) is M3gIndexBuffer) mm.Submeshes = new[] { (M3gIndexBuffer)Unwrap(args[2]) };
                         if (args[3] is object[]) mm.Appearances = ToArray<M3gAppearance>(args[3]);
-                        else if (args[3] is M3gAppearance) mm.Appearances = new[] { (M3gAppearance)args[3] };
+                        else if (Unwrap(args[3]) is M3gAppearance) mm.Appearances = new[] { (M3gAppearance)Unwrap(args[3]) };
                     }
                     return mm;
                 }
                 case "javax/microedition/m3g/KeyframeSequence":
                     return new M3gKeyframeSequence(Vm.AsInt(args[0]), Vm.AsInt(args[1]), Vm.AsInt(args[2]));
                 case "javax/microedition/m3g/AnimationTrack":
-                    return new M3gAnimationTrack(args[0] as M3gKeyframeSequence, Vm.AsInt(args[1]));
+                    return new M3gAnimationTrack(Unwrap(args[0]) as M3gKeyframeSequence, Vm.AsInt(args[1]));
                 default:
                     return new JM3GObject(className);
             }
@@ -1797,15 +1797,15 @@ namespace MicroEmu.Interp
         {
             if (args != null && args.Length >= 3)
             {
-                m.Vertices = args[0] as M3gVertexBuffer;
+                m.Vertices = Unwrap(args[0]) as M3gVertexBuffer;
                 if (args[1] is object[])
                 {
                     m.Submeshes = ToArray<M3gIndexBuffer>(args[1]);
                     m.SubmeshRefs = (object[])((object[])args[1]).Clone();
                 }
-                else if (args[1] is M3gIndexBuffer) m.Submeshes = new[] { (M3gIndexBuffer)args[1] };
+                else if (Unwrap(args[1]) is M3gIndexBuffer) m.Submeshes = new[] { (M3gIndexBuffer)Unwrap(args[1]) };
                 if (args[2] is object[]) m.Appearances = ToArray<M3gAppearance>(args[2]);
-                else if (args[2] is M3gAppearance) m.Appearances = new[] { (M3gAppearance)args[2] };
+                else if (Unwrap(args[2]) is M3gAppearance) m.Appearances = new[] { (M3gAppearance)Unwrap(args[2]) };
             }
             return m;
         }
@@ -1948,13 +1948,13 @@ namespace MicroEmu.Interp
                 case "isDepthBufferEnabled": return 1;
                 case "getHints": return 0;
                 case "setCamera":
-                    g3d.ActiveCamera = args[0] as M3gCamera;
-                    if (args[1] is M3gTransform) g3d.ActiveCameraTransform.Set((M3gTransform)args[1]);
+                    g3d.ActiveCamera = Unwrap(args[0]) as M3gCamera;
+                    if (Unwrap(args[1]) is M3gTransform) g3d.ActiveCameraTransform.Set((M3gTransform)Unwrap(args[1]));
                     else g3d.ActiveCameraTransform.SetIdentity();
                     return null;
                 case "getCamera":
-                    if (args != null && args.Length > 0 && args[0] is M3gTransform)
-                        ((M3gTransform)args[0]).Set(g3d.ActiveCameraTransform);
+                    if (args != null && args.Length > 0 && Unwrap(args[0]) is M3gTransform)
+                        ((M3gTransform)Unwrap(args[0])).Set(g3d.ActiveCameraTransform);
                     return g3d.ActiveCamera;
                 case "resetLights":
                     g3d.Lights.Clear(); g3d.LightTransforms.Clear();
@@ -1962,8 +1962,8 @@ namespace MicroEmu.Interp
                 case "addLight":
                 {
                     int idx = g3d.Lights.Count;
-                    g3d.Lights.Add(args[0] as M3gLight);
-                    g3d.LightTransforms.Add(args[1] is M3gTransform ? new M3gTransform((M3gTransform)args[1]) : new M3gTransform());
+                    g3d.Lights.Add(Unwrap(args[0]) as M3gLight);
+                    g3d.LightTransforms.Add(Unwrap(args[1]) is M3gTransform ? new M3gTransform((M3gTransform)Unwrap(args[1])) : new M3gTransform());
                     return idx;
                 }
                 case "setLight":
@@ -1971,8 +1971,8 @@ namespace MicroEmu.Interp
                     int idx = Vm.AsInt(args[0]);
                     if (idx >= 0 && idx < g3d.Lights.Count)
                     {
-                        g3d.Lights[idx] = args[1] as M3gLight;
-                        g3d.LightTransforms[idx] = args[2] is M3gTransform ? new M3gTransform((M3gTransform)args[2]) : new M3gTransform();
+                        g3d.Lights[idx] = Unwrap(args[1]) as M3gLight;
+                        g3d.LightTransforms[idx] = Unwrap(args[2]) is M3gTransform ? new M3gTransform((M3gTransform)Unwrap(args[2])) : new M3gTransform();
                     }
                     return null;
                 }
@@ -1981,21 +1981,21 @@ namespace MicroEmu.Interp
                 {
                     int idx = Vm.AsInt(args[0]);
                     if (idx < 0 || idx >= g3d.Lights.Count) return null;
-                    if (args.Length > 1 && args[1] is M3gTransform) ((M3gTransform)args[1]).Set(g3d.LightTransforms[idx]);
+                    if (args.Length > 1 && Unwrap(args[1]) is M3gTransform) ((M3gTransform)Unwrap(args[1])).Set(g3d.LightTransforms[idx]);
                     return g3d.Lights[idx];
                 }
                 case "clear":
-                    M3gRasterizer.Clear(g3d, args != null && args.Length > 0 ? args[0] as M3gBackground : null);
+                    M3gRasterizer.Clear(g3d, args != null && args.Length > 0 ? Unwrap(args[0]) as M3gBackground : null);
                     return null;
                 case "render":
                     if (desc == "(Ljavax/microedition/m3g/World;)V")
-                        M3gRasterizer.RenderWorld(g3d, args[0] as M3gWorld);
+                        M3gRasterizer.RenderWorld(g3d, Unwrap(args[0]) as M3gWorld);
                     else if (desc == "(Ljavax/microedition/m3g/Node;Ljavax/microedition/m3g/Transform;)V")
-                        M3gRasterizer.RenderNode(g3d, args[0] as M3gNode, args[1] as M3gTransform);
+                        M3gRasterizer.RenderNode(g3d, Unwrap(args[0]) as M3gNode, Unwrap(args[1]) as M3gTransform);
                     else if (desc == "(Ljavax/microedition/m3g/VertexBuffer;Ljavax/microedition/m3g/IndexBuffer;Ljavax/microedition/m3g/Appearance;Ljavax/microedition/m3g/Transform;)V")
-                        M3gRasterizer.RenderMesh(g3d, args[0] as M3gVertexBuffer, args[1] as M3gIndexBuffer, args[2] as M3gAppearance, args[3] as M3gTransform, -1);
+                        M3gRasterizer.RenderMesh(g3d, Unwrap(args[0]) as M3gVertexBuffer, Unwrap(args[1]) as M3gIndexBuffer, Unwrap(args[2]) as M3gAppearance, Unwrap(args[3]) as M3gTransform, -1);
                     else if (desc == "(Ljavax/microedition/m3g/VertexBuffer;Ljavax/microedition/m3g/IndexBuffer;Ljavax/microedition/m3g/Appearance;Ljavax/microedition/m3g/Transform;I)V")
-                        M3gRasterizer.RenderMesh(g3d, args[0] as M3gVertexBuffer, args[1] as M3gIndexBuffer, args[2] as M3gAppearance, args[3] as M3gTransform, Vm.AsInt(args[4]));
+                        M3gRasterizer.RenderMesh(g3d, Unwrap(args[0]) as M3gVertexBuffer, Unwrap(args[1]) as M3gIndexBuffer, Unwrap(args[2]) as M3gAppearance, Unwrap(args[3]) as M3gTransform, Vm.AsInt(args[4]));
                     return null;
             }
             return DefaultReturn(desc);
@@ -2008,12 +2008,12 @@ namespace MicroEmu.Interp
                 case "setIdentity": t.SetIdentity(); return null;
                 case "set":
                     if (args[0] is float[]) t.Set((float[])args[0]);
-                    else if (args[0] is M3gTransform) t.Set((M3gTransform)args[0]);
+                    else if (Unwrap(args[0]) is M3gTransform) t.Set((M3gTransform)Unwrap(args[0]));
                     return null;
                 case "get": t.Get((float[])args[0]); return null;
                 case "invert": t.Invert(); return null;
                 case "transpose": t.Transpose(); return null;
-                case "postMultiply": t.PostMultiply((M3gTransform)args[0]); return null;
+                case "postMultiply": t.PostMultiply((M3gTransform)Unwrap(args[0])); return null;
                 case "postTranslate": t.PostTranslate(Vm.AsFloat(args[0]), Vm.AsFloat(args[1]), Vm.AsFloat(args[2])); return null;
                 case "postScale": t.PostScale(Vm.AsFloat(args[0]), Vm.AsFloat(args[1]), Vm.AsFloat(args[2])); return null;
                 case "postRotate": t.PostRotate(Vm.AsFloat(args[0]), Vm.AsFloat(args[1]), Vm.AsFloat(args[2]), Vm.AsFloat(args[3])); return null;
@@ -2021,7 +2021,7 @@ namespace MicroEmu.Interp
                 case "transform":
                     if (desc == "([F)V") t.TransformVectors((float[])args[0]);
                     else if (desc == "(Ljavax/microedition/m3g/VertexArray;[FZ)V")
-                        t.TransformVertexArray(args[0] as M3gVertexArray, (float[])args[1], Vm.AsInt(args[2]) != 0);
+                        t.TransformVertexArray(Unwrap(args[0]) as M3gVertexArray, (float[])args[1], Vm.AsInt(args[2]) != 0);
                     return null;
             }
             return DefaultReturn(desc);
@@ -2055,8 +2055,8 @@ namespace MicroEmu.Interp
                 case "getUserID": res = o.UserId; return true;
                 case "setUserObject": o.UserObject = args[0]; return true;
                 case "getUserObject": res = o.UserObject; return true;
-                case "addAnimationTrack": if (args[0] is M3gAnimationTrack) o.AnimationTracks.Add((M3gAnimationTrack)args[0]); return true;
-                case "removeAnimationTrack": o.AnimationTracks.Remove(args[0] as M3gAnimationTrack); return true;
+                case "addAnimationTrack": if (Unwrap(args[0]) is M3gAnimationTrack) o.AnimationTracks.Add((M3gAnimationTrack)Unwrap(args[0])); return true;
+                case "removeAnimationTrack": o.AnimationTracks.Remove(Unwrap(args[0]) as M3gAnimationTrack); return true;
                 case "getAnimationTrackCount": res = o.AnimationTracks.Count; return true;
                 case "getAnimationTrack": res = o.AnimationTracks[Vm.AsInt(args[0])]; return true;
             }
@@ -2078,12 +2078,12 @@ namespace MicroEmu.Interp
                 case "postRotate": t.PostRotate(Vm.AsFloat(args[0]), Vm.AsFloat(args[1]), Vm.AsFloat(args[2]), Vm.AsFloat(args[3])); return true;
                 case "preRotate": t.PreRotate(Vm.AsFloat(args[0]), Vm.AsFloat(args[1]), Vm.AsFloat(args[2]), Vm.AsFloat(args[3])); return true;
                 case "getOrientation": t.GetOrientation((float[])args[0]); return true;
-                case "setTransform": t.ExtraTransform = args[0] is M3gTransform ? new M3gTransform((M3gTransform)args[0]) : null; return true;
+                case "setTransform": t.ExtraTransform = Unwrap(args[0]) is M3gTransform ? new M3gTransform((M3gTransform)Unwrap(args[0])) : null; return true;
                 case "getTransform":
-                    if (t.ExtraTransform != null) ((M3gTransform)args[0]).Set(t.ExtraTransform);
-                    else ((M3gTransform)args[0]).SetIdentity();
+                    if (t.ExtraTransform != null) ((M3gTransform)Unwrap(args[0])).Set(t.ExtraTransform);
+                    else ((M3gTransform)Unwrap(args[0])).SetIdentity();
                     return true;
-                case "getCompositeTransform": t.GetCompositeTransform((M3gTransform)args[0]); return true;
+                case "getCompositeTransform": t.GetCompositeTransform((M3gTransform)Unwrap(args[0])); return true;
             }
             return false;
         }
@@ -2102,13 +2102,13 @@ namespace MicroEmu.Interp
                 case "getAlphaFactor": res = n.AlphaFactor; return true;
                 case "setScope": n.Scope = Vm.AsInt(args[0]); return true;
                 case "getScope": res = n.Scope; return true;
-                case "getTransformTo": res = n.GetTransformTo(args[0] as M3gNode, args[1] as M3gTransform) ? 1 : 0; return true;
+                case "getTransformTo": res = n.GetTransformTo(Unwrap(args[0]) as M3gNode, Unwrap(args[1]) as M3gTransform) ? 1 : 0; return true;
                 case "setAlignment":
-                    n.ZRef = args[0] as M3gNode; n.ZTarget = Vm.AsInt(args[1]);
-                    n.YRef = args[2] as M3gNode; n.YTarget = Vm.AsInt(args[3]);
+                    n.ZRef = Unwrap(args[0]) as M3gNode; n.ZTarget = Vm.AsInt(args[1]);
+                    n.YRef = Unwrap(args[2]) as M3gNode; n.YTarget = Vm.AsInt(args[3]);
                     return true;
                 case "align":
-                    n.Align(args != null && args.Length > 0 ? args[0] as M3gNode : null);
+                    n.Align(args != null && args.Length > 0 ? Unwrap(args[0]) as M3gNode : null);
                     return true;
                 case "getAlignmentReference": res = Vm.AsInt(args[0]) == NODE_Z_AXIS ? n.ZRef : n.YRef; return true;
                 case "getAlignmentTarget": res = Vm.AsInt(args[0]) == NODE_Z_AXIS ? n.ZTarget : n.YTarget; return true;
@@ -2121,20 +2121,20 @@ namespace MicroEmu.Interp
             res = null;
             switch (name)
             {
-                case "addChild": g.AddChild(args[0] as M3gNode); return true;
-                case "removeChild": g.RemoveChild(args[0] as M3gNode); return true;
+                case "addChild": g.AddChild(Unwrap(args[0]) as M3gNode); return true;
+                case "removeChild": g.RemoveChild(Unwrap(args[0]) as M3gNode); return true;
                 case "getChildCount": res = g.Children.Count; return true;
                 case "getChild": res = g.Children[Vm.AsInt(args[0])]; return true;
                 case "pick":
                     if (args != null && args.Length == 5)
                     {
                         res = PickCamera(g, Vm.AsInt(args[0]), Vm.AsFloat(args[1]), Vm.AsFloat(args[2]),
-                            args[3] as M3gCamera, args[4] as M3gRayIntersection) ? 1 : 0;
+                            Unwrap(args[3]) as M3gCamera, Unwrap(args[4]) as M3gRayIntersection) ? 1 : 0;
                     }
                     else if (args != null && args.Length == 8)
                     {
                         res = PickRay(g, Vm.AsInt(args[0]), Vm.AsFloat(args[1]), Vm.AsFloat(args[2]), Vm.AsFloat(args[3]),
-                            Vm.AsFloat(args[4]), Vm.AsFloat(args[5]), Vm.AsFloat(args[6]), args[7] as M3gRayIntersection) ? 1 : 0;
+                            Vm.AsFloat(args[4]), Vm.AsFloat(args[5]), Vm.AsFloat(args[6]), Unwrap(args[7]) as M3gRayIntersection) ? 1 : 0;
                     }
                     else res = 0;
                     return true;
@@ -2291,9 +2291,9 @@ namespace MicroEmu.Interp
             res = null;
             switch (name)
             {
-                case "setActiveCamera": w.ActiveCamera = args[0] as M3gCamera; return true;
+                case "setActiveCamera": w.ActiveCamera = Unwrap(args[0]) as M3gCamera; return true;
                 case "getActiveCamera": res = w.ActiveCamera; return true;
-                case "setBackground": w.Background = args[0] as M3gBackground; return true;
+                case "setBackground": w.Background = Unwrap(args[0]) as M3gBackground; return true;
                 case "getBackground": res = w.Background; return true;
             }
             return false;
@@ -2306,9 +2306,9 @@ namespace MicroEmu.Interp
             {
                 case "setPerspective": c.SetPerspective(Vm.AsFloat(args[0]), Vm.AsFloat(args[1]), Vm.AsFloat(args[2]), Vm.AsFloat(args[3])); return true;
                 case "setParallel": c.SetParallel(Vm.AsFloat(args[0]), Vm.AsFloat(args[1]), Vm.AsFloat(args[2]), Vm.AsFloat(args[3])); return true;
-                case "setGeneric": c.ProjectionType = CAMERA_GENERIC; c.GenericMatrix.Set(args[0] as M3gTransform); return true;
+                case "setGeneric": c.ProjectionType = CAMERA_GENERIC; c.GenericMatrix.Set(Unwrap(args[0]) as M3gTransform); return true;
                 case "getProjection":
-                    if (args[0] is M3gTransform) ((M3gTransform)args[0]).Set(c.GenericMatrix);
+                    if (Unwrap(args[0]) is M3gTransform) ((M3gTransform)Unwrap(args[0])).Set(c.GenericMatrix);
                     else if (args[0] is float[])
                     {
                         var p = (float[])args[0];
@@ -2359,7 +2359,7 @@ namespace MicroEmu.Interp
                     return true;
                 }
                 case "getAppearance": res = m.Appearances[Vm.AsInt(args[0])]; return true;
-                case "setAppearance": m.Appearances[Vm.AsInt(args[0])] = args[1] as M3gAppearance; return true;
+                case "setAppearance": m.Appearances[Vm.AsInt(args[0])] = Unwrap(args[1]) as M3gAppearance; return true;
             }
             return false;
         }
@@ -2372,7 +2372,7 @@ namespace MicroEmu.Interp
                 case "getSkeleton": res = sm.Skeleton; return true;
                 case "addTransform":
                 {
-                    var bone = args[0] as M3gNode;
+                    var bone = Unwrap(args[0]) as M3gNode;
                     M3gTransform bindInv = null;
                     if (bone != null)
                     {
@@ -2393,11 +2393,11 @@ namespace MicroEmu.Interp
                     return true;
                 }
                 case "getBoneTransform":
-                    if (args[0] is M3gNode && args[1] is M3gTransform)
-                        ((M3gNode)args[0]).GetTransformTo(sm, (M3gTransform)args[1]);
+                    if (Unwrap(args[0]) is M3gNode && Unwrap(args[1]) is M3gTransform)
+                        ((M3gNode)Unwrap(args[0])).GetTransformTo(sm, (M3gTransform)Unwrap(args[1]));
                     return true;
                 case "getBoneVertices":
-                    res = sm.GetBoneVertices(args[0] as M3gNode, args[1] as int[], args[2] as float[]);
+                    res = sm.GetBoneVertices(Unwrap(args[0]) as M3gNode, args[1] as int[], args[2] as float[]);
                     return true;
             }
             return false;
@@ -2422,9 +2422,9 @@ namespace MicroEmu.Interp
             switch (name)
             {
                 case "isScaled": res = s.Scaled ? 1 : 0; return true;
-                case "setImage": s.Image = args[0] as M3gImage2D; return true;
+                case "setImage": s.Image = Unwrap(args[0]) as M3gImage2D; return true;
                 case "getImage": res = s.Image; return true;
-                case "setAppearance": s.Appearance = args[0] as M3gAppearance; return true;
+                case "setAppearance": s.Appearance = Unwrap(args[0]) as M3gAppearance; return true;
                 case "getAppearance": res = s.Appearance; return true;
                 case "setCrop": s.CropX = Vm.AsInt(args[0]); s.CropY = Vm.AsInt(args[1]); s.CropW = Vm.AsInt(args[2]); s.CropH = Vm.AsInt(args[3]); return true;
                 case "getCropX": res = s.CropX; return true;
@@ -2440,7 +2440,7 @@ namespace MicroEmu.Interp
             res = null;
             switch (name)
             {
-                case "setImage": t.Image = args[0] as M3gImage2D; return true;
+                case "setImage": t.Image = Unwrap(args[0]) as M3gImage2D; return true;
                 case "getImage": res = t.Image; return true;
                 case "setFiltering": t.LevelFilter = Vm.AsInt(args[0]); t.ImageFilter = Vm.AsInt(args[1]); return true;
                 case "getLevelFilter": res = t.LevelFilter; return true;
@@ -2467,7 +2467,7 @@ namespace MicroEmu.Interp
                 case "isColorClearEnabled": res = b.ColorClearEnable ? 1 : 0; return true;
                 case "setDepthClearEnable": b.DepthClearEnable = Vm.AsInt(args[0]) != 0; return true;
                 case "isDepthClearEnabled": res = b.DepthClearEnable ? 1 : 0; return true;
-                case "setImage": b.Image = args[0] as M3gImage2D; return true;
+                case "setImage": b.Image = Unwrap(args[0]) as M3gImage2D; return true;
                 case "getImage": res = b.Image; return true;
                 case "setImageMode": b.ModeX = Vm.AsInt(args[0]); b.ModeY = Vm.AsInt(args[1]); return true;
                 case "getImageModeX": res = b.ModeX; return true;
@@ -2596,15 +2596,15 @@ namespace MicroEmu.Interp
             {
                 case "setLayer": a.Layer = Vm.AsInt(args[0]); return true;
                 case "getLayer": res = a.Layer; return true;
-                case "setPolygonMode": a.PolygonMode = args[0] as M3gPolygonMode; return true;
+                case "setPolygonMode": a.PolygonMode = Unwrap(args[0]) as M3gPolygonMode; return true;
                 case "getPolygonMode": res = a.PolygonMode; return true;
-                case "setCompositingMode": a.CompositingMode = args[0] as M3gCompositingMode; return true;
+                case "setCompositingMode": a.CompositingMode = Unwrap(args[0]) as M3gCompositingMode; return true;
                 case "getCompositingMode": res = a.CompositingMode; return true;
-                case "setMaterial": a.Material = args[0] as M3gMaterial; return true;
+                case "setMaterial": a.Material = Unwrap(args[0]) as M3gMaterial; return true;
                 case "getMaterial": res = a.Material; return true;
-                case "setFog": a.Fog = args[0] as M3gFog; return true;
+                case "setFog": a.Fog = Unwrap(args[0]) as M3gFog; return true;
                 case "getFog": res = a.Fog; return true;
-                case "setTexture": a.Textures[Vm.AsInt(args[0])] = args[1] as M3gTexture2D; return true;
+                case "setTexture": a.Textures[Vm.AsInt(args[0])] = Unwrap(args[1]) as M3gTexture2D; return true;
                 case "getTexture": res = a.Textures[Vm.AsInt(args[0])]; return true;
             }
             return false;
@@ -2750,7 +2750,7 @@ namespace MicroEmu.Interp
             {
                 case "getKeyframeSequence": res = at.Sequence; return true;
                 case "getTargetProperty": res = at.TargetProperty; return true;
-                case "setController": at.Controller = args[0] as M3gAnimationController; return true;
+                case "setController": at.Controller = Unwrap(args[0]) as M3gAnimationController; return true;
                 case "getController": res = at.Controller; return true;
             }
             return false;
