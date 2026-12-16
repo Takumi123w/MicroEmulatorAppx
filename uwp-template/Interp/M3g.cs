@@ -1693,6 +1693,12 @@ namespace MicroEmu.Interp
                 if (!ParentMap.TryGetValue(cur, out next)) break;
                 cur = next;
             }
+            // Compatibility shim (Tank Battle): the game casts plain Mesh objects to SkinnedMesh.
+            if (targetClass == "javax/microedition/m3g/SkinnedMesh" && o is M3gMesh && !(o is M3gSkinnedMesh))
+            {
+                Libraries.LogLine("[Shim] Mesh accepted as SkinnedMesh");
+                return true;
+            }
             return false;
         }
 
@@ -2326,6 +2332,8 @@ namespace MicroEmu.Interp
             switch (name)
             {
                 case "getVertexBuffer": res = m.Vertices; return true;
+                // Compatibility shim (Tank Battle): a plain Mesh has no skeleton.
+                case "getSkeleton": res = null; return true;
                 case "getSubmeshCount": res = m.Submeshes.Length; return true;
                 case "getIndexBuffer": res = m.Submeshes[Vm.AsInt(args[0])]; return true;
                 case "getAppearance": res = m.Appearances[Vm.AsInt(args[0])]; return true;
