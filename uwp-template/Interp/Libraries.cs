@@ -1673,7 +1673,7 @@ namespace MicroEmu.Interp
                     finally { if (mayBlock) Vm.ReacquireGilAfterBlocking(); }
                     return true;
                 case "markSupported()Z":
-                    result = s.CanSeek;
+                    result = Bool(s.CanSeek);
                     return true;
                 case "mark(I)V":
                 {
