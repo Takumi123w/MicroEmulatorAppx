@@ -390,6 +390,7 @@ namespace MicroEmu.Interp
             return o is JGraphics || o is JDirectGraphics || o is JDisplay || o is InterpCanvas || o is MidletState
                    || o is MicroEmu.Lcdui.Image || o is MicroEmu.Lcdui.Displayable
                    || o is MicroEmu.Lcdui.Item || o is MicroEmu.Lcdui.Command || o is MicroEmu.Lcdui.Ticker
+                   || o is MicroEmu.Lcdui.AlertType
                    || o is MicroEmu.Lcdui.Font || o is Layer || o is LayerManager;
         }
 
@@ -674,6 +675,14 @@ namespace MicroEmu.Interp
 
             var ticker = host as Ticker;
             if (ticker != null) return TickerCall(ticker, name, desc, a);
+
+            var alertType = host as AlertType;
+            if (alertType != null)
+            {
+                if (name == "playSound" && desc == "(Ljavax/microedition/lcdui/Display;)Z")
+                    return alertType.PlaySound(null) ? 1 : 0;
+                throw new MissingMethodException("AlertType." + name + desc + " is not supported yet");
+            }
 
             var si = host as StringItem;
             if (si != null) return StringItemCall(vm, si, name, desc, a);
@@ -1380,6 +1389,7 @@ namespace MicroEmu.Interp
                 case "deleteAll()V": list.DeleteAll(); return null;
                 case "set(ILjava/lang/String;Ljavax/microedition/lcdui/Image;)V": list.Set((int)a[0], (string)a[1], a[2] as MicroEmu.Lcdui.Image); return null;
                 case "getString(I)Ljava/lang/String;": return list.GetString((int)a[0]);
+                case "getImage(I)Ljavax/microedition/lcdui/Image;": return list.GetImage((int)a[0]);
                 case "isSelected(I)Z": return list.IsSelected((int)a[0]) ? 1 : 0;
                 case "setSelectedIndex(IZ)V": list.SetSelectedIndex((int)a[0], (int)a[1] != 0); return null;
                 case "getSelectedIndex()I": return list.GetSelectedIndex();
@@ -1390,6 +1400,11 @@ namespace MicroEmu.Interp
                     CopyBoolArrayBack(a[0], flags);
                     return count;
                 }
+                case "setSelectedFlags([Z)V": list.SetSelectedFlags(ToBoolArray(a[0])); return null;
+                case "getFitPolicy()I": return list.GetFitPolicy();
+                case "setFitPolicy(I)V": list.SetFitPolicy((int)a[0]); return null;
+                case "getFont(I)Ljavax/microedition/lcdui/Font;": return list.GetFont((int)a[0]);
+                case "setFont(ILjavax/microedition/lcdui/Font;)V": list.SetFont((int)a[0], a[1] as Font); return null;
             }
             object baseResult = DisplayableCall(vm, list, name, desc, a);
             if (baseResult != null || name == "setTitle" || name == "addCommand" || name == "removeCommand" || name == "setCommandListener" || name == "setTicker")
@@ -1405,12 +1420,35 @@ namespace MicroEmu.Interp
                 case "getString()Ljava/lang/String;": return tb.GetString();
                 case "setString(Ljava/lang/String;)V": tb.SetString((string)a[0]); return null;
                 case "insert(Ljava/lang/String;I)V": tb.Insert((string)a[0], (int)a[1]); return null;
+                case "insert([CIII)V": tb.Insert((char[])a[0], (int)a[1], (int)a[2], (int)a[3]); return null;
                 case "delete(II)V": tb.Delete((int)a[0], (int)a[1]); return null;
+                case "getChars([C)I":
+                {
+                    string s = tb.GetString();
+                    var dst = (char[])a[0];
+                    if (dst.Length < s.Length) throw new ArgumentException("data too small");
+                    s.CopyTo(0, dst, 0, s.Length);
+                    return s.Length;
+                }
+                case "setChars([C)V":
+                {
+                    var data = (char[])a[0];
+                    tb.SetString(data == null ? null : new string(data));
+                    return null;
+                }
+                case "setChars([CII)V":
+                {
+                    var data = (char[])a[0];
+                    tb.SetString(data == null ? null : new string(data, (int)a[1], (int)a[2]));
+                    return null;
+                }
                 case "getMaxSize()I": return tb.GetMaxSize();
                 case "setMaxSize(I)I": tb.SetMaxSize((int)a[0]); return tb.GetMaxSize();
                 case "setMaxSize(I)V": tb.SetMaxSize((int)a[0]); return null;
+                case "getCaretPosition()I": return tb.GetCaretPosition();
                 case "getConstraints()I": return tb.GetConstraints();
                 case "setConstraints(I)V": tb.SetConstraints((int)a[0]); return null;
+                case "setInitialInputMode(Ljava/lang/String;)V": tb.SetInitialInputMode((string)a[0]); return null;
             }
             object baseResult = DisplayableCall(vm, tb, name, desc, a);
             if (baseResult != null || name == "setTitle" || name == "addCommand" || name == "removeCommand" || name == "setCommandListener" || name == "setTicker")
