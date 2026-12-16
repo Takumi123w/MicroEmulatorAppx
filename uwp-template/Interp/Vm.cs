@@ -601,12 +601,23 @@ namespace MicroEmu.Interp
             YieldGil();
         }
 
-        // Java Thread.yield(): hand the lock over only when the UI is waiting to paint.
-        // Task.Delay(0).Wait() used to return immediately, so a game whose loop yields
-        // instead of sleeping never let the UI render and the screen looked frozen.
+        // Java Thread.yield() / Canvas.serviceRepaints(): really give up the CPU.
+        // GameCanvas games don't take the interpreter lock to paint, so YieldIfWaiting()
+        // was a no-op for them and their loop starved the UI thread at 100% CPU.
+        // Task.Delay(0).Wait() also returned immediately. UWP has no Thread.Yield, so
+        // queue an empty work item and block on it: the OS schedules other threads
+        // (including the UI repaint) while this thread waits, without a timer delay.
         internal static void YieldThread()
         {
-            YieldIfWaiting();
+            if (SuppressYield || MonitorDepth != 0) return;
+            // Plain Canvas paint needs the VM lock, so hand it over if the UI is
+            // blocked on it. GameCanvas never takes the lock, so just give up the CPU.
+            if (_gilDepth > 0 && System.Threading.Volatile.Read(ref _gilWaiting) > 0)
+            {
+                YieldGil();
+                return;
+            }
+            System.Threading.Tasks.Task.Run(() => { }).Wait();
         }
 
         // Gives the lock up while blocked (sleep), if this thread holds it.

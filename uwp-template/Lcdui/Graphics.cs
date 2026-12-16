@@ -427,7 +427,14 @@ namespace MicroEmu.Lcdui
                     if (sx < 0 || sy < 0 || sx >= w || sy >= h) continue;
                     int px = left + dx + _translateX;
                     if (px < _clipX || px >= _clipX + _clipW) continue;
-                    Blend(img.Pixels[(ys + sy) * img.Width + xs + sx], py * _bufferWidth + px);
+                    int src = img.Pixels[(ys + sy) * img.Width + xs + sx];
+                    int sa = (src >> 24) & 0xFF;
+                    if (sa == 0) continue;
+                    int idx = py * _bufferWidth + px;
+                    // Rotated/mirrored sprites are almost entirely opaque; handle that
+                    // case inline instead of paying a Blend() call for every pixel.
+                    if (sa == 255) _buffer[idx] = unchecked((int)0xFF000000) | (src & 0x00FFFFFF);
+                    else Blend(src, idx);
                 }
             }
         }

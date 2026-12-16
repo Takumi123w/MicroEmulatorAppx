@@ -28,6 +28,15 @@ namespace MicroEmu.Lcdui.Game
         private int _collWidth;
         private int _collHeight;
 
+        // Cached opacity mask for pixel-level collisions. A game can test the same
+        // sprite against dozens of others every frame; rebuilding the mask and going
+        // through per-pixel delegates each time was far too expensive on W10M.
+        private bool[] _mask;
+        private int _maskFrame = -1;
+        private int _maskTransform = -1;
+        private Image _maskImage;
+        private int _maskW, _maskH;
+
         public Sprite(Image img) : this(img, img == null ? 0 : img.Width, img == null ? 0 : img.Height) { }
 
         public Sprite(Image img, int frameWidth, int frameHeight) : base(0, 0, frameWidth, frameHeight, true)
@@ -96,10 +105,17 @@ namespace MicroEmu.Lcdui.Game
         }
 
         // Pixel mask of the current frame after the transform: true where the pixel is opaque.
+        // Cached until the frame, transform or image changes.
         private bool[] Mask(out int mw, out int mh)
         {
-            int w = GetWidth(), h = GetHeight();
             int f = CurrentFrame();
+            if (_mask != null && _maskFrame == f && _maskTransform == _transform && ReferenceEquals(_maskImage, _img))
+            {
+                mw = _maskW;
+                mh = _maskH;
+                return _mask;
+            }
+            int w = GetWidth(), h = GetHeight();
             int fx = w * (f % _cols), fy = h * (f / _cols);
             mw = Swaps(_transform) ? h : w;
             mh = Swaps(_transform) ? w : h;
@@ -114,6 +130,12 @@ namespace MicroEmu.Lcdui.Game
                     mask[oy * mw + ox] = true;
                 }
             }
+            _mask = mask;
+            _maskFrame = f;
+            _maskTransform = _transform;
+            _maskImage = _img;
+            _maskW = mw;
+            _maskH = mh;
             return mask;
         }
 
@@ -122,16 +144,49 @@ namespace MicroEmu.Lcdui.Game
             return _sequence == null ? _frame : _sequence[_frame];
         }
 
-        // Shared pixel-overlap test over the rectangles of two layers. Each opaque test takes absolute
-        // screen coordinates.
-        private static bool PixelOverlap(int ax0, int ay0, int aw, int ah, Func<int, int, bool> aOpaque,
-                                         int bx0, int by0, int bw, int bh, Func<int, int, bool> bOpaque)
+        // Direct loops instead of Func<int,int,bool> callbacks: the old version invoked two
+        // closures (with GetX()/GetY() calls) for every overlapping pixel, every test.
+        private static bool MaskMaskOverlap(int ax0, int ay0, int aw, int ah, bool[] a,
+                                            int bx0, int by0, int bw, int bh, bool[] b)
         {
             int x0 = Math.Max(ax0, bx0), x1 = Math.Min(ax0 + aw, bx0 + bw);
             int y0 = Math.Max(ay0, by0), y1 = Math.Min(ay0 + ah, by0 + bh);
             for (int y = y0; y < y1; y++)
+            {
+                int ai = (y - ay0) * aw, bi = (y - by0) * bw;
                 for (int x = x0; x < x1; x++)
-                    if (aOpaque(x, y) && bOpaque(x, y)) return true;
+                    if (a[ai + (x - ax0)] && b[bi + (x - bx0)]) return true;
+            }
+            return false;
+        }
+
+        private static bool MaskImageOverlap(int ax0, int ay0, int aw, int ah, bool[] a,
+                                             Image image, int ix, int iy)
+        {
+            int x0 = Math.Max(ax0, ix), x1 = Math.Min(ax0 + aw, ix + image.Width);
+            int y0 = Math.Max(ay0, iy), y1 = Math.Min(ay0 + ah, iy + image.Height);
+            int stride = image.Width;
+            int[] pixels = image.Pixels;
+            for (int y = y0; y < y1; y++)
+            {
+                int ai = (y - ay0) * aw, bi = (y - iy) * stride;
+                for (int x = x0; x < x1; x++)
+                    if (a[ai + (x - ax0)] && (pixels[bi + (x - ix)] >> 24) != 0) return true;
+            }
+            return false;
+        }
+
+        private static bool MaskLayerOverlap(int ax0, int ay0, int aw, int ah, bool[] a,
+                                             TiledLayer layer, int lx, int ly)
+        {
+            int x0 = Math.Max(ax0, lx), x1 = Math.Min(ax0 + aw, lx + layer.GetColumns() * layer.GetCellWidth());
+            int y0 = Math.Max(ay0, ly), y1 = Math.Min(ay0 + ah, ly + layer.GetRows() * layer.GetCellHeight());
+            for (int y = y0; y < y1; y++)
+            {
+                int ai = (y - ay0) * aw;
+                for (int x = x0; x < x1; x++)
+                    if (a[ai + (x - ax0)] && layer.OpaqueAt(x - lx, y - ly)) return true;
+            }
             return false;
         }
 
@@ -147,10 +202,7 @@ namespace MicroEmu.Lcdui.Game
             }
             int mw, mh;
             bool[] mask = Mask(out mw, out mh);
-            return PixelOverlap(GetX(), GetY(), mw, mh,
-                (x, y) => mask[(y - GetY()) * mw + (x - GetX())],
-                iX, iY, image.Width, image.Height,
-                (x, y) => (image.Pixels[(y - iY) * image.Width + (x - iX)] >> 24) != 0);
+            return MaskImageOverlap(GetX(), GetY(), mw, mh, mask, image, iX, iY);
         }
 
         public bool CollidesWith(TiledLayer layer, bool pixelLevel)
@@ -176,10 +228,7 @@ namespace MicroEmu.Lcdui.Game
             }
             int mw, mh;
             bool[] mask = Mask(out mw, out mh);
-            return PixelOverlap(GetX(), GetY(), mw, mh,
-                (x, y) => mask[(y - GetY()) * mw + (x - GetX())],
-                lx, ly, lw, lh,
-                (x, y) => layer.OpaqueAt(x - lx, y - ly));
+            return MaskLayerOverlap(GetX(), GetY(), mw, mh, mask, layer, lx, ly);
         }
 
         public bool CollidesWith(Sprite other, bool pixelLevel)
@@ -194,10 +243,8 @@ namespace MicroEmu.Lcdui.Game
             int mw, mh, nw, nh;
             bool[] mask = Mask(out mw, out mh);
             bool[] omask = other.Mask(out nw, out nh);
-            return PixelOverlap(GetX(), GetY(), mw, mh,
-                (x, y) => mask[(y - GetY()) * mw + (x - GetX())],
-                other.GetX(), other.GetY(), nw, nh,
-                (x, y) => omask[(y - other.GetY()) * nw + (x - other.GetX())]);
+            return MaskMaskOverlap(GetX(), GetY(), mw, mh, mask,
+                                   other.GetX(), other.GetY(), nw, nh, omask);
         }
 
         public void DefineReferencePixel(int x, int y)
@@ -231,6 +278,7 @@ namespace MicroEmu.Lcdui.Game
             if (sequence == null)
             {
                 _sequence = null;
+                _mask = null;
                 return;
             }
             if (sequence.Length == 0) throw new ArgumentException("empty sequence");
@@ -239,6 +287,7 @@ namespace MicroEmu.Lcdui.Game
                 if (v > max || v < 0) throw new IndexOutOfRangeException("frame index outside the sheet");
             _sequence = sequence;
             _frame = 0;
+            _mask = null;
         }
 
         public int GetFrame() { return _frame; }
@@ -252,16 +301,19 @@ namespace MicroEmu.Lcdui.Game
         {
             if (frame < 0 || frame >= GetFrameSequenceLength()) throw new IndexOutOfRangeException("frame");
             _frame = frame;
+            _mask = null;
         }
 
         public void NextFrame()
         {
             _frame = _frame == GetFrameSequenceLength() - 1 ? 0 : _frame + 1;
+            _mask = null;
         }
 
         public void PrevFrame()
         {
             _frame = _frame == 0 ? GetFrameSequenceLength() - 1 : _frame - 1;
+            _mask = null;
         }
 
         public void SetImage(Image img, int frameWidth, int frameHeight)
@@ -273,6 +325,7 @@ namespace MicroEmu.Lcdui.Game
             int oldFrames = _rows * _cols;
             SetSize(frameWidth, frameHeight);
             _img = img;
+            _mask = null;
             _cols = img.Width / frameWidth;
             _rows = img.Height / frameHeight;
             if (_rows * _cols < oldFrames)
@@ -310,6 +363,7 @@ namespace MicroEmu.Lcdui.Game
             MapPoint(transform, _refX, _refY, GetWidth(), GetHeight(), out newX, out newY);
             Move(oldX - newX, oldY - newY);
             _transform = transform;
+            _mask = null;
         }
     }
 }

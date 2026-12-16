@@ -696,7 +696,10 @@ namespace MicroEmu.Interp
                 case "repaint(IIII)V":
                     c.Repaint(); return null;
                 case "serviceRepaints()V":
-                    Vm.YieldIfWaiting();
+                    // Game loops call this after repaint() to let the screen keep up.
+                    // Yield the CPU even when the UI isn't waiting on the VM lock
+                    // (GameCanvas paints from a snapshot and never takes that lock).
+                    Vm.YieldThread();
                     return null;
                 case "setFullScreenMode(Z)V": c.SetFullScreenMode((int)a[0] != 0); return null;
                 case "getGameAction(I)I": return c.GetGameAction((int)a[0]);
