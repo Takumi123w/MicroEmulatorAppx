@@ -29,5 +29,3 @@ Goal: run J2ME (MIDlet) games in a Windows Phone / Lumia UWP app, built by GitHu
 - [x] Audio output for Windows 10 Mobile: `Media/AudioConverter.cs` turns formats the phone's `MediaElement` cannot play into playable ones — tone sequences and MIDI to 16-bit PCM WAV, Ogg Vorbis to WAV (vendored NVorbis, Ms-PL), raw AMR-NB to 3GP (`samr`/`damr`), and raw ADTS AAC to MP4 (`mp4a`/`esds`). `AudioFormatScanner.cs` sniffs the actual bytes (games such as Asphalt 6 label streams `audio/midi` regardless of their real format), skips vendor prefixes, and handles headerless MIDI and raw PCM. `PlayerListener` events (`opened`/`prefetched`/`started`/`stopped`/`endOfMedia`) are dispatched so games that gate playback on them work. Tests in `tests/midlet/AudioFormatTest.cs`.
 - Still open: real JSR-184 3D rendering, AMR-WB / other codecs, `invokedynamic` (not emitted by javac for target 8), float/double stream IO edge cases, and the `org.microemu` device/app layer.
 - [x] Remove HERE Maps UI and add jar loader + lcdui demo start screen
-
-ONLY ALLOW USE GITHUB ACTION
