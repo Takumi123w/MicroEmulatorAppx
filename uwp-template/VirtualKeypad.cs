@@ -127,9 +127,12 @@ namespace LumiaApp
         }
 
         private static readonly Brush BgPad = new SolidColorBrush(Color.FromArgb(255, 45, 45, 48));
-        private static readonly Brush BgSoft = new SolidColorBrush(Color.FromArgb(255, 34, 34, 38));
+        private static readonly Brush BgSoft1 = new SolidColorBrush(Color.FromArgb(255, 27, 138, 61));
+        private static readonly Brush BgSoft2 = new SolidColorBrush(Color.FromArgb(255, 196, 43, 28));
         private static readonly Brush BgOk = new SolidColorBrush(Color.FromArgb(255, 0, 108, 195));
         private static readonly Brush BorderPad = new SolidColorBrush(Color.FromArgb(255, 78, 78, 84));
+        private static readonly Brush BorderSoft1 = new SolidColorBrush(Color.FromArgb(255, 46, 184, 88));
+        private static readonly Brush BorderSoft2 = new SolidColorBrush(Color.FromArgb(255, 224, 83, 68));
         private static readonly Brush BorderOk = new SolidColorBrush(Color.FromArgb(255, 40, 148, 235));
 
         private static Button Key(string label, int code, Action<int, bool> send, double height)
@@ -141,7 +144,8 @@ namespace LumiaApp
         {
             var tile = new KeyTile { Codes = codes, Send = send };
             bool isOk = label == "OK";
-            bool isSoft = label == "Soft 1" || label == "Soft 2";
+            bool isSoft1 = label == "Soft 1";
+            bool isSoft2 = label == "Soft 2";
             var b = new Button
             {
                 Content = label,
@@ -153,8 +157,8 @@ namespace LumiaApp
                 Margin = new Thickness(2),
                 Padding = new Thickness(0),
                 FontSize = 14,
-                Background = isOk ? BgOk : (isSoft ? BgSoft : BgPad),
-                BorderBrush = isOk ? BorderOk : BorderPad,
+                Background = isOk ? BgOk : (isSoft1 ? BgSoft1 : (isSoft2 ? BgSoft2 : BgPad)),
+                BorderBrush = isOk ? BorderOk : (isSoft1 ? BorderSoft1 : (isSoft2 ? BorderSoft2 : BorderPad)),
                 BorderThickness = new Thickness(1),
                 IsTabStop = false
             };

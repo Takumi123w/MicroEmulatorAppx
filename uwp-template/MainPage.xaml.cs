@@ -835,6 +835,8 @@ namespace LumiaApp
                     Margin = new Thickness(6, 0, 0, 0),
                     Padding = new Thickness(10, 8, 10, 8),
                     VerticalAlignment = VerticalAlignment.Stretch,
+                    Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 196, 43, 28)),
+                    BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 224, 83, 68)),
                     Tag = item
                 };
                 ToolTipService.SetToolTip(btnRemove, "Remove");

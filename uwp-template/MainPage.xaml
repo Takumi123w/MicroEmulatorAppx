@@ -69,7 +69,9 @@
                 <TextBlock Grid.Column="0" Text="Full Log" FontSize="20" FontWeight="Bold" Foreground="#FFFFFF" VerticalAlignment="Center"/>
                 <Button x:Name="BtnCopyLog" Grid.Column="1" Content="Copy All" Margin="0,0,8,0" Click="BtnCopyLog_Click"/>
                 <Button Grid.Column="2" Content="Clear" Margin="0,0,8,0" Click="BtnClearLog_Click"/>
-                <Button Grid.Column="3" Content="Close" Click="BtnCloseLog_Click"/>
+                <Button Grid.Column="3" Background="#FFC42B1C" BorderBrush="#FFE05344" ToolTipService.ToolTip="Close" Click="BtnCloseLog_Click">
+                    <SymbolIcon Symbol="Cancel"/>
+                </Button>
             </Grid>
             <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
                 <TextBox x:Name="TxtFullLog" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" FontFamily="Consolas" FontSize="12" Foreground="#DDDDDD" Background="#1A1A1A" BorderThickness="0"/>
