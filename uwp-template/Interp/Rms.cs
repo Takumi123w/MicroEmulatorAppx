@@ -28,12 +28,27 @@ namespace MicroEmu.Interp
             return i;
         }
 
-        public int AddRecord(byte[] data, int offset, int length)
+        // Matches javax.microedition.rms.RecordStore: a null array is allowed only for a zero-length record
+        // (MIDlets commonly call addRecord(null, 0, 0)); anything else is a NullPointerException.
+        private static byte[] CopyRecordData(byte[] data, int offset, int length)
         {
-            if (data == null || offset < 0 || length < 0 || offset + length > data.Length)
+            if (length < 0 || offset < 0)
+                throw new JavaThrow(new JThrowable("java/lang/ArrayIndexOutOfBoundsException", null));
+            if (data == null)
+            {
+                if (length > 0) throw new JavaThrow(new JThrowable("java/lang/NullPointerException", null));
+                return new byte[0];
+            }
+            if (offset + length > data.Length)
                 throw new JavaThrow(new JThrowable("java/lang/ArrayIndexOutOfBoundsException", null));
             var r = new byte[length];
             Buffer.BlockCopy(data, offset, r, 0, length);
+            return r;
+        }
+
+        public int AddRecord(byte[] data, int offset, int length)
+        {
+            var r = CopyRecordData(data, offset, length);
             int id = _nextId++;
             _ids.Add(id);
             _records.Add(r);
@@ -49,11 +64,7 @@ namespace MicroEmu.Interp
         public void SetRecord(int id, byte[] data, int offset, int length)
         {
             int i = IndexOf(id);
-            if (data == null || offset < 0 || length < 0 || offset + length > data.Length)
-                throw new JavaThrow(new JThrowable("java/lang/ArrayIndexOutOfBoundsException", null));
-            var r = new byte[length];
-            Buffer.BlockCopy(data, offset, r, 0, length);
-            _records[i] = r;
+            _records[i] = CopyRecordData(data, offset, length);
             Rms.Persist(this);
         }
 
