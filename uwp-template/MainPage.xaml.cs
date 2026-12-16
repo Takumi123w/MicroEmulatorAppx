@@ -26,6 +26,11 @@ namespace LumiaApp
     {
         private WriteableBitmap _bitmap;
         private DispatcherTimer _tickTimer;
+        // Presentation clock. Ticker/alert time must follow real elapsed time, not a
+        // hardcoded per-tick value, now that the display is refreshed far more often.
+        // A Stopwatch is monotonic and high-resolution (DateTime.UtcNow only ticks every
+        // ~15 ms on Windows, which would make these short intervals very uneven).
+        private System.Diagnostics.Stopwatch _tickClock;
 
         private byte[] _jarData;
         private JarInfo _jarInfo;
@@ -211,9 +216,14 @@ namespace LumiaApp
             Javax.LcduiDisplay.SetCurrent(new MicroEmu.Lcdui.DemoScreen());
             RenderScreen();
 
+            // 20 FPS presentation capped every game to ~20 FPS even when the interpreter
+            // produced frames faster, which showed up as judder on W10M. Poll at display
+            // rate; Display.Render() still skips the work (and the bitmap copy) when the
+            // MIDlet has not requested a repaint.
             _tickTimer = new DispatcherTimer();
-            _tickTimer.Interval = TimeSpan.FromMilliseconds(50);
+            _tickTimer.Interval = TimeSpan.FromMilliseconds(16);
             _tickTimer.Tick += TickTimer_Tick;
+            _tickClock = System.Diagnostics.Stopwatch.StartNew();
 
             try
             {
@@ -233,7 +243,12 @@ namespace LumiaApp
         {
             try
             {
-                Javax.LcduiDisplay.Tick(50);
+                long ms = _tickClock != null ? _tickClock.ElapsedMilliseconds : 16;
+                if (_tickClock != null) { _tickClock.Reset(); _tickClock.Start(); }
+                // Clamp after a suspend/resume so tickers and alerts don't jump.
+                if (ms < 0) ms = 0;
+                else if (ms > 100) ms = 100;
+                Javax.LcduiDisplay.Tick(ms);
                 RenderScreen();
             }
             catch (Exception ex)
@@ -395,7 +410,13 @@ namespace LumiaApp
             if (TxtEmulatorTitle != null) TxtEmulatorTitle.Text = string.IsNullOrEmpty(title) ? "MicroEmulator" : title;
             if (StartPagePanel != null) StartPagePanel.Visibility = Visibility.Collapsed;
             if (EmulatorPanel != null) EmulatorPanel.Visibility = Visibility.Visible;
-            if (_tickTimer != null && !_tickTimer.IsEnabled) _tickTimer.Start();
+            if (_tickTimer != null && !_tickTimer.IsEnabled)
+            {
+                if (_tickClock == null) _tickClock = new System.Diagnostics.Stopwatch();
+                _tickClock.Reset();
+                _tickClock.Start();
+                _tickTimer.Start();
+            }
         }
 
         private void StopAndResetEmulator(bool resetLog)

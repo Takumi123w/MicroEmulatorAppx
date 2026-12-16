@@ -601,13 +601,12 @@ namespace MicroEmu.Interp
             YieldGil();
         }
 
-        // Java Thread.yield(): give other threads a chance to run without a timer delay.
+        // Java Thread.yield(): hand the lock over only when the UI is waiting to paint.
         // Task.Delay(0).Wait() used to return immediately, so a game whose loop yields
-        // instead of sleeping still spun at 100% CPU and starved the UI on W10M.
+        // instead of sleeping never let the UI render and the screen looked frozen.
         internal static void YieldThread()
         {
-            if (SuppressYield || MonitorDepth != 0) return;
-            System.Threading.Tasks.Task.Run(() => { }).Wait();
+            YieldIfWaiting();
         }
 
         // Gives the lock up while blocked (sleep), if this thread holds it.
