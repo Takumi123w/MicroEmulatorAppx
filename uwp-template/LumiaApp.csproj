@@ -32,7 +32,9 @@
     <UseVSHostingProcess>false</UseVSHostingProcess>
     <ErrorReport>prompt</ErrorReport>
     <Prefer32Bit>true</Prefer32Bit>
-    <UseDotNetNativeToolchain>false</UseDotNetNativeToolchain>
+    <!-- Compile the emulator (including the bytecode interpreter) to native ARM.
+         The old setting left it as JIT'd IL, which is slow on a phone. -->
+    <UseDotNetNativeToolchain>true</UseDotNetNativeToolchain>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="App.xaml.cs">
@@ -135,6 +137,7 @@
     <Compile Include="UwpMediaSink.cs" />
     <Compile Include="Io\Connector.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
+    <None Include="Properties\Default.rd.xml" />
   </ItemGroup>
   <ItemGroup>
     <AppxManifest Include="Package.appxmanifest">

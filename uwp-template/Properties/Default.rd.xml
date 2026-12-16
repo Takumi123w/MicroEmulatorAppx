@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Standard UWP .NET Native directives. Keep the whole app assembly available
+     to reflection: the interpreter resolves host classes and embedded resources
+     by name, and .NET Native would otherwise strip members it can't see used. -->
+<Directives xmlns="http://schemas.microsoft.com/netfx/2013/01/metadata">
+  <Application>
+    <Assembly Name="*Application*" Dynamic="Required All" />
+  </Application>
+</Directives>
