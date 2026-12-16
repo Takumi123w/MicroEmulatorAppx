@@ -1145,6 +1145,9 @@ namespace MicroEmu.Interp
         public M3gVertexArray Normals;
         public M3gVertexArray Colors;
         public readonly M3gVertexArray[] TexCoords = new M3gVertexArray[4];
+        // The original objects as the game passed them (may be interpreted subclasses such as cc).
+        public object PositionsRef, NormalsRef, ColorsRef;
+        public readonly object[] TexCoordRefs = new object[4];
         public readonly float[] TexScale = new float[] { 1f, 1f, 1f, 1f };
         public readonly float[][] TexBias = new float[][] { new float[3], new float[3], new float[3], new float[3] };
         public int DefaultColor = unchecked((int)0xFFFFFFFF);
@@ -2638,7 +2641,8 @@ namespace MicroEmu.Interp
             switch (name)
             {
                 case "setPositions":
-                    vb.Positions = args[0] as M3gVertexArray;
+                    vb.PositionsRef = args[0];
+                    vb.Positions = Unwrap(args[0]) as M3gVertexArray;
                     vb.PosScale = Vm.AsFloat(args[1]);
                     if (args[2] is float[]) Array.Copy((float[])args[2], vb.PosBias, 3);
                     else Array.Clear(vb.PosBias, 0, 3);
@@ -2649,15 +2653,16 @@ namespace MicroEmu.Interp
                         var sb = (float[])args[0];
                         if (sb.Length >= 4) { sb[0] = vb.PosScale; sb[1] = vb.PosBias[0]; sb[2] = vb.PosBias[1]; sb[3] = vb.PosBias[2]; }
                     }
-                    res = vb.Positions; return true;
-                case "setNormals": vb.Normals = args[0] as M3gVertexArray; return true;
-                case "getNormals": res = vb.Normals; return true;
-                case "setColors": vb.Colors = args[0] as M3gVertexArray; return true;
-                case "getColors": res = vb.Colors; return true;
+                    res = vb.PositionsRef ?? vb.Positions; return true;
+                case "setNormals": vb.NormalsRef = args[0]; vb.Normals = Unwrap(args[0]) as M3gVertexArray; return true;
+                case "getNormals": res = vb.NormalsRef ?? vb.Normals; return true;
+                case "setColors": vb.ColorsRef = args[0]; vb.Colors = Unwrap(args[0]) as M3gVertexArray; return true;
+                case "getColors": res = vb.ColorsRef ?? vb.Colors; return true;
                 case "setTexCoords":
                 {
                     int idx = Vm.AsInt(args[0]);
-                    vb.TexCoords[idx] = args[1] as M3gVertexArray;
+                    vb.TexCoordRefs[idx] = args[1];
+                    vb.TexCoords[idx] = Unwrap(args[1]) as M3gVertexArray;
                     vb.TexScale[idx] = Vm.AsFloat(args[2]);
                     if (args[3] is float[]) Array.Copy((float[])args[3], vb.TexBias[idx], Math.Min(3, ((float[])args[3]).Length));
                     else Array.Clear(vb.TexBias[idx], 0, 3);
@@ -2671,7 +2676,7 @@ namespace MicroEmu.Interp
                         var sb = (float[])args[1];
                         if (sb.Length >= 4) { sb[0] = vb.TexScale[idx]; sb[1] = vb.TexBias[idx][0]; sb[2] = vb.TexBias[idx][1]; sb[3] = vb.TexBias[idx][2]; }
                     }
-                    res = vb.TexCoords[idx]; return true;
+                    res = vb.TexCoordRefs[idx] ?? vb.TexCoords[idx]; return true;
                 }
                 case "setDefaultColor": vb.DefaultColor = Vm.AsInt(args[0]); return true;
                 case "getDefaultColor": res = vb.DefaultColor; return true;
