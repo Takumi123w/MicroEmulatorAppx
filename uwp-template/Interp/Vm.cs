@@ -63,7 +63,19 @@ namespace MicroEmu.Interp
     {
         public readonly string Name;
         public readonly bool IsInterface;
-        public JClassObj(string internalName, bool isInterface = false) { Name = internalName; IsInterface = isInterface; }
+
+        // A JVM has exactly one Class object per class, and MIDlets compare them with ==
+        // (e.g. obj.getClass() == Class.forName("d")). Always hand out the same instance per name.
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, JClassObj> Interned =
+            new System.Collections.Concurrent.ConcurrentDictionary<string, JClassObj>(StringComparer.Ordinal);
+
+        private JClassObj(string internalName, bool isInterface) { Name = internalName; IsInterface = isInterface; }
+
+        public static JClassObj Of(string internalName, bool isInterface = false)
+        {
+            return Interned.GetOrAdd(internalName, n => new JClassObj(n, isInterface));
+        }
+
         public string DottedName { get { return Name.Replace('/', '.'); } }
     }
 
@@ -665,7 +677,7 @@ namespace MicroEmu.Interp
             {
                 string rcn = HostBridge.RuntimeClassName(recv);
                 var rc = Classes.Get(rcn);
-                return new JClassObj(rcn, rc != null && rc.IsInterface);
+                return JClassObj.Of(rcn, rc != null && rc.IsInterface);
             }
             if (Monitors.IsMonitorCall(name, desc)) return Monitors.Call(recv, name, args);
             var lam = recv as JLambda;

@@ -216,7 +216,7 @@ namespace MicroEmu.Interp
             {
                 case 3: case 4: case 5: case 6: return cp[idx];
                 case 8: return cp[(int)cp[idx]];
-                case 7: return new JClassObj(ClassName(cp, idx));
+                case 7: return JClassObj.Of(ClassName(cp, idx));
                 default: throw new ClassFormatException("bad ldc constant tag " + tags[idx]);
             }
         }

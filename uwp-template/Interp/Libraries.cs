@@ -280,15 +280,15 @@ namespace MicroEmu.Interp
                 case "java/lang/Double.BYTES": return 8;
                 case "java/lang/Boolean.TRUE": return BooleanTrue;
                 case "java/lang/Boolean.FALSE": return BooleanFalse;
-                case "java/lang/Integer.TYPE": return new JClassObj("int");
-                case "java/lang/Long.TYPE": return new JClassObj("long");
-                case "java/lang/Double.TYPE": return new JClassObj("double");
-                case "java/lang/Float.TYPE": return new JClassObj("float");
-                case "java/lang/Boolean.TYPE": return new JClassObj("boolean");
-                case "java/lang/Byte.TYPE": return new JClassObj("byte");
-                case "java/lang/Short.TYPE": return new JClassObj("short");
-                case "java/lang/Character.TYPE": return new JClassObj("char");
-                case "java/lang/Void.TYPE": return new JClassObj("void");
+                case "java/lang/Integer.TYPE": return JClassObj.Of("int");
+                case "java/lang/Long.TYPE": return JClassObj.Of("long");
+                case "java/lang/Double.TYPE": return JClassObj.Of("double");
+                case "java/lang/Float.TYPE": return JClassObj.Of("float");
+                case "java/lang/Boolean.TYPE": return JClassObj.Of("boolean");
+                case "java/lang/Byte.TYPE": return JClassObj.Of("byte");
+                case "java/lang/Short.TYPE": return JClassObj.Of("short");
+                case "java/lang/Character.TYPE": return JClassObj.Of("char");
+                case "java/lang/Void.TYPE": return JClassObj.Of("void");
                 case "java/lang/System.out": return StandardOut;
                 case "java/lang/System.err": return StandardOut;
                 default: return JavaUtil.GetStaticField(owner, name);
@@ -437,7 +437,7 @@ namespace MicroEmu.Interp
                         if (jc != null)
                         {
                             Vm.Current.EnsureInit(jc);
-                            result = new JClassObj(internalName, jc.IsInterface);
+                            result = JClassObj.Of(internalName, jc.IsInterface);
                             return true;
                         }
                         if (internalName.StartsWith("java/lang/", StringComparison.Ordinal) ||
@@ -445,7 +445,7 @@ namespace MicroEmu.Interp
                             internalName.StartsWith("java/io/", StringComparison.Ordinal) ||
                             internalName.StartsWith("javax/microedition/", StringComparison.Ordinal))
                         {
-                            result = new JClassObj(internalName);
+                            result = JClassObj.Of(internalName);
                             return true;
                         }
                         throw new HostJavaException("java/lang/ClassNotFoundException", cn);

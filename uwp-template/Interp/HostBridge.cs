@@ -343,12 +343,12 @@ namespace MicroEmu.Interp
                         if (jc != null && jc.SuperName != null)
                         {
                             var sup = vm.Classes.Get(jc.SuperName);
-                            return new JClassObj(jc.SuperName, sup != null && sup.IsInterface);
+                            return JClassObj.Of(jc.SuperName, sup != null && sup.IsInterface);
                         }
                         string parent;
                         if (ThrowableParent.TryGetValue(cls.Name, out parent) || JavaxParent.TryGetValue(cls.Name, out parent))
-                            return new JClassObj(parent);
-                        return new JClassObj("java/lang/Object");
+                            return JClassObj.Of(parent);
+                        return JClassObj.Of("java/lang/Object");
                     }
                     case "isAssignableFrom(Ljava/lang/Class;)Z":
                     {
