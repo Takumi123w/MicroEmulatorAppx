@@ -337,14 +337,15 @@ namespace LumiaApp
         {
             if (CommandButtonsPanel == null) return;
             Displayable cur = Javax.LcduiDisplay.Current;
-            int count = (cur != null && cur.Commands != null) ? cur.Commands.Count : 0;
+            var cmds = cur != null ? cur.SoftKeyCommands() : null;
+            int count = cmds != null ? cmds.Count : 0;
             string sig = null;
             if (count > 0)
             {
                 var sb = new System.Text.StringBuilder(count * 12);
                 for (int i = 0; i < count; i++)
                 {
-                    var c = cur.Commands[i];
+                    var c = cmds[i];
                     sb.Append(c != null ? (c.Label ?? "") : "").Append('\0');
                 }
                 sig = sb.ToString();
@@ -356,7 +357,7 @@ namespace LumiaApp
             CommandButtonsPanel.Children.Clear();
             if (count == 0) return;
 
-            foreach (Command cmd in cur.Commands)
+            foreach (Command cmd in cmds)
             {
                 if (cmd == null) continue;
                 var btn = new Button
@@ -1448,8 +1449,8 @@ namespace LumiaApp
                             Javax.LcduiDisplay.PointerReleased(ev.A, ev.B);
                             break;
                         case InputKind.Command:
-                            if (ev.Target != null && ev.Cmd != null && ev.Target.CommandListener != null)
-                                ev.Target.CommandListener.CommandAction(ev.Cmd, ev.Target);
+                            if (ev.Target != null && ev.Cmd != null)
+                                ev.Target.DispatchCommand(ev.Cmd);
                             break;
                     }
                 }
