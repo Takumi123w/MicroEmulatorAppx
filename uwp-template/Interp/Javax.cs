@@ -1417,8 +1417,12 @@ namespace MicroEmu.Interp
             {
                 case "getString()Ljava/lang/String;": return alert.GetString();
                 case "setString(Ljava/lang/String;)V": alert.SetString((string)a[0]); return null;
+                case "getImage()Ljavax/microedition/lcdui/Image;": return alert.GetImage();
+                case "setImage(Ljavax/microedition/lcdui/Image;)V": alert.SetImage(a[0] as Image); return null;
                 case "getType()Ljavax/microedition/lcdui/AlertType;": return alert.GetType();
                 case "setType(Ljavax/microedition/lcdui/AlertType;)V": alert.SetType(ToAlertType(a[0])); return null;
+                case "getIndicator()Ljavax/microedition/lcdui/Gauge;": return alert.GetIndicator();
+                case "setIndicator(Ljavax/microedition/lcdui/Gauge;)V": alert.SetIndicator(ExtractItem(a[0]) as Gauge); return null;
                 case "getTimeout()I": return alert.GetTimeout();
                 case "setTimeout(I)V": alert.SetTimeout((int)a[0]); return null;
                 case "getDefaultTimeout()I": return alert.GetDefaultTimeout();
