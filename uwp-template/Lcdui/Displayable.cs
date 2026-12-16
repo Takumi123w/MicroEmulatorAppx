@@ -359,13 +359,19 @@ namespace MicroEmu.Lcdui
             }
         }
 
-        // Shortens a label until it fits in max pixels.
+        // Shortens a label until it fits in max pixels. Width is accumulated over the
+        // characters, so this runs in one pass and allocates at most one string (the old
+        // loop re-measured a fresh Substring on every iteration, on every repaint).
         internal static string FitLabel(string label, Font font, int max)
         {
             if (label == null) return "";
-            string s = label;
-            while (s.Length > 0 && font.StringWidth(s) > max) s = s.Substring(0, s.Length - 1);
-            return s;
+            int width = 0;
+            for (int i = 0; i < label.Length; i++)
+            {
+                width += font.CharWidth(label[i]);
+                if (width > max) return label.Substring(0, i);
+            }
+            return label;
         }
 
         // Draws the content. The origin is ContentTop; the clip is Width x Height.

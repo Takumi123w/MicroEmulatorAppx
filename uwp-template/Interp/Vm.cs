@@ -581,13 +581,23 @@ namespace MicroEmu.Interp
             return acquired;
         }
 
+        // Hands the interpreter lock to a thread that is waiting for it (normally the UI thread
+        // wanting to paint the next frame). Task.Delay(1).Wait() used to cost up to ~15 ms on
+        // Windows because of the default timer granularity, which stalled the game loop on
+        // Windows 10 Mobile. Sleep(0) gives up the rest of the time slice without a timer so
+        // the waiter can take the lock immediately.
+        private static void YieldGil()
+        {
+            Gil.Release();
+            System.Threading.Thread.Sleep(0);
+            WaitGil();
+        }
+
         internal static void YieldIfWaiting()
         {
             if (SuppressYield || _gilDepth <= 0 || MonitorDepth != 0) return;
             if (System.Threading.Volatile.Read(ref _gilWaiting) == 0) return;
-            Gil.Release();
-            System.Threading.Tasks.Task.Delay(1).Wait();
-            WaitGil();
+            YieldGil();
         }
 
         // Gives the lock up while blocked (sleep), if this thread holds it.
@@ -609,9 +619,7 @@ namespace MicroEmu.Interp
             if (SuppressYield || _gilDepth <= 0 || MonitorDepth != 0) return;
             if (System.Threading.Volatile.Read(ref _gilWaiting) == 0) return;
             if ((++_yieldCounter & 255) != 0) return;
-            Gil.Release();
-            System.Threading.Tasks.Task.Delay(1).Wait();
-            WaitGil();
+            YieldGil();
         }
 
         // Level-placement diagnostics. Only on while the game's level loader (dp.a) is running,

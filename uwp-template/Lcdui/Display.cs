@@ -166,12 +166,21 @@ namespace MicroEmu.Lcdui
             var gc = _current as GameCanvas;
             if (gc != null && gc.ShowsFrontBuffer)
             {
-                ClearFrameWhite(Frame.Length);
                 // A GameCanvas shows the last frame it flushed.
                 int[] front = gc.FrontBuffer.Pixels;
                 int rows = Math.Min(_current.Height, h - top);
-                for (int r = 0; r < rows; r++)
-                    Array.Copy(front, r * w, Frame, (top + r) * w, w);
+                if (top == 0 && rows == h)
+                {
+                    // The front buffer fills the whole screen, so the white clear would
+                    // only be overwritten immediately. The decoration pass is a no-op here.
+                    Array.Copy(front, 0, Frame, 0, w * h);
+                }
+                else
+                {
+                    ClearFrameWhite(Frame.Length);
+                    for (int r = 0; r < rows; r++)
+                        Array.Copy(front, r * w, Frame, (top + r) * w, w);
+                }
                 _paintedOnce = true;
             }
             else

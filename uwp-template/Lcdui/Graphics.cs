@@ -239,23 +239,30 @@ namespace MicroEmu.Lcdui
             int rowEnd = yEnd - dstY0;
             int colStart = xStart - dstX0;
             int colEnd = xEnd - dstX0;
-            for (int row = rowStart; row < rowEnd; row++)
+            // Hoist the alpha-mode test out of the per-pixel loop: drawRGB is the hot
+            // path for sprite blitting and a branch on every pixel is costly on ARM.
+            if (processAlpha)
             {
-                int srcBase = offset + row * scanlength;
-                int dstRow = (dstY0 + row) * _bufferWidth + dstX0;
-                for (int col = colStart; col < colEnd; col++)
+                for (int row = rowStart; row < rowEnd; row++)
                 {
-                    int src = rgbData[srcBase + col];
-                    if (processAlpha)
+                    int srcBase = offset + row * scanlength;
+                    int dstRow = (dstY0 + row) * _bufferWidth + dstX0;
+                    for (int col = colStart; col < colEnd; col++)
                     {
-                        int alpha = (src >> 24) & 0xFF;
-                        if (alpha == 0) continue;
-                        _buffer[dstRow + col] = src;
+                        int src = rgbData[srcBase + col];
+                        if (((src >> 24) & 0xFF) != 0) _buffer[dstRow + col] = src;
                     }
-                    else
-                    {
-                        _buffer[dstRow + col] = unchecked((int)0xFF000000) | (src & 0x00FFFFFF);
-                    }
+                }
+            }
+            else
+            {
+                const int Opaque = unchecked((int)0xFF000000);
+                for (int row = rowStart; row < rowEnd; row++)
+                {
+                    int srcBase = offset + row * scanlength;
+                    int dstRow = (dstY0 + row) * _bufferWidth + dstX0;
+                    for (int col = colStart; col < colEnd; col++)
+                        _buffer[dstRow + col] = Opaque | (rgbData[srcBase + col] & 0x00FFFFFF);
                 }
             }
         }
