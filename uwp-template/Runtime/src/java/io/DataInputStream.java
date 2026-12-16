@@ -84,6 +84,14 @@ public class DataInputStream extends InputStream {
         return (hi << 32) | lo;
     }
 
+    public final float readFloat() throws IOException {
+        return Float.intBitsToFloat(readInt());
+    }
+
+    public final double readDouble() throws IOException {
+        return Double.longBitsToDouble(readLong());
+    }
+
     public final String readUTF() throws IOException {
         int len = readUnsignedShort();
         byte[] bytes = new byte[len];

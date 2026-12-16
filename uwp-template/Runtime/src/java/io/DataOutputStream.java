@@ -59,6 +59,14 @@ public class DataOutputStream extends OutputStream {
         writeInt((int) v);
     }
 
+    public final void writeFloat(float v) throws IOException {
+        writeInt(Float.floatToIntBits(v));
+    }
+
+    public final void writeDouble(double v) throws IOException {
+        writeLong(Double.doubleToLongBits(v));
+    }
+
     public final void writeUTF(String str) throws IOException {
         int len = str.length();
         int utflen = 0;
