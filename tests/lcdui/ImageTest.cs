@@ -75,6 +75,21 @@ class IT
         var sub = Image.CreateImage(img, 0, 0, 2, 2, 5);
         C(!sub.IsMutable && sub.Width == 2 && sub.Height == 2 && sub.Pixels[1] == Red, "createImage(Image, region, TRANS_ROT90) works");
 
+        byte[] adam7Png = {
+            137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 4, 0, 0, 0, 4,
+            8, 6, 0, 0, 1, 222, 246, 174, 232, 0, 0, 0, 33, 73, 68, 65, 84, 120, 156, 99, 248, 207,
+            192, 240, 159, 225, 63, 16, 128, 9, 16, 5, 19, 128, 137, 0, 25, 12, 112, 230, 127, 84,
+            25, 24, 0, 0, 57, 112, 56, 200, 74, 122, 136, 203, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130
+        };
+        var a7 = Image.CreateImage(adam7Png, 0, adam7Png.Length);
+        C(a7.Width == 4 && a7.Height == 4
+            && a7.Pixels[0] == Red
+            && a7.Pixels[1] == unchecked((int)0xFF00FF00)
+            && a7.Pixels[4] == Blue
+            && a7.Pixels[10] == unchecked((int)0xFFFFFF00)
+            && a7.Pixels[15] == White,
+            "Adam7 interlaced PNG decoded");
+
         Console.WriteLine(fails == 0 ? "ALL PASS" : fails + " FAILED");
     }
 }
