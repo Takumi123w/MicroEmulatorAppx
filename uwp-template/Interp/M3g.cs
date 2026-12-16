@@ -613,6 +613,8 @@ namespace MicroEmu.Interp
     public class M3gGroup : M3gNode
     {
         public List<M3gNode> Children = new List<M3gNode>();
+        // Original child objects as the game added them, keyed by their native peer.
+        public readonly Dictionary<M3gNode, object> ChildRefs = new Dictionary<M3gNode, object>();
 
         public M3gGroup(string className = "javax/microedition/m3g/Group") : base(className) { }
 
@@ -2121,10 +2123,23 @@ namespace MicroEmu.Interp
             res = null;
             switch (name)
             {
-                case "addChild": g.AddChild(Unwrap(args[0]) as M3gNode); return true;
+                case "addChild":
+                {
+                    // Keep the object the game passed (may be an interpreted subclass) for getChild.
+                    var childPeer = Unwrap(args[0]) as M3gNode;
+                    if (childPeer != null) g.ChildRefs[childPeer] = args[0];
+                    g.AddChild(childPeer);
+                    return true;
+                }
                 case "removeChild": g.RemoveChild(Unwrap(args[0]) as M3gNode); return true;
                 case "getChildCount": res = g.Children.Count; return true;
-                case "getChild": res = g.Children[Vm.AsInt(args[0])]; return true;
+                case "getChild":
+                {
+                    var childAt = g.Children[Vm.AsInt(args[0])];
+                    object originalChild;
+                    res = g.ChildRefs.TryGetValue(childAt, out originalChild) ? originalChild : childAt;
+                    return true;
+                }
                 case "pick":
                     if (args != null && args.Length == 5)
                     {
