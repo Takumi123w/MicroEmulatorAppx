@@ -486,6 +486,13 @@ namespace MicroEmu.Interp
             }
             object result;
             if (Libraries.TryInvokeVirtual(recv, owner, name, desc, args, out result)) return result;
+            switch (name + desc)
+            {
+                case "hashCode()I": return System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(recv);
+                case "equals(Ljava/lang/Object;)Z": return ReferenceEquals(recv, args[0]) ? 1 : 0;
+                case "toString()Ljava/lang/String;":
+                    return RuntimeClassName(recv).Replace('/', '.') + "@" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(recv).ToString("x");
+            }
             throw new MissingMethodException(owner + "." + name + desc);
         }
 

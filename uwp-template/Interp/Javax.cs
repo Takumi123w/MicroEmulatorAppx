@@ -615,6 +615,12 @@ namespace MicroEmu.Interp
 
         public static object InvokeOnHost(Vm vm, object host, string owner, string name, string desc, object[] a)
         {
+            switch (name + desc)
+            {
+                case "hashCode()I": return System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(host);
+                case "equals(Ljava/lang/Object;)Z": return ReferenceEquals(host, a[0]) ? 1 : 0;
+                case "toString()Ljava/lang/String;": return host.ToString();
+            }
             var g = host as JGraphics;
             if (g != null) return GraphicsCall(g.G, name, desc, a);
 
