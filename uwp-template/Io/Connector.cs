@@ -210,16 +210,22 @@ namespace MicroEmu.Io
 
             if (parts.Count == 0)
             {
-                parts.Add("C");
+                parts.Add(Connector.InternalRoot);
                 trailingSlash = true;
+            }
+            else
+            {
+                parts[0] = Connector.CanonicalRootName(parts[0]);
             }
 
             _virtualPath = string.Join("/", parts.ToArray()) + (trailingSlash ? "/" : "");
-            _url = "file:///" + _virtualPath;
-            string root = Connector.GetFileRootDir();
-            _localPath = root;
-            foreach (string p in parts)
-                _localPath = Path.Combine(_localPath, p);
+            // Roots are shown as drive letters, e.g. file:///E:/ or file:///F:/
+            var shown = new List<string>(parts);
+            if (shown.Count > 0 && Connector.IsRootName(shown[0])) shown[0] = shown[0] + ":";
+            _url = "file:///" + string.Join("/", shown.ToArray()) + (trailingSlash ? "/" : "");
+            _localPath = Connector.GetFileRootDir();
+            for (int i = 0; i < parts.Count; i++)
+                _localPath = Path.Combine(_localPath, i == 0 ? Connector.PhysicalRootName(parts[i]) : parts[i]);
         }
 
         public bool IsOpen { get { return !_closed; } }
@@ -456,9 +462,40 @@ namespace MicroEmu.Io
             return root;
         }
 
+        // Storage roots exposed to J2ME apps (FileSystemRegistry.listRoots).
+        //   E: internal storage. The folder is named "C" on disk, so older data stays visible; C: is an alias for E:.
+        //   F: external storage. Its own folder under the files root.
+        public const string InternalRoot = "E";
+        public const string ExternalRoot = "F";
+        public static readonly string[] RootUrls = { "E:/", "F:/" };
+
+        public static bool IsRootName(string name)
+        {
+            return string.Equals(name, InternalRoot, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(name, ExternalRoot, StringComparison.OrdinalIgnoreCase);
+        }
+
+        // "C" is the old name for E:, so it maps to E. Other names are kept as they are.
+        public static string CanonicalRootName(string name)
+        {
+            if (string.Equals(name, "C", StringComparison.OrdinalIgnoreCase)) return InternalRoot;
+            if (string.Equals(name, InternalRoot, StringComparison.OrdinalIgnoreCase)) return InternalRoot;
+            if (string.Equals(name, ExternalRoot, StringComparison.OrdinalIgnoreCase)) return ExternalRoot;
+            return name;
+        }
+
+        // Folder on disk for a canonical root name.
+        public static string PhysicalRootName(string canonical)
+        {
+            if (string.Equals(canonical, InternalRoot, StringComparison.OrdinalIgnoreCase)) return "C";
+            return canonical;
+        }
+
         public static void EnsureDefaultRoot()
         {
-            Directory.CreateDirectory(Path.Combine(GetFileRootDir(), "C"));
+            string root = GetFileRootDir();
+            Directory.CreateDirectory(Path.Combine(root, PhysicalRootName(InternalRoot)));
+            Directory.CreateDirectory(Path.Combine(root, PhysicalRootName(ExternalRoot)));
         }
 
         public static IConnection Open(string name)
