@@ -147,12 +147,12 @@ namespace LumiaApp
             return AsyncInfo.Run<bool>(token => Task.FromResult(true));
         }
 
-        public IRandomAccessStream GetInputStreamAt(ulong position)
+        public IInputStream GetInputStreamAt(ulong position)
         {
             return new MidiStream(this, position);
         }
 
-        public IRandomAccessStream GetOutputStreamAt(ulong position)
+        public IOutputStream GetOutputStreamAt(ulong position)
         {
             return new MidiStream(this, position);
         }
