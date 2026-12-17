@@ -251,6 +251,7 @@ namespace MicroEmu.Media
             if (_camera != null)
             {
                 _camera.Open();   // throws CameraException when there is no usable camera
+                _camera.HostClosed = OnCameraClosedByHost;
                 State = STARTED;
                 RaiseEvent("started");
                 return;
@@ -269,6 +270,12 @@ namespace MicroEmu.Media
                 Manager.Sink.StartStream(s, _locator, _contentType);
             }
             RaiseEvent("started");
+        }
+
+        // The emulator's Back button closed the preview. The player is stopped, as if the game called stop().
+        private void OnCameraClosedByHost()
+        {
+            if (State == STARTED) State = PREFETCHED;
         }
 
         public void Stop()

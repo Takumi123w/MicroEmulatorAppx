@@ -622,6 +622,13 @@ namespace LumiaApp
                 e.Handled = true;
                 return;
             }
+            // Back with the camera preview running closes the camera and stays in the game.
+            if (MicroEmu.Media.CameraVideoControl.HasOpenCamera)
+            {
+                e.Handled = true;
+                Task.Run(() => MicroEmu.Media.CameraVideoControl.CloseOpenByHost());
+                return;
+            }
             if (EmulatorPanel != null && EmulatorPanel.Visibility == Visibility.Visible)
             {
                 e.Handled = true;

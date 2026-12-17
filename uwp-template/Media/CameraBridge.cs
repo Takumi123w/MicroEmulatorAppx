@@ -51,8 +51,16 @@ namespace MicroEmu.Media
         public const int DefaultSourceWidth = 640;
         public const int DefaultSourceHeight = 480;
 
+        // Cameras that are currently previewing, so the host (Back button) can close them.
+        private static readonly object OpenGate = new object();
+        private static readonly System.Collections.Generic.List<CameraVideoControl> OpenList =
+            new System.Collections.Generic.List<CameraVideoControl>();
+
         private readonly ICameraSink _sink;
         private bool _open;
+
+        /// <summary>Called when the host closed the camera, so the owning player can report it stopped.</summary>
+        public Action HostClosed;
 
         public int X { get; private set; }
         public int Y { get; private set; }
@@ -71,20 +79,57 @@ namespace MicroEmu.Media
 
         public bool IsOpen { get { return _open; } }
 
+        /// <summary>True while any camera preview is running.</summary>
+        public static bool HasOpenCamera
+        {
+            get { lock (OpenGate) return OpenList.Count > 0; }
+        }
+
+        /// <summary>Closes every running camera preview, as if the game had stopped them. Blocks; call off the UI thread.</summary>
+        public static void CloseOpenByHost()
+        {
+            CameraVideoControl[] open;
+            lock (OpenGate) open = OpenList.ToArray();
+            foreach (var cam in open) cam.ReleaseFromHost();
+        }
+
         // Called by Player.Start.
         public void Open()
         {
-            if (_open) return;
+            // The sink call can wait on the UI thread, so the lock is not held across it.
+            lock (OpenGate) { if (_open) return; }
             _sink.Open(this);
-            _open = true;
+            lock (OpenGate)
+            {
+                _open = true;
+                OpenList.Add(this);
+            }
         }
 
         // Called by Player.Stop and Player.Close.
         public void Close()
         {
-            if (!_open) return;
-            _open = false;
+            Release();
+        }
+
+        private void ReleaseFromHost()
+        {
+            if (!Release()) return;
+            var cb = HostClosed;
+            if (cb != null) cb();
+        }
+
+        // Returns true when this call closed a running preview.
+        private bool Release()
+        {
+            lock (OpenGate)
+            {
+                if (!_open) return false;
+                _open = false;
+                OpenList.Remove(this);
+            }
             _sink.Close(this);
+            return true;
         }
 
         public void SetLocation(int x, int y)
