@@ -1909,7 +1909,24 @@ namespace MicroEmu.Interp
             if (recv is M3gAnimationTrack && TryAnimTrackCall((M3gAnimationTrack)recv, name, desc, args, out r)) return r;
 
             if (TryObject3DCall(obj3d, name, desc, args, out r)) return r;
+            LogUnhandled(recv.ClassName, name, desc);
             return DefaultReturn(desc);
+        }
+
+        private static readonly HashSet<string> _loggedUnhandled = new HashSet<string>();
+        private static readonly object _unhandledLock = new object();
+        private static int _loggedBindTarget;
+        private static int _loggedSetViewport;
+        private static int _loggedDepthRange;
+
+        private static void LogUnhandled(string owner, string name, string desc)
+        {
+            string key = owner + "." + name + desc;
+            lock (_unhandledLock)
+            {
+                if (_loggedUnhandled.Count < 128 && _loggedUnhandled.Add(key))
+                    Vm.Log("[M3G] unimpl: " + key);
+            }
         }
 
         private static object Graphics3DCall(M3gGraphics3D g3d, string name, string desc, object[] args)
@@ -1921,6 +1938,8 @@ namespace MicroEmu.Interp
                     {
                         g3d.RawTarget = args[0];
                         g3d.BoundTarget = args[0] as JGraphics;
+                        if (System.Threading.Interlocked.CompareExchange(ref _loggedBindTarget, 1, 0) == 0)
+                            Vm.Log("[M3G] bindTarget: type=" + (args[0] != null ? args[0].GetType().Name : "null") + " ok=" + (g3d.BoundTarget != null));
                     }
                     return null;
                 case "releaseTarget":
@@ -1934,6 +1953,8 @@ namespace MicroEmu.Interp
                     g3d.ViewportW = Vm.AsInt(args[2]);
                     g3d.ViewportH = Vm.AsInt(args[3]);
                     g3d.HasViewport = true;
+                    if (System.Threading.Interlocked.CompareExchange(ref _loggedSetViewport, 1, 0) == 0)
+                        Vm.Log("[M3G] setViewport: " + g3d.ViewportX + "," + g3d.ViewportY + "," + g3d.ViewportW + "x" + g3d.ViewportH);
                     return null;
                 case "getViewportX": return g3d.HasViewport ? g3d.ViewportX : 0;
                 case "getViewportY": return g3d.HasViewport ? g3d.ViewportY : 0;
@@ -1942,6 +1963,8 @@ namespace MicroEmu.Interp
                 case "setDepthRange":
                     g3d.DepthNear = Vm.AsFloat(args[0]);
                     g3d.DepthFar = Vm.AsFloat(args[1]);
+                    if (System.Threading.Interlocked.CompareExchange(ref _loggedDepthRange, 1, 0) == 0)
+                        Vm.Log("[M3G] setDepthRange: " + g3d.DepthNear + ".." + g3d.DepthFar);
                     return null;
                 case "getDepthRangeNear": return g3d.DepthNear;
                 case "getDepthRangeFar": return g3d.DepthFar;
@@ -1996,8 +2019,11 @@ namespace MicroEmu.Interp
                         M3gRasterizer.RenderMesh(g3d, Unwrap(args[0]) as M3gVertexBuffer, Unwrap(args[1]) as M3gIndexBuffer, Unwrap(args[2]) as M3gAppearance, Unwrap(args[3]) as M3gTransform, -1);
                     else if (desc == "(Ljavax/microedition/m3g/VertexBuffer;Ljavax/microedition/m3g/IndexBuffer;Ljavax/microedition/m3g/Appearance;Ljavax/microedition/m3g/Transform;I)V")
                         M3gRasterizer.RenderMesh(g3d, Unwrap(args[0]) as M3gVertexBuffer, Unwrap(args[1]) as M3gIndexBuffer, Unwrap(args[2]) as M3gAppearance, Unwrap(args[3]) as M3gTransform, Vm.AsInt(args[4]));
+                    else
+                        LogUnhandled("Graphics3D", name, desc);
                     return null;
             }
+            LogUnhandled("Graphics3D", name, desc);
             return DefaultReturn(desc);
         }
 
@@ -2022,8 +2048,11 @@ namespace MicroEmu.Interp
                     if (desc == "([F)V") t.TransformVectors((float[])args[0]);
                     else if (desc == "(Ljavax/microedition/m3g/VertexArray;[FZ)V")
                         t.TransformVertexArray(Unwrap(args[0]) as M3gVertexArray, (float[])args[1], Vm.AsInt(args[2]) != 0);
+                    else
+                        LogUnhandled("Transform", name, desc);
                     return null;
             }
+            LogUnhandled("Transform", name, desc);
             return DefaultReturn(desc);
         }
 
@@ -2039,6 +2068,7 @@ namespace MicroEmu.Interp
                 case "getNormalZ": return ri.NormalZ;
                 case "getRay": Array.Copy(ri.Ray, (float[])args[0], 6); return null;
             }
+            LogUnhandled("RayIntersection", name, desc);
             return DefaultReturn(desc);
         }
 

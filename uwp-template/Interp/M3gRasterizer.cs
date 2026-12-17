@@ -22,7 +22,27 @@ namespace MicroEmu.Interp
         private static int _dbgClears;
         private static long _dbgPxTested;
         private static long _dbgPxWritten;
+        private static long _dbgPxBary;
+        private static long _dbgPxZRange;
+        private static long _dbgPxZFail;
+        private static long _dbgPxAlpha;
+        private static long _dbgPxNoCol;
         private static long _dbgTriArea;
+        private static int _dbgRejW, _dbgRejNear, _dbgRejFar, _dbgRejXY;
+        private static int _dbgRejArea, _dbgRejBack, _dbgRejFront, _dbgRejBounds;
+        private static int _dbgClipped;
+        private static int _dbgCullBack, _dbgCullFront, _dbgCullNone;
+        private static int _dbgWindCCW, _dbgWindCW;
+        private static int _dbgBlendRep, _dbgBlendAlp, _dbgBlendAdd, _dbgBlendMod, _dbgBlendM2;
+        private static int _dbgNoDepthTest, _dbgNoDepthWrite, _dbgNoColorWrite;
+        private static int _dbgTBlendMod, _dbgTBlendRep, _dbgTBlendDec, _dbgTBlendAdd;
+        private static int _dbgNoTexImg, _dbgVCol, _dbgAlpha0, _dbgUvTrans, _dbgNanVert;
+        private static int _dbgBadIdx, _dbgDegen, _dbgInvFail, _dbgFog, _dbgMat, _dbgDOff;
+        private static readonly object _dbgZLock = new object();
+        private static float _dbgZMin = float.PositiveInfinity;
+        private static float _dbgZMax = float.NegativeInfinity;
+        private static int _dbgSampleFlag;
+        private static string _dbgSampleStr = "";
         private static int _dbgLastVx;
         private static int _dbgLastVy;
         private static int _dbgLastVw;
@@ -33,20 +53,49 @@ namespace MicroEmu.Interp
         private static int _dbgMaxY = int.MinValue;
         private static long _dbgRenderTicks;
         private static long _dbgLastLogTicks;
+        private static int _dbgLastCamType = -1;
+        private static float _dbgLastNear, _dbgLastFar, _dbgLastFovy;
 
         private static int _warnNoTarget;
         private static int _warnNoCamera;
         private static int _warnEmptyVp;
         private static int _warnNoPos;
         private static int _warnNoIdx;
+        private static int _warnGenCam;
+        private static int _warnBadClip;
+        private static int _warnNoTexImg;
+        private static int _warnAlpha0;
+        private static int _warnCullFront;
+        private static int _warnWindCW;
+        private static int _warnAlphaThresh;
+        private static int _warnNanVert;
+        private static int _warnBigArea;
+        private static int _warnUvNoTex;
 
         [ThreadStatic] private static Vert[] _clipIn;
         [ThreadStatic] private static Vert[] _clipOut;
+
+        private struct MeshStats
+        {
+            public int Tris, Drawn, Culled, Clipped;
+            public int RejW, RejNear, RejFar, RejXY, RejArea, RejBack, RejFront, RejBounds;
+            public long PxTested, PxWritten, PxBary, PxZRange, PxZFail, PxAlpha, PxNoCol, TriArea;
+            public int MinX, MinY, MaxX, MaxY;
+            public float ZMin, ZMax;
+        }
 
         private static void WarnOnce(ref int flag, string msg)
         {
             if (Interlocked.CompareExchange(ref flag, 1, 0) == 0)
                 Vm.Log("[M3G] warn: " + msg);
+        }
+
+        private static string CamTypeName(int t)
+        {
+            if (t == M3g.CAMERA_PERSPECTIVE) return "persp";
+            if (t == M3g.CAMERA_PARALLEL) return "ortho";
+            if (t == M3g.CAMERA_GENERIC) return "generic";
+            return t.ToString();
         }
 
         private static void UpdateBounds(int minX, int minY, int maxX, int maxY)
@@ -77,13 +126,63 @@ namespace MicroEmu.Interp
             int tris = Interlocked.Exchange(ref _dbgTris, 0);
             int drawn = Interlocked.Exchange(ref _dbgDrawn, 0);
             int culled = Interlocked.Exchange(ref _dbgCulled, 0);
+            int clipped = Interlocked.Exchange(ref _dbgClipped, 0);
             int tex = Interlocked.Exchange(ref _dbgTexItems, 0);
             int untex = Interlocked.Exchange(ref _dbgUntexItems, 0);
             int skipped = Interlocked.Exchange(ref _dbgSkipped, 0);
             int clears = Interlocked.Exchange(ref _dbgClears, 0);
+            int rejW = Interlocked.Exchange(ref _dbgRejW, 0);
+            int rejNear = Interlocked.Exchange(ref _dbgRejNear, 0);
+            int rejFar = Interlocked.Exchange(ref _dbgRejFar, 0);
+            int rejXY = Interlocked.Exchange(ref _dbgRejXY, 0);
+            int rejArea = Interlocked.Exchange(ref _dbgRejArea, 0);
+            int rejBack = Interlocked.Exchange(ref _dbgRejBack, 0);
+            int rejFront = Interlocked.Exchange(ref _dbgRejFront, 0);
+            int rejBounds = Interlocked.Exchange(ref _dbgRejBounds, 0);
             long pxTested = Interlocked.Exchange(ref _dbgPxTested, 0);
             long pxWritten = Interlocked.Exchange(ref _dbgPxWritten, 0);
+            long pxBary = Interlocked.Exchange(ref _dbgPxBary, 0);
+            long pxZRange = Interlocked.Exchange(ref _dbgPxZRange, 0);
+            long pxZFail = Interlocked.Exchange(ref _dbgPxZFail, 0);
+            long pxAlpha = Interlocked.Exchange(ref _dbgPxAlpha, 0);
+            long pxNoCol = Interlocked.Exchange(ref _dbgPxNoCol, 0);
             long triArea = Interlocked.Exchange(ref _dbgTriArea, 0);
+            int cullB = Interlocked.Exchange(ref _dbgCullBack, 0);
+            int cullF = Interlocked.Exchange(ref _dbgCullFront, 0);
+            int cullN = Interlocked.Exchange(ref _dbgCullNone, 0);
+            int windCCW = Interlocked.Exchange(ref _dbgWindCCW, 0);
+            int windCW = Interlocked.Exchange(ref _dbgWindCW, 0);
+            int bRep = Interlocked.Exchange(ref _dbgBlendRep, 0);
+            int bAlp = Interlocked.Exchange(ref _dbgBlendAlp, 0);
+            int bAdd = Interlocked.Exchange(ref _dbgBlendAdd, 0);
+            int bMod = Interlocked.Exchange(ref _dbgBlendMod, 0);
+            int bM2 = Interlocked.Exchange(ref _dbgBlendM2, 0);
+            int noDT = Interlocked.Exchange(ref _dbgNoDepthTest, 0);
+            int noDW = Interlocked.Exchange(ref _dbgNoDepthWrite, 0);
+            int noCW = Interlocked.Exchange(ref _dbgNoColorWrite, 0);
+            int tbMod = Interlocked.Exchange(ref _dbgTBlendMod, 0);
+            int tbRep = Interlocked.Exchange(ref _dbgTBlendRep, 0);
+            int tbDec = Interlocked.Exchange(ref _dbgTBlendDec, 0);
+            int tbAdd = Interlocked.Exchange(ref _dbgTBlendAdd, 0);
+            int noTexImg = Interlocked.Exchange(ref _dbgNoTexImg, 0);
+            int vCol = Interlocked.Exchange(ref _dbgVCol, 0);
+            int alpha0 = Interlocked.Exchange(ref _dbgAlpha0, 0);
+            int uvTrans = Interlocked.Exchange(ref _dbgUvTrans, 0);
+            int nanVert = Interlocked.Exchange(ref _dbgNanVert, 0);
+            int badIdx = Interlocked.Exchange(ref _dbgBadIdx, 0);
+            int degen = Interlocked.Exchange(ref _dbgDegen, 0);
+            int invFail = Interlocked.Exchange(ref _dbgInvFail, 0);
+            int fogCnt = Interlocked.Exchange(ref _dbgFog, 0);
+            int matCnt = Interlocked.Exchange(ref _dbgMat, 0);
+            int dOffCnt = Interlocked.Exchange(ref _dbgDOff, 0);
+            float zMin, zMax;
+            lock (_dbgZLock)
+            {
+                zMin = _dbgZMin; zMax = _dbgZMax;
+                _dbgZMin = float.PositiveInfinity; _dbgZMax = float.NegativeInfinity;
+            }
+            string sampleStr = Interlocked.Exchange(ref _dbgSampleStr, "");
+            Interlocked.Exchange(ref _dbgSampleFlag, 0);
             int minX = Interlocked.Exchange(ref _dbgMinX, int.MaxValue);
             int minY = Interlocked.Exchange(ref _dbgMinY, int.MaxValue);
             int maxX = Interlocked.Exchange(ref _dbgMaxX, int.MinValue);
@@ -113,25 +212,32 @@ namespace MicroEmu.Interp
                 (sprites > 0 ? "sprite," : "");
             if (rendering.Length > 0) rendering = rendering.Substring(0, rendering.Length - 1);
             else rendering = "idle";
+            var cam = g3d.ActiveCamera;
+            var cm = g3d.ActiveCameraTransform.M;
+            string camStr = cam != null
+                ? (CamTypeName(cam.ProjectionType) + " fov=" + cam.Fovy.ToString("0.#") + " n=" + cam.Near.ToString("0.###") + " f=" + cam.Far.ToString("0.#") + " pos=(" + cm[3].ToString("0.#") + "," + cm[7].ToString("0.#") + "," + cm[11].ToString("0.#") + ")")
+                : "null";
             Vm.Log("[Gameplay 3D] rendering=" + rendering +
-                   " worlds=" + worlds +
-                   " nodes=" + nodes +
-                   " meshes=" + meshes +
-                   " items=" + items +
-                   " sprites=" + sprites +
-                   " clears=" + clears +
-                   " tris=" + tris +
-                   " drawn=" + drawn +
-                   " culled=" + culled +
-                   " tex=" + tex +
-                   " untex=" + untex +
-                   " skipped=" + skipped +
-                   " px=" + pxWritten + "/" + pxTested +
-                   " triArea=" + triArea +
-                   " area=" + areaStr +
-                   " renderMs=" + totalMs + "/" + avgMs +
-                   " lights=" + g3d.Lights.Count +
-                   " vp=" + vx + "," + vy + "," + vw + "x" + vh);
+                   " w=" + worlds + " n=" + nodes + " m=" + meshes + " it=" + items + " sp=" + sprites + " clr=" + clears +
+                   " tris=" + tris + " drawn=" + drawn + " clip=" + clipped + " cull=" + culled + " skip=" + skipped +
+                   " triArea=" + triArea + " area=" + areaStr + " ms=" + totalMs + "/" + avgMs +
+                   " lights=" + g3d.Lights.Count + " vp=" + vx + "," + vy + "," + vw + "x" + vh + " cam=" + camStr);
+            Vm.Log("[Gameplay 3D Rej] w=" + rejW + " near=" + rejNear + " far=" + rejFar + " xy=" + rejXY +
+                   " area=" + rejArea + " back=" + rejBack + " front=" + rejFront + " bounds=" + rejBounds +
+                   " px=" + pxWritten + "/" + pxTested + " bary=" + pxBary + " zRng=" + pxZRange + " zFail=" + pxZFail +
+                   " alpha=" + pxAlpha + " noCol=" + pxNoCol);
+            Vm.Log("[Gameplay 3D State] tex=" + tex + "/" + untex + " noTexImg=" + noTexImg + " uvT=" + uvTrans +
+                   " vCol=" + vCol + " a0=" + alpha0 + " nan=" + nanVert +
+                   " badIdx=" + badIdx + " degen=" + degen + " invFail=" + invFail +
+                   " fog=" + fogCnt + " mat=" + matCnt + " dOff=" + dOffCnt +
+                   " z=" + (zMin <= zMax ? (zMin.ToString("0.###") + ".." + zMax.ToString("0.###")) : "none") +
+                   " cull(B/F/N)=" + cullB + "/" + cullF + "/" + cullN +
+                   " wind(CCW/CW)=" + windCCW + "/" + windCW +
+                   " blend(R/A/+/M/2)=" + bRep + "/" + bAlp + "/" + bAdd + "/" + bMod + "/" + bM2 +
+                   " tb(M/R/D/+)=" + tbMod + "/" + tbRep + "/" + tbDec + "/" + tbAdd +
+                   " off(DT/DW/CW)=" + noDT + "/" + noDW + "/" + noCW);
+            if (!string.IsNullOrEmpty(sampleStr))
+                Vm.Log("[Gameplay 3D Sample] " + sampleStr);
         }
         private struct Vert
         {
@@ -495,7 +601,7 @@ namespace MicroEmu.Interp
             EnsureZBuffer(g3d, g.BufferWidth, g.BufferHeight);
 
             var view = new M3gTransform(g3d.ActiveCameraTransform);
-            try { view.Invert(); } catch { view.SetIdentity(); }
+            try { view.Invert(); } catch { Interlocked.Increment(ref _dbgInvFail); view.SetIdentity(); }
             var mv = new M3gTransform(view);
             mv.PostMultiply(model);
             var mvp = new M3gTransform(g3d.ActiveCamera.GenericMatrix);
@@ -656,19 +762,115 @@ namespace MicroEmu.Interp
                 return;
             }
 
+            var cam = g3d.ActiveCamera;
+            if (cam.ProjectionType == M3g.CAMERA_GENERIC)
+                WarnOnce(ref _warnGenCam, "ActiveCamera uses CAMERA_GENERIC projection");
+            else if (cam.Near <= 0f || cam.Far <= cam.Near)
+                WarnOnce(ref _warnBadClip, "ActiveCamera bad clip planes near=" + cam.Near + " far=" + cam.Far);
+            if (cam.ProjectionType != _dbgLastCamType || cam.Near != _dbgLastNear || cam.Far != _dbgLastFar || cam.Fovy != _dbgLastFovy)
+            {
+                _dbgLastCamType = cam.ProjectionType;
+                _dbgLastNear = cam.Near;
+                _dbgLastFar = cam.Far;
+                _dbgLastFovy = cam.Fovy;
+                Vm.Log("[M3G] cam: " + CamTypeName(cam.ProjectionType) + " fovy=" + cam.Fovy.ToString("0.##") +
+                       " aspect=" + cam.AspectRatio.ToString("0.###") + " near=" + cam.Near.ToString("0.####") + " far=" + cam.Far.ToString("0.##"));
+            }
+
+            if (tex != null && (tex.Image == null || tex.Image.Pixels == null))
+            {
+                Interlocked.Increment(ref _dbgNoTexImg);
+                WarnOnce(ref _warnNoTexImg, "Texture2D present with null Image/Pixels");
+            }
+            if (vb.TexCoords[0] != null && tex == null)
+                WarnOnce(ref _warnUvNoTex, "VertexBuffer has TexCoords[0] but Appearance.Textures[0] is null");
+            if (vb.Colors != null)
+                Interlocked.Increment(ref _dbgVCol);
+            else if (((vb.DefaultColor >> 24) & 0xFF) == 0 || alphaFactor <= 0f)
+            {
+                Interlocked.Increment(ref _dbgAlpha0);
+                WarnOnce(ref _warnAlpha0, "Mesh has alpha=0 (DefaultColor=0x" + vb.DefaultColor.ToString("X8") + " alphaFactor=" + alphaFactor + ")");
+            }
+            if (uvMat != null && (uvMat.M[0] != 1f || uvMat.M[5] != 1f || uvMat.M[1] != 0f || uvMat.M[4] != 0f || uvMat.M[3] != 0f || uvMat.M[7] != 0f))
+                Interlocked.Increment(ref _dbgUvTrans);
+
+            var pmDbg = app.PolygonMode;
+            int cullDbg = pmDbg != null ? pmDbg.Culling : M3g.POLY_CULL_BACK;
+            int windDbg = pmDbg != null ? pmDbg.Winding : M3g.POLY_WINDING_CCW;
+            if (cullDbg == M3g.POLY_CULL_BACK) Interlocked.Increment(ref _dbgCullBack);
+            else if (cullDbg == M3g.POLY_CULL_FRONT) { Interlocked.Increment(ref _dbgCullFront); WarnOnce(ref _warnCullFront, "PolygonMode uses CULL_FRONT"); }
+            else Interlocked.Increment(ref _dbgCullNone);
+            if (windDbg == M3g.POLY_WINDING_CCW) Interlocked.Increment(ref _dbgWindCCW);
+            else { Interlocked.Increment(ref _dbgWindCW); WarnOnce(ref _warnWindCW, "PolygonMode uses WINDING_CW"); }
+
+            var cmDbg = app.CompositingMode;
+            int blendDbg = cmDbg != null ? cmDbg.Blending : M3g.COMP_REPLACE;
+            if (blendDbg == M3g.COMP_REPLACE) Interlocked.Increment(ref _dbgBlendRep);
+            else if (blendDbg == M3g.COMP_ALPHA) Interlocked.Increment(ref _dbgBlendAlp);
+            else if (blendDbg == M3g.COMP_ALPHA_ADD) Interlocked.Increment(ref _dbgBlendAdd);
+            else if (blendDbg == M3g.COMP_MODULATE) Interlocked.Increment(ref _dbgBlendMod);
+            else Interlocked.Increment(ref _dbgBlendM2);
+            if (cmDbg != null)
+            {
+                if (!cmDbg.DepthTest) Interlocked.Increment(ref _dbgNoDepthTest);
+                if (!cmDbg.DepthWrite) Interlocked.Increment(ref _dbgNoDepthWrite);
+                if (!cmDbg.ColorWrite) Interlocked.Increment(ref _dbgNoColorWrite);
+                if (cmDbg.AlphaThreshold > 0f) WarnOnce(ref _warnAlphaThresh, "CompositingMode uses alphaThreshold=" + cmDbg.AlphaThreshold);
+            }
+            if (tex != null)
+            {
+                if (tex.Blending == M3g.TEX_FUNC_MODULATE) Interlocked.Increment(ref _dbgTBlendMod);
+                else if (tex.Blending == M3g.TEX_FUNC_REPLACE) Interlocked.Increment(ref _dbgTBlendRep);
+                else if (tex.Blending == M3g.TEX_FUNC_DECAL) Interlocked.Increment(ref _dbgTBlendDec);
+                else Interlocked.Increment(ref _dbgTBlendAdd);
+            }
+
             if (tex != null && tex.Image != null && tex.Image.Pixels != null)
                 Interlocked.Increment(ref _dbgTexItems);
             else
                 Interlocked.Increment(ref _dbgUntexItems);
 
-            int localTris = 0, localDrawn = 0, localCulled = 0;
-            long localPxTested = 0, localPxWritten = 0, localTriArea = 0;
-            int localMinX = int.MaxValue, localMinY = int.MaxValue;
-            int localMaxX = int.MinValue, localMaxY = int.MinValue;
+            int localNan = 0;
+            for (int i = 0; i < vCount; i++)
+            {
+                if (float.IsNaN(verts[i].Cx) || float.IsNaN(verts[i].Cy) || float.IsNaN(verts[i].Cz) || float.IsNaN(verts[i].Cw) ||
+                    float.IsInfinity(verts[i].Cx) || float.IsInfinity(verts[i].Cy) || float.IsInfinity(verts[i].Cz) || float.IsInfinity(verts[i].Cw))
+                {
+                    localNan++;
+                }
+            }
+            if (localNan > 0)
+            {
+                Interlocked.Add(ref _dbgNanVert, localNan);
+                WarnOnce(ref _warnNanVert, "Mesh has NaN/Infinity clip-space vertex (" + localNan + "/" + vCount + ")");
+            }
+
+            if (app.Fog != null) Interlocked.Increment(ref _dbgFog);
+            if (mat != null) Interlocked.Increment(ref _dbgMat);
+            if (cmDbg != null && (cmDbg.DepthOffsetFactor != 0f || cmDbg.DepthOffsetUnits != 0f)) Interlocked.Increment(ref _dbgDOff);
+            if (Interlocked.CompareExchange(ref _dbgSampleFlag, 1, 0) == 0)
+            {
+                float[] mm = model.M;
+                int texW = (tex != null && tex.Image != null) ? tex.Image.Width : 0;
+                int texH = (tex != null && tex.Image != null) ? tex.Image.Height : 0;
+                int texFmt = (tex != null && tex.Image != null) ? tex.Image.Format : 0;
+                Interlocked.Exchange(ref _dbgSampleStr,
+                    "v=" + vCount + " strips=" + strips.Length +
+                    " posScale=" + vb.PosScale.ToString("0.###") + " posBias=(" + vb.PosBias[0].ToString("0.#") + "," + vb.PosBias[1].ToString("0.#") + "," + vb.PosBias[2].ToString("0.#") + ")" +
+                    " mdlPos=(" + mm[3].ToString("0.#") + "," + mm[7].ToString("0.#") + "," + mm[11].ToString("0.#") + ")" +
+                    " tex=" + texW + "x" + texH + " fmt=" + texFmt +
+                    " defCol=0x" + vb.DefaultColor.ToString("X8"));
+            }
+
+            MeshStats st = default(MeshStats);
+            st.MinX = int.MaxValue; st.MinY = int.MaxValue;
+            st.MaxX = int.MinValue; st.MaxY = int.MinValue;
+            st.ZMin = float.PositiveInfinity; st.ZMax = float.NegativeInfinity;
             Volatile.Write(ref _dbgLastVx, vx);
             Volatile.Write(ref _dbgLastVy, vy);
             Volatile.Write(ref _dbgLastVw, vw);
             Volatile.Write(ref _dbgLastVh, vh);
+            int localBadIdx = 0, localDegen = 0;
             int offset = 0;
             for (int s = 0; s < strips.Length; s++)
             {
@@ -679,23 +881,45 @@ namespace MicroEmu.Interp
                     int i1 = indices[offset + k + 1];
                     int i2 = indices[offset + k + 2];
                     if ((k & 1) != 0) { int tmp = i1; i1 = i2; i2 = tmp; }
-                    if (i0 < 0 || i0 >= vCount || i1 < 0 || i1 >= vCount || i2 < 0 || i2 >= vCount) continue;
-                    if (i0 == i1 || i1 == i2 || i0 == i2) continue;
-                    localTris++;
-                    ClipAndDrawTriangle(g3d, g, vx, vy, vw, vh, app, verts[i0], verts[i1], verts[i2],
-                        ref localDrawn, ref localCulled, ref localPxTested, ref localPxWritten, ref localTriArea,
-                        ref localMinX, ref localMinY, ref localMaxX, ref localMaxY);
+                    if (i0 < 0 || i0 >= vCount || i1 < 0 || i1 >= vCount || i2 < 0 || i2 >= vCount) { localBadIdx++; continue; }
+                    if (i0 == i1 || i1 == i2 || i0 == i2) { localDegen++; continue; }
+                    st.Tris++;
+                    ClipAndDrawTriangle(g3d, g, vx, vy, vw, vh, app, verts[i0], verts[i1], verts[i2], ref st);
                 }
                 offset += slen;
             }
-            if (localTris > 0) Interlocked.Add(ref _dbgTris, localTris);
-            if (localDrawn > 0) Interlocked.Add(ref _dbgDrawn, localDrawn);
-            if (localCulled > 0) Interlocked.Add(ref _dbgCulled, localCulled);
-            if (localPxTested > 0) Interlocked.Add(ref _dbgPxTested, localPxTested);
-            if (localPxWritten > 0) Interlocked.Add(ref _dbgPxWritten, localPxWritten);
-            if (localTriArea > 0) Interlocked.Add(ref _dbgTriArea, localTriArea);
-            if (localMinX <= localMaxX && localMinY <= localMaxY)
-                UpdateBounds(localMinX, localMinY, localMaxX, localMaxY);
+            if (localBadIdx > 0) Interlocked.Add(ref _dbgBadIdx, localBadIdx);
+            if (localDegen > 0) Interlocked.Add(ref _dbgDegen, localDegen);
+            if (st.ZMin <= st.ZMax)
+            {
+                lock (_dbgZLock)
+                {
+                    if (st.ZMin < _dbgZMin) _dbgZMin = st.ZMin;
+                    if (st.ZMax > _dbgZMax) _dbgZMax = st.ZMax;
+                }
+            }
+            if (st.Tris > 0) Interlocked.Add(ref _dbgTris, st.Tris);
+            if (st.Drawn > 0) Interlocked.Add(ref _dbgDrawn, st.Drawn);
+            if (st.Culled > 0) Interlocked.Add(ref _dbgCulled, st.Culled);
+            if (st.Clipped > 0) Interlocked.Add(ref _dbgClipped, st.Clipped);
+            if (st.RejW > 0) Interlocked.Add(ref _dbgRejW, st.RejW);
+            if (st.RejNear > 0) Interlocked.Add(ref _dbgRejNear, st.RejNear);
+            if (st.RejFar > 0) Interlocked.Add(ref _dbgRejFar, st.RejFar);
+            if (st.RejXY > 0) Interlocked.Add(ref _dbgRejXY, st.RejXY);
+            if (st.RejArea > 0) Interlocked.Add(ref _dbgRejArea, st.RejArea);
+            if (st.RejBack > 0) Interlocked.Add(ref _dbgRejBack, st.RejBack);
+            if (st.RejFront > 0) Interlocked.Add(ref _dbgRejFront, st.RejFront);
+            if (st.RejBounds > 0) Interlocked.Add(ref _dbgRejBounds, st.RejBounds);
+            if (st.PxTested > 0) Interlocked.Add(ref _dbgPxTested, st.PxTested);
+            if (st.PxWritten > 0) Interlocked.Add(ref _dbgPxWritten, st.PxWritten);
+            if (st.PxBary > 0) Interlocked.Add(ref _dbgPxBary, st.PxBary);
+            if (st.PxZRange > 0) Interlocked.Add(ref _dbgPxZRange, st.PxZRange);
+            if (st.PxZFail > 0) Interlocked.Add(ref _dbgPxZFail, st.PxZFail);
+            if (st.PxAlpha > 0) Interlocked.Add(ref _dbgPxAlpha, st.PxAlpha);
+            if (st.PxNoCol > 0) Interlocked.Add(ref _dbgPxNoCol, st.PxNoCol);
+            if (st.TriArea > 0) Interlocked.Add(ref _dbgTriArea, st.TriArea);
+            if (st.MinX <= st.MaxX && st.MinY <= st.MaxY)
+                UpdateBounds(st.MinX, st.MinY, st.MaxX, st.MaxY);
         }
 
         private static void ApplyLighting(M3gGraphics3D g3d, M3gMaterial mat, float[] viewM, float[] mv, M3gVertexArray normals, int vIdx,
@@ -879,27 +1103,33 @@ namespace MicroEmu.Interp
         }
 
         private static void ClipAndDrawTriangle(M3gGraphics3D g3d, Graphics g, int vx, int vy, int vw, int vh,
-            M3gAppearance app, Vert v0, Vert v1, Vert v2,
-            ref int drawn, ref int culled, ref long pxTested, ref long pxWritten, ref long triArea,
-            ref int bMinX, ref int bMinY, ref int bMaxX, ref int bMaxY)
+            M3gAppearance app, Vert v0, Vert v1, Vert v2, ref MeshStats st)
         {
             int c0 = OutCode(v0);
             int c1 = OutCode(v1);
             int c2 = OutCode(v2);
 
             // Fast trivial reject: all vertices outside the same frustum plane
-            if ((c0 & c1 & c2) != 0) { culled++; return; }
+            int both = c0 & c1 & c2;
+            if (both != 0)
+            {
+                st.Culled++;
+                if ((both & 1) != 0) st.RejW++;
+                else if ((both & 2) != 0) st.RejNear++;
+                else if ((both & 4) != 0) st.RejFar++;
+                else st.RejXY++;
+                return;
+            }
 
             int anyOut = c0 | c1 | c2;
             // Fast trivial accept: all vertices inside all 6 frustum planes + w plane
             if (anyOut == 0)
             {
-                DrawScreenTriangle(g3d, g, vx, vy, vw, vh, app, v0, v1, v2,
-                    ref drawn, ref culled, ref pxTested, ref pxWritten, ref triArea,
-                    ref bMinX, ref bMinY, ref bMaxX, ref bMaxY);
+                DrawScreenTriangle(g3d, g, vx, vy, vw, vh, app, v0, v1, v2, ref st);
                 return;
             }
 
+            st.Clipped++;
             // Full homogeneous Sutherland-Hodgman frustum clip (at most 3+7 = 10 vertices)
             Vert[] bufA = _clipIn ?? (_clipIn = new Vert[16]);
             Vert[] bufB = _clipOut ?? (_clipOut = new Vert[16]);
@@ -909,15 +1139,21 @@ namespace MicroEmu.Interp
             {
                 if ((anyOut & (1 << p)) == 0) continue;
                 count = ClipPolyPlane(bufA, count, bufB, p);
-                if (count < 3) { culled++; return; }
+                if (count < 3)
+                {
+                    st.Culled++;
+                    if (p == 0) st.RejW++;
+                    else if (p == 1) st.RejNear++;
+                    else if (p == 2) st.RejFar++;
+                    else st.RejXY++;
+                    return;
+                }
                 var tmp = bufA; bufA = bufB; bufB = tmp;
             }
 
             for (int i = 1; i + 1 < count; i++)
             {
-                DrawScreenTriangle(g3d, g, vx, vy, vw, vh, app, bufA[0], bufA[i], bufA[i + 1],
-                    ref drawn, ref culled, ref pxTested, ref pxWritten, ref triArea,
-                    ref bMinX, ref bMinY, ref bMaxX, ref bMaxY);
+                DrawScreenTriangle(g3d, g, vx, vy, vw, vh, app, bufA[0], bufA[i], bufA[i + 1], ref st);
             }
         }
 
@@ -942,9 +1178,7 @@ namespace MicroEmu.Interp
         }
 
         private static void DrawScreenTriangle(M3gGraphics3D g3d, Graphics g, int vx, int vy, int vw, int vh,
-            M3gAppearance app, Vert v0, Vert v1, Vert v2,
-            ref int drawn, ref int culled, ref long pxTested, ref long pxWritten, ref long triArea,
-            ref int bMinX, ref int bMinY, ref int bMaxX, ref int bMaxY)
+            M3gAppearance app, Vert v0, Vert v1, Vert v2, ref MeshStats st)
         {
             float iw0 = 1f / Math.Max(ClipWEps, v0.Cw);
             float iw1 = 1f / Math.Max(ClipWEps, v1.Cw);
@@ -963,27 +1197,30 @@ namespace MicroEmu.Interp
             float sz2 = v2.Cz * iw2 * 0.5f + 0.5f;
 
             float area = (sx1 - sx0) * (sy2 - sy0) - (sy1 - sy0) * (sx2 - sx0);
-            if (float.IsNaN(area) || float.IsInfinity(area) || Math.Abs(area) < 1e-4f) { culled++; return; }
+            if (float.IsNaN(area) || float.IsInfinity(area) || Math.Abs(area) < 1e-4f) { st.Culled++; st.RejArea++; return; }
+
+            if (Math.Abs(area) > 200000f)
+                WarnOnce(ref _warnBigArea, "Huge screen tri area=" + area.ToString("0") + " w=(" + v0.Cw.ToString("0.###") + "," + v1.Cw.ToString("0.###") + "," + v2.Cw.ToString("0.###") + ")");
 
             var pm = app.PolygonMode;
             int culling = pm != null ? pm.Culling : M3g.POLY_CULL_BACK;
             int winding = pm != null ? pm.Winding : M3g.POLY_WINDING_CCW;
             // In Y-down screen space, CCW in NDC has negative signed area.
             bool isFront = winding == M3g.POLY_WINDING_CCW ? (area < 0f) : (area > 0f);
-            if (culling == M3g.POLY_CULL_BACK && !isFront) { culled++; return; }
-            if (culling == M3g.POLY_CULL_FRONT && isFront) { culled++; return; }
+            if (culling == M3g.POLY_CULL_BACK && !isFront) { st.Culled++; st.RejBack++; return; }
+            if (culling == M3g.POLY_CULL_FRONT && isFront) { st.Culled++; st.RejFront++; return; }
 
             int minX = Math.Max(Math.Max(0, vx), (int)Math.Floor(Math.Min(sx0, Math.Min(sx1, sx2))));
             int maxX = Math.Min(Math.Min(g.BufferWidth - 1, vx + vw - 1), (int)Math.Ceiling(Math.Max(sx0, Math.Max(sx1, sx2))));
             int minY = Math.Max(Math.Max(0, vy), (int)Math.Floor(Math.Min(sy0, Math.Min(sy1, sy2))));
             int maxY = Math.Min(Math.Min(g.BufferHeight - 1, vy + vh - 1), (int)Math.Ceiling(Math.Max(sy0, Math.Max(sy1, sy2))));
-            if (minX > maxX || minY > maxY) { culled++; return; }
-            drawn++;
-            triArea += (long)(Math.Abs(area) * 0.5f);
-            if (minX < bMinX) bMinX = minX;
-            if (minY < bMinY) bMinY = minY;
-            if (maxX > bMaxX) bMaxX = maxX;
-            if (maxY > bMaxY) bMaxY = maxY;
+            if (minX > maxX || minY > maxY) { st.Culled++; st.RejBounds++; return; }
+            st.Drawn++;
+            st.TriArea += (long)(Math.Abs(area) * 0.5f);
+            if (minX < st.MinX) st.MinX = minX;
+            if (minY < st.MinY) st.MinY = minY;
+            if (maxX > st.MaxX) st.MaxX = maxX;
+            if (maxY > st.MaxY) st.MaxY = maxY;
 
             var cm = app.CompositingMode;
             bool depthTest = cm == null || cm.DepthTest;
@@ -1029,14 +1266,14 @@ namespace MicroEmu.Interp
                 float w0 = w0Row, w1 = w1Row;
                 for (int x = minX; x <= maxX; x++, w0 += dw0dx, w1 += dw1dx)
                 {
-                    pxTested++;
+                    st.PxTested++;
                     float w2 = 1f - w0 - w1;
-                    if (w0 < -1e-4f || w1 < -1e-4f || w2 < -1e-4f) continue;
+                    if (w0 < -1e-4f || w1 < -1e-4f || w2 < -1e-4f) { st.PxBary++; continue; }
 
                     float z = w0 * sz0 + w1 * sz1 + w2 * sz2 + depthOffset;
-                    if (z < -1e-4f || z > 1f + 1e-4f) continue;
+                    if (z < -1e-4f || z > 1f + 1e-4f) { st.PxZRange++; continue; }
                     int idx = row + x;
-                    if (depthTest && z >= g3d.ZBuffer[idx]) continue;
+                    if (depthTest && z >= g3d.ZBuffer[idx]) { st.PxZFail++; continue; }
 
                     float cr = w0 * v0.R + w1 * v1.R + w2 * v2.R;
                     float cg = w0 * v0.G + w1 * v1.G + w2 * v2.G;
@@ -1075,9 +1312,9 @@ namespace MicroEmu.Interp
                         }
                     }
 
-                    if (ca < alphaThresh) continue;
+                    if (ca < alphaThresh) { st.PxAlpha++; continue; }
                     if (depthWrite) g3d.ZBuffer[idx] = z;
-                    if (!colorWrite) continue;
+                    if (!colorWrite) { st.PxNoCol++; continue; }
 
                     if (fog != null)
                     {
@@ -1094,7 +1331,9 @@ namespace MicroEmu.Interp
                     }
 
                     int sr = Clamp255(cr * 255f), sg = Clamp255(cg * 255f), sb = Clamp255(cb * 255f), sa = Clamp255(ca * 255f);
-                    pxWritten++;
+                    st.PxWritten++;
+                    if (z < st.ZMin) st.ZMin = z;
+                    if (z > st.ZMax) st.ZMax = z;
                     if (blending == M3g.COMP_REPLACE || (blending == M3g.COMP_ALPHA && sa == 255))
                     {
                         g.BufferPixels[idx] = unchecked((int)0xFF000000) | (sr << 16) | (sg << 8) | sb;
@@ -1142,7 +1381,7 @@ namespace MicroEmu.Interp
             if (vw <= 0 || vh <= 0) return;
 
             var view = new M3gTransform(g3d.ActiveCameraTransform);
-            try { view.Invert(); } catch { view.SetIdentity(); }
+            try { view.Invert(); } catch { Interlocked.Increment(ref _dbgInvFail); view.SetIdentity(); }
             var mvp = new M3gTransform(g3d.ActiveCamera.GenericMatrix);
             mvp.PostMultiply(view);
             mvp.PostMultiply(model);
