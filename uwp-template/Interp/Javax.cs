@@ -95,16 +95,15 @@ namespace MicroEmu.Interp
             }
             catch (JavaThrow jt)
             {
-                // Under true dual-core execution, classic MIDP games that iterate a Vector
-                // with size()/elementAt(i) in paint() without locking can race against their
-                // run() thread shrinking the Vector mid-frame. Drop that single torn frame
-                // rather than killing the MIDlet.
-                if (IsVectorRaceInPaint(jt))
+                // Under true dual-core execution, classic MIDP games can read a field or Vector
+                // entry in paint() while run() is still initializing or resizing it mid-frame.
+                // Drop that single torn frame rather than killing the MIDlet.
+                if (IsTransientUiRace(jt))
                 {
                     if (!_loggedTornPaint)
                     {
                         _loggedTornPaint = true;
-                        Vm.Log("[DualCore] Skipped torn paint frame due to concurrent Vector resize: " + jt.Message);
+                        Vm.Log("[DualCore] Skipped torn paint frame: " + jt.Message);
                     }
                     return false;
                 }
@@ -114,19 +113,6 @@ namespace MicroEmu.Interp
             {
                 Vm.SuppressYield = prev;
             }
-        }
-
-        private static bool IsVectorRaceInPaint(JavaThrow jt)
-        {
-            if (jt == null || jt.Message == null ||
-                jt.Message.IndexOf("ArrayIndexOutOfBoundsException", StringComparison.Ordinal) < 0)
-                return false;
-            foreach (string fr in jt.JavaFrames)
-            {
-                if (fr.StartsWith("java/util/Vector.", StringComparison.Ordinal))
-                    return true;
-            }
-            return false;
         }
 
         private bool _loggedInputRace;
