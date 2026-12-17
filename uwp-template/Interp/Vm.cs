@@ -835,6 +835,13 @@ namespace MicroEmu.Interp
         internal static void YieldThread()
         {
             if (SuppressYield || MonitorDepth != 0) return;
+            // GIL mode: a plain Canvas paint on the UI thread needs the lock, so hand it over
+            // when the UI is waiting. Without this the UI starves and the game lags badly.
+            if (!MultiCore && _gilDepth > 0 && System.Threading.Volatile.Read(ref _gilWaiting) > 0)
+            {
+                YieldGil();
+                return;
+            }
             _yieldSpin.SpinOnce();
         }
 
