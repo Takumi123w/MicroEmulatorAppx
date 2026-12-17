@@ -13,16 +13,12 @@ namespace MicroEmu.Lcdui
 
         private Displayable _current;
         private volatile bool _repaintPending;
-        private int _renderQueued;
         private bool _paintedOnce;
         private long _tickerRemainder;
         private readonly Queue<Action> _serial = new Queue<Action>();
         private int[] _whiteFrame;
 
         public int[] Frame { get; private set; }
-
-        // Raised when a repaint is requested. The host should call Render() soon (on its UI thread).
-        public event Action RepaintRequested;
 
         // Raised on the thread that calls Render() when a new frame is ready.
         public event Action FrameReady;
@@ -109,14 +105,9 @@ namespace MicroEmu.Lcdui
             _serial.Enqueue(action);
         }
 
-        // Asks the host to render now instead of waiting for the next timer tick (up to 16 ms).
-        // Coalesced: at most one render is queued until Render() runs.
         internal void RequestRepaint()
         {
             _repaintPending = true;
-            var handler = RepaintRequested;
-            if (handler != null && System.Threading.Interlocked.Exchange(ref _renderQueued, 1) == 0)
-                handler();
         }
 
         // Runs queued calls, moves tickers and times out alerts. The host calls this from its timer
@@ -160,8 +151,6 @@ namespace MicroEmu.Lcdui
         // the title, ticker, soft keys and command menu on top.
         public void Render()
         {
-            // Allow the next repaint request to queue another render.
-            System.Threading.Interlocked.Exchange(ref _renderQueued, 0);
             if (!_repaintPending || _current == null) return;
             _repaintPending = false;
 
