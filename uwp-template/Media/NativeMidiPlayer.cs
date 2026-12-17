@@ -32,7 +32,7 @@ namespace LumiaApp
         private readonly List<TimedMsg> _events;
         private readonly double _lengthMs;
         private readonly Action _onEnd;
-        private Thread _thread;
+        private Task _task;
         private volatile bool _stop;
         private int _loopCount;
         private volatile int _volume = 100;
@@ -81,8 +81,7 @@ namespace LumiaApp
             _muted = muted;
             _stop = false;
             ApplyChannelVolume();
-            _thread = new Thread(Run) { IsBackground = true, Name = "NativeMidi" };
-            _thread.Start();
+            _task = Task.Run(() => Run());
         }
 
         public void SetVolume(int volume, bool muted)
@@ -95,9 +94,12 @@ namespace LumiaApp
         public void Stop()
         {
             _stop = true;
-            Thread t = _thread;
-            _thread = null;
-            if (t != null && t != Thread.CurrentThread) t.Join(200);
+            Task t = _task;
+            _task = null;
+            if (t != null)
+            {
+                try { t.Wait(200); } catch (Exception) { }
+            }
             AllNotesOff();
         }
 
@@ -118,8 +120,8 @@ namespace LumiaApp
                     TimedMsg m = _events[i];
                     double due = passStart + m.Ms;
                     double wait = due - clock.Elapsed.TotalMilliseconds;
-                    if (wait > 1.5) Thread.Sleep((int)wait - 1);
-                    else if (wait > 0) Thread.Yield();
+                    // Coarse wait for long gaps; short gaps spin until due (UWP has no Thread.Sleep).
+                    if (wait > 1.5) Task.Delay((int)wait - 1).Wait();
                     if (_stop) break;
                     Send(m);
                 }
