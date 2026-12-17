@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Runtime.InteropServices.WindowsRuntime;
+using System.Threading.Tasks;
 using Windows.Storage;
 using Windows.Storage.Pickers;
 using Windows.Storage.Streams;
@@ -151,6 +152,7 @@ namespace LumiaApp
             };
             Connector.FileRootDir = Path.Combine(ApplicationData.Current.LocalFolder.Path, "files");
             Connector.EnsureDefaultRoot();
+            RestoreStorageRootsAsync();
             LoadRecentJars();
             RefreshRecentJarsUi();
         }
@@ -405,6 +407,55 @@ namespace LumiaApp
                 s.Write(_frameBytes, 0, byteCount);
             }
             _bitmap.Invalidate();
+        }
+
+        // Tokens for the folders chosen for E: and F: in the future-access list (persists across launches).
+        private const string RootTokenE = "MicroEmu_E_root";
+        private const string RootTokenF = "MicroEmu_F_root";
+
+        // Restores the folders the user chose for E: and F:. A folder that is gone or no longer
+        // accessible leaves that root in app storage.
+        private async void RestoreStorageRootsAsync()
+        {
+            await RestoreRootAsync(RootTokenE, Connector.InternalRoot);
+            await RestoreRootAsync(RootTokenF, Connector.ExternalRoot);
+        }
+
+        private static async Task RestoreRootAsync(string token, string root)
+        {
+            try
+            {
+                if (!StorageApplicationPermissions.FutureAccessList.ContainsItem(token)) return;
+                StorageFolder folder = await StorageApplicationPermissions.FutureAccessList.GetFolderAsync(token);
+                Connector.SetRootPath(root, folder.Path);
+            }
+            catch (Exception)
+            {
+                // Folder moved or access was revoked. Keep the app-storage fallback.
+            }
+        }
+
+        private async Task PickRootAsync(string token, string root)
+        {
+            var picker = new FolderPicker();
+            picker.SuggestedStartLocation = PickerLocationId.Downloads;
+            picker.FileTypeFilter.Add("*");
+
+            StorageFolder folder = await picker.PickSingleFolderAsync();
+            if (folder == null) return;
+
+            StorageApplicationPermissions.FutureAccessList.AddOrReplace(token, folder);
+            Connector.SetRootPath(root, folder.Path);
+        }
+
+        private async void BtnSetRootE_Click(object sender, RoutedEventArgs e)
+        {
+            await PickRootAsync(RootTokenE, Connector.InternalRoot);
+        }
+
+        private async void BtnSetRootF_Click(object sender, RoutedEventArgs e)
+        {
+            await PickRootAsync(RootTokenF, Connector.ExternalRoot);
         }
 
         private async void BtnOpenJar_Click(object sender, RoutedEventArgs e)

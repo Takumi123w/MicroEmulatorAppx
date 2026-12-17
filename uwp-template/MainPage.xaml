@@ -18,6 +18,15 @@
                     <Button x:Name="BtnOpenJar" Grid.Column="0" Content="Open .jar" HorizontalAlignment="Stretch" Click="BtnOpenJar_Click"/>
                     <Button x:Name="BtnViewLogStart" Grid.Column="1" Content="Log" Margin="8,0,0,0" Click="BtnViewLog_Click"/>
                 </Grid>
+                <Grid Margin="0,0,0,14">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <!-- Choose the real folder that the J2ME file roots E: and F: point to (e.g. Downloads). -->
+                    <Button x:Name="BtnSetRootE" Grid.Column="0" Content="Set E: folder" HorizontalAlignment="Stretch" Margin="0,0,4,0" Click="BtnSetRootE_Click"/>
+                    <Button x:Name="BtnSetRootF" Grid.Column="1" Content="Set F: folder" HorizontalAlignment="Stretch" Margin="4,0,0,0" Click="BtnSetRootF_Click"/>
+                </Grid>
                 <TextBlock Text="Recent JARs" FontSize="16" FontWeight="SemiBold" Foreground="#CCCCCC" Margin="0,0,0,8"/>
                 <TextBlock x:Name="TxtNoRecent" Text="No recent jars." Foreground="#888888" Margin="0,0,0,8"/>
                 <StackPanel x:Name="RecentJarsPanel"/>

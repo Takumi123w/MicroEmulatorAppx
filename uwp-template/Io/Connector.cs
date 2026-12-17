@@ -223,9 +223,7 @@ namespace MicroEmu.Io
             var shown = new List<string>(parts);
             if (shown.Count > 0 && Connector.IsRootName(shown[0])) shown[0] = shown[0] + ":";
             _url = "file:///" + string.Join("/", shown.ToArray()) + (trailingSlash ? "/" : "");
-            _localPath = Connector.GetFileRootDir();
-            for (int i = 0; i < parts.Count; i++)
-                _localPath = Path.Combine(_localPath, i == 0 ? Connector.PhysicalRootName(parts[i]) : parts[i]);
+            _localPath = Connector.ResolveLocal(parts);
         }
 
         public bool IsOpen { get { return !_closed; } }
@@ -468,6 +466,37 @@ namespace MicroEmu.Io
         public const string InternalRoot = "E";
         public const string ExternalRoot = "F";
         public static readonly string[] RootUrls = { "E:/", "F:/" };
+
+        // Real folders the user chose for E: and F: (for example Downloads). Null means the app's own storage.
+        public static string InternalRootPath;
+        public static string ExternalRootPath;
+
+        public static void SetRootPath(string canonical, string path)
+        {
+            if (canonical == InternalRoot) InternalRootPath = path;
+            else if (canonical == ExternalRoot) ExternalRootPath = path;
+        }
+
+        // Full local path for canonical virtual path segments.
+        public static string ResolveLocal(IList<string> parts)
+        {
+            string first = parts.Count > 0 ? parts[0] : null;
+            string basePath = null;
+            if (first == InternalRoot) basePath = InternalRootPath;
+            else if (first == ExternalRoot) basePath = ExternalRootPath;
+
+            string p;
+            int start;
+            if (!string.IsNullOrEmpty(basePath)) { p = basePath; start = 1; }
+            else { p = GetFileRootDir(); start = 0; }
+
+            for (int i = start; i < parts.Count; i++)
+            {
+                string seg = (i == 0) ? PhysicalRootName(parts[i]) : parts[i];
+                p = Path.Combine(p, seg);
+            }
+            return p;
+        }
 
         public static bool IsRootName(string name)
         {
