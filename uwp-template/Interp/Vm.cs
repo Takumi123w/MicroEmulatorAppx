@@ -17,15 +17,36 @@ namespace MicroEmu.Interp
         public readonly JClass Cls;
         public readonly System.Collections.Concurrent.ConcurrentDictionary<string, object> Fields =
             new System.Collections.Concurrent.ConcurrentDictionary<string, object>(StringComparer.Ordinal);
+        internal readonly object[] FieldSlots;
         // Atomic one-entry memo for the field last touched: replacing an immutable pair
         // ensures dual-core threads never observe a key from one field with another's value.
         internal volatile FieldMemo LastField;
         // C# delegate for a javax.microedition superclass (e.g. the Canvas or MIDlet part of the object).
         public object Host;
-        public JObject(JClass cls) { Cls = cls; }
+        public JObject(JClass cls)
+        {
+            Cls = cls;
+            if (cls != null)
+            {
+                cls.EnsureFieldSlots();
+                if (cls.InstSlotCount > 0)
+                {
+                    FieldSlots = new object[cls.InstSlotCount];
+                    if (cls.DefaultSlotValues != null)
+                        Array.Copy(cls.DefaultSlotValues, 0, FieldSlots, 0, cls.InstSlotCount);
+                }
+            }
+        }
 
         internal void SetField(string key, object v)
         {
+            var map = Cls != null ? Cls.FieldSlotMap : null;
+            int idx;
+            if (FieldSlots != null && map != null && map.TryGetValue(key, out idx))
+            {
+                System.Threading.Volatile.Write(ref FieldSlots[idx], v);
+                return;
+            }
             Fields[key] = v;
             var memo = LastField;
             if (memo != null && string.Equals(key, memo.Key, StringComparison.Ordinal))
@@ -200,15 +221,7 @@ namespace MicroEmu.Interp
 
         public JObject NewObject(JClass c)
         {
-            var o = new JObject(c);
-            for (var k = c; k != null; k = k.Super)
-            {
-                foreach (var f in k.InstFields)
-                {
-                    o.SetField(ScopedFieldKey(k.Name, f[0], f[1]), ClassParser.DefaultValue(f[1]));
-                }
-            }
-            return o;
+            return new JObject(c);
         }
 
         // Replaces every reference to an Uninit placeholder with the constructed host object.
@@ -574,21 +587,42 @@ namespace MicroEmu.Interp
             return GetField(Current, o, null, name, desc);
         }
 
+        internal int ResolveFieldSlot(string declOwner, string scopedKey)
+        {
+            if (declOwner == null || scopedKey == null) return -1;
+            var c = Classes.Get(declOwner);
+            if (c == null) return -1;
+            c.EnsureFieldSlots();
+            var map = c.FieldSlotMap;
+            int idx;
+            return map != null && map.TryGetValue(scopedKey, out idx) ? idx : -1;
+        }
+
         public static object GetField(Vm vm, object o, string owner, string name, string desc)
         {
             if (o == null) throw new NullReferenceException(name);
             var jo = o as JObject;
             if (jo == null) throw new MissingFieldException(name);
             string decl = vm != null ? vm.ResolveFieldOwner(owner ?? jo.Cls.Name, name, desc) : null;
+            var slotMap = jo.Cls != null ? jo.Cls.FieldSlotMap : null;
             object v;
+            int sidx;
             if (decl != null)
             {
                 string skey = ScopedFieldKey(decl, name, desc);
+                if (jo.FieldSlots != null && slotMap != null && slotMap.TryGetValue(skey, out sidx))
+                    return System.Threading.Volatile.Read(ref jo.FieldSlots[sidx]);
                 if (jo.Fields.TryGetValue(skey, out v))
                 {
                     jo.LastField = new JObject.FieldMemo(skey, v);
                     return v;
                 }
+            }
+            if (jo.FieldSlots != null && slotMap != null)
+            {
+                string smKey = FindKey(slotMap, name);
+                if (smKey != null && slotMap.TryGetValue(smKey, out sidx))
+                    return System.Threading.Volatile.Read(ref jo.FieldSlots[sidx]);
             }
             string key = desc == null ? (FindKey(jo.Fields, name) ?? FieldKey(name, "")) : FieldKey(name, desc);
             if (jo.Fields.TryGetValue(key, out v))
@@ -629,6 +663,10 @@ namespace MicroEmu.Interp
             if (o == null) throw new NullReferenceException(fallbackKey);
             var jo = o as JObject;
             if (jo == null) throw new MissingFieldException(fallbackKey);
+            var slotMap = jo.Cls != null ? jo.Cls.FieldSlotMap : null;
+            int sidx;
+            if (scopedKey != null && jo.FieldSlots != null && slotMap != null && slotMap.TryGetValue(scopedKey, out sidx))
+                return System.Threading.Volatile.Read(ref jo.FieldSlots[sidx]);
             string key = scopedKey ?? fallbackKey;
             var memo = jo.LastField;
             if (memo != null && ReferenceEquals(key, memo.Key)) return memo.Value;

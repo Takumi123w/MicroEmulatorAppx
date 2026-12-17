@@ -93,20 +93,26 @@ namespace MicroEmu.Interp
             if (skipped) _dbgSkippedFrames++;
             long now = DateTime.UtcNow.Ticks;
             long prev = _dbgLastLogTicks;
-            if (prev == 0) { _dbgLastLogTicks = now; return; }
+            if (prev == 0) { _dbgLastLogTicks = now; Javax._dbgGfxTicks = 0; Javax._dbgGfxCalls = 0; return; }
             if (now - prev < TimeSpan.TicksPerSecond) return;
             _dbgLastLogTicks = now;
             long avgMs = _dbgPaintFrames > 0 ? (_dbgPaintTicksTotal / _dbgPaintFrames) / TimeSpan.TicksPerMillisecond : 0;
+            long avgGfxMs = _dbgPaintFrames > 0 ? (Javax._dbgGfxTicks / _dbgPaintFrames) / TimeSpan.TicksPerMillisecond : 0;
+            int avgGfxCalls = _dbgPaintFrames > 0 ? Javax._dbgGfxCalls / _dbgPaintFrames : 0;
             string cls = _self != null && _self.Cls != null ? _self.Cls.Name : "?";
             Vm.Log("[Gameplay 2D] screen=" + cls +
                    " mode=" + (ShowsFrontBuffer ? "GameCanvas" : "Canvas") +
                    " fps=" + _dbgPaintFrames +
                    " skipped=" + _dbgSkippedFrames +
                    " paintMs=" + avgMs +
+                   " gfxMs=" + avgGfxMs +
+                   " gfxCalls=" + avgGfxCalls +
                    " size=" + Displayable.ScreenWidth + "x" + Displayable.ScreenHeight);
             _dbgPaintFrames = 0;
             _dbgSkippedFrames = 0;
             _dbgPaintTicksTotal = 0;
+            Javax._dbgGfxTicks = 0;
+            Javax._dbgGfxCalls = 0;
         }
 
         protected internal override bool TryPaint(Graphics g)
@@ -858,7 +864,24 @@ namespace MicroEmu.Interp
             throw new MissingMethodException("Font." + name + desc + " is not supported yet");
         }
 
+        [ThreadStatic] internal static long _dbgGfxTicks;
+        [ThreadStatic] internal static int _dbgGfxCalls;
+
         private static object GraphicsCall(Graphics g, string name, string desc, object[] a)
+        {
+            long _gt0 = DateTime.UtcNow.Ticks;
+            try
+            {
+                return GraphicsCallCore(g, name, desc, a);
+            }
+            finally
+            {
+                _dbgGfxTicks += DateTime.UtcNow.Ticks - _gt0;
+                _dbgGfxCalls++;
+            }
+        }
+
+        private static object GraphicsCallCore(Graphics g, string name, string desc, object[] a)
         {
             // Fast path: integer opcode resolved once per call site, no string built
             // or hashed on the per-pixel/per-sprite hot path. The old string switch

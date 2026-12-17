@@ -57,6 +57,7 @@ namespace MicroEmu.Interp
             public string DeclOwner;
             public string ScopedKey;
             public string FallbackKey;
+            public int SlotIndex = -1;
             public volatile bool DeclResolved;
             public JClass StaticDecl;
             public string StaticKey;
@@ -240,9 +241,22 @@ namespace MicroEmu.Interp
                                         fr.DeclOwner = vm.ResolveFieldOwner(fr.Owner, fr.Name, fr.Desc);
                                         fr.ScopedKey = fr.DeclOwner != null ? Vm.ScopedFieldKey(fr.DeclOwner, fr.Name, fr.Desc) : null;
                                         fr.FallbackKey = Vm.FieldKey(fr.Name, fr.Desc);
+                                        fr.SlotIndex = vm.ResolveFieldSlot(fr.DeclOwner, fr.ScopedKey);
                                         fr.DeclResolved = true;
                                     }
-                                    s[sp++] = Slots.MakeObj(Vm.GetFieldFast(Slots.Obj(l[0]), fr.ScopedKey, fr.FallbackKey));
+                                    object selfObj = Slots.Obj(l[0]);
+                                    int sidx = fr.SlotIndex;
+                                    if (sidx >= 0)
+                                    {
+                                        var jo = selfObj as JObject;
+                                        if (jo != null && jo.FieldSlots != null && (uint)sidx < (uint)jo.FieldSlots.Length)
+                                        {
+                                            s[sp++] = Slots.MakeObj(Volatile.Read(ref jo.FieldSlots[sidx]));
+                                            ip++;
+                                            continue;
+                                        }
+                                    }
+                                    s[sp++] = Slots.MakeObj(Vm.GetFieldFast(selfObj, fr.ScopedKey, fr.FallbackKey));
                                     ip++;
                                     continue;
                                 }
@@ -530,9 +544,22 @@ namespace MicroEmu.Interp
                                         fr.DeclOwner = vm.ResolveFieldOwner(fr.Owner, fr.Name, fr.Desc);
                                         fr.ScopedKey = fr.DeclOwner != null ? Vm.ScopedFieldKey(fr.DeclOwner, fr.Name, fr.Desc) : null;
                                         fr.FallbackKey = Vm.FieldKey(fr.Name, fr.Desc);
+                                        fr.SlotIndex = vm.ResolveFieldSlot(fr.DeclOwner, fr.ScopedKey);
                                         fr.DeclResolved = true;
                                     }
-                                    s[sp - 1] = Slots.MakeObj(Vm.GetFieldFast(Slots.Obj(s[sp - 1]), fr.ScopedKey, fr.FallbackKey));
+                                    object recvObj = Slots.Obj(s[sp - 1]);
+                                    int sidx = fr.SlotIndex;
+                                    if (sidx >= 0)
+                                    {
+                                        var jo = recvObj as JObject;
+                                        if (jo != null && jo.FieldSlots != null && (uint)sidx < (uint)jo.FieldSlots.Length)
+                                        {
+                                            s[sp - 1] = Slots.MakeObj(Volatile.Read(ref jo.FieldSlots[sidx]));
+                                            ip++;
+                                            continue;
+                                        }
+                                    }
+                                    s[sp - 1] = Slots.MakeObj(Vm.GetFieldFast(recvObj, fr.ScopedKey, fr.FallbackKey));
                                     ip++;
                                     continue;
                                 }
@@ -544,10 +571,22 @@ namespace MicroEmu.Interp
                                         fr.DeclOwner = vm.ResolveFieldOwner(fr.Owner, fr.Name, fr.Desc);
                                         fr.ScopedKey = fr.DeclOwner != null ? Vm.ScopedFieldKey(fr.DeclOwner, fr.Name, fr.Desc) : null;
                                         fr.FallbackKey = Vm.FieldKey(fr.Name, fr.Desc);
+                                        fr.SlotIndex = vm.ResolveFieldSlot(fr.DeclOwner, fr.ScopedKey);
                                         fr.DeclResolved = true;
                                     }
                                     object v = Slots.Obj(s[--sp]);
                                     object o = Slots.Obj(s[--sp]);
+                                    int sidx = fr.SlotIndex;
+                                    if (sidx >= 0)
+                                    {
+                                        var jo = o as JObject;
+                                        if (jo != null && jo.FieldSlots != null && (uint)sidx < (uint)jo.FieldSlots.Length)
+                                        {
+                                            Volatile.Write(ref jo.FieldSlots[sidx], v);
+                                            ip++;
+                                            continue;
+                                        }
+                                    }
                                     Vm.PutFieldFast(o, fr.ScopedKey, fr.FallbackKey, v);
                                     ip++;
                                     continue;

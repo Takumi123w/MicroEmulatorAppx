@@ -31,6 +31,42 @@ namespace MicroEmu.Interp
         // Interpreter caches: resolved method by name+desc, and subtype answers by class name.
         public readonly ConcurrentDictionary<string, JMethod> MethodCache = new ConcurrentDictionary<string, JMethod>(StringComparer.Ordinal);
         public readonly ConcurrentDictionary<string, bool> SubtypeCache = new ConcurrentDictionary<string, bool>(StringComparer.Ordinal);
+        // Indexed instance field slot layout across the superclass chain (built once per class).
+        internal volatile Dictionary<string, int> FieldSlotMap;
+        internal object[] DefaultSlotValues;
+        internal int InstSlotCount;
+        private readonly object _slotMapLock = new object();
+
+        internal void EnsureFieldSlots()
+        {
+            if (FieldSlotMap != null) return;
+            lock (_slotMapLock)
+            {
+                if (FieldSlotMap != null) return;
+                var chain = new List<JClass>(4);
+                for (var k = this; k != null; k = k.Super) chain.Add(k);
+                chain.Reverse();
+                var map = new Dictionary<string, int>(StringComparer.Ordinal);
+                var defaults = new List<object>();
+                for (int ci = 0; ci < chain.Count; ci++)
+                {
+                    var k = chain[ci];
+                    for (int fi = 0; fi < k.InstFields.Count; fi++)
+                    {
+                        var f = k.InstFields[fi];
+                        string skey = k.Name + "." + f[0] + ":" + f[1];
+                        if (!map.ContainsKey(skey))
+                        {
+                            map[skey] = defaults.Count;
+                            defaults.Add(ClassParser.DefaultValue(f[1]));
+                        }
+                    }
+                }
+                DefaultSlotValues = defaults.Count > 0 ? defaults.ToArray() : null;
+                InstSlotCount = defaults.Count;
+                FieldSlotMap = map;
+            }
+        }
 
         public JClass(string name) { Name = name; }
     }
