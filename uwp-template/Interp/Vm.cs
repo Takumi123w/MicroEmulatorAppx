@@ -155,10 +155,16 @@ namespace MicroEmu.Interp
         public void EnsureInit(JClass c)
         {
             if (c.Initialized) return;
-            c.Initialized = true;
-            if (c.Super != null) EnsureInit(c.Super);
-            var clinit = FindDeclared(c, "<clinit>", "()V");
-            if (clinit != null) Exec.Run(this, clinit, MakeLocals(clinit, null, new object[0]));
+            // Per-class init lock so two threads can initialize different classes in parallel
+            // while ensuring <clinit> runs only once per class.
+            lock (c.InitLock)
+            {
+                if (c.Initialized) return;
+                c.Initialized = true;
+                if (c.Super != null) EnsureInit(c.Super);
+                var clinit = FindDeclared(c, "<clinit>", "()V");
+                if (clinit != null) Exec.Run(this, clinit, MakeLocals(clinit, null, new object[0]));
+            }
         }
 
         public JObject NewObject(JClass c)
@@ -263,8 +269,8 @@ namespace MicroEmu.Interp
         private const int ArgRef = 0, ArgInt = 1, ArgLong = 2, ArgFloat = 3, ArgDouble = 4;
         private static readonly int[] NoArgs2 = new int[0];
         private static readonly Dictionary<string, int[]> ArgKindCache = new Dictionary<string, int[]>();
-        private static string _lastNormDesc;
-        private static int[] _lastNormKinds;
+        [ThreadStatic] private static string _lastNormDesc;
+        [ThreadStatic] private static int[] _lastNormKinds;
 
         private static int[] ParseArgKinds(string desc)
         {
@@ -642,21 +648,29 @@ namespace MicroEmu.Interp
         // Interpreted threads (Thread.start) and the UI thread share one VM. Only the holder of this lock
         // runs interpreted code. It is released by Thread.sleep and handed over now and then between calls,
         // so a game loop cannot starve the screen. A thread inside a synchronized block does not yield.
+        // Dual-core / multi-core execution toggle. When true (default), interpreted threads
+        // run in parallel across CPU cores using per-class init locks, ConcurrentDictionary
+        // class caches/statics, and real per-object Java monitors (Monitors.cs) instead of
+        // serializing all bytecode through the single-core GIL.
+        public static volatile bool MultiCore = true;
+
         private static readonly System.Threading.SemaphoreSlim Gil = new System.Threading.SemaphoreSlim(1, 1);
         private static int _gilWaiting;
         private static int _yieldCounter;
         [ThreadStatic] private static int _gilDepth;
         [ThreadStatic] internal static int MonitorDepth;
 
-        internal static bool GilHeldByThisThread { get { return _gilDepth > 0; } }
+        internal static bool GilHeldByThisThread { get { return MultiCore || _gilDepth > 0; } }
 
         internal static void EnterGil()
         {
+            if (MultiCore) return;
             if (_gilDepth++ == 0) WaitGil();
         }
 
         internal static void ExitGil()
         {
+            if (MultiCore) return;
             if (--_gilDepth == 0) Gil.Release();
         }
 
@@ -669,6 +683,7 @@ namespace MicroEmu.Interp
 
         internal static bool TryEnterGil(int timeoutMs)
         {
+            if (MultiCore) return true;
             if (_gilDepth++ > 0) return true;
             System.Threading.Interlocked.Increment(ref _gilWaiting);
             bool acquired = false;
@@ -686,6 +701,7 @@ namespace MicroEmu.Interp
         // the waiter a chance to take the lock before we try to reacquire it.
         private static void YieldGil()
         {
+            if (MultiCore) return;
             Gil.Release();
             System.Threading.Tasks.Task.Run(() => { }).Wait();
             WaitGil();
@@ -693,7 +709,7 @@ namespace MicroEmu.Interp
 
         internal static void YieldIfWaiting()
         {
-            if (SuppressYield || _gilDepth <= 0 || MonitorDepth != 0) return;
+            if (MultiCore || SuppressYield || _gilDepth <= 0 || MonitorDepth != 0) return;
             if (System.Threading.Volatile.Read(ref _gilWaiting) == 0) return;
             YieldGil();
         }
@@ -720,12 +736,12 @@ namespace MicroEmu.Interp
         // Gives the lock up while blocked (sleep), if this thread holds it.
         internal static void ReleaseGilWhileBlocked()
         {
-            if (_gilDepth > 0) Gil.Release();
+            if (!MultiCore && _gilDepth > 0) Gil.Release();
         }
 
         internal static void ReacquireGilAfterBlocking()
         {
-            if (_gilDepth > 0) WaitGil();
+            if (!MultiCore && _gilDepth > 0) WaitGil();
         }
 
         [ThreadStatic] internal static bool SuppressYield;
@@ -733,7 +749,7 @@ namespace MicroEmu.Interp
         // Called on method entry: hands the lock to a waiting thread every so often.
         private static void MaybeYield()
         {
-            if (SuppressYield || _gilDepth <= 0 || MonitorDepth != 0) return;
+            if (MultiCore || SuppressYield || _gilDepth <= 0 || MonitorDepth != 0) return;
             if (System.Threading.Volatile.Read(ref _gilWaiting) == 0) return;
             if ((++_yieldCounter & 255) != 0) return;
             YieldGil();

@@ -1,6 +1,7 @@
 // Port of interp/Model.java (class model and class-file parser), part 1 of the interpreter port.
 // Plain C#, no UWP types, so it can be tested on any .NET host.
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
@@ -16,17 +17,18 @@ namespace MicroEmu.Interp
         public object[] Cp;
         public int[] Tags;
         public readonly List<string[]> InstFields = new List<string[]>();   // {name, desc}
-        public readonly Dictionary<string, object> Statics = new Dictionary<string, object>();
-        public readonly Dictionary<string, object> TypedStatics = new Dictionary<string, object>();
+        public readonly ConcurrentDictionary<string, object> Statics = new ConcurrentDictionary<string, object>(StringComparer.Ordinal);
+        public readonly ConcurrentDictionary<string, object> TypedStatics = new ConcurrentDictionary<string, object>(StringComparer.Ordinal);
         public readonly List<JMethod> Methods = new List<JMethod>();
         public int[][] BootstrapMethods;
         public bool IsInterface;
         public bool IsAbstract;
         public bool IsEnum;
-        public bool Initialized;
+        public volatile bool Initialized;
+        internal readonly object InitLock = new object();
         // Interpreter caches: resolved method by name+desc, and subtype answers by class name.
-        public readonly Dictionary<string, JMethod> MethodCache = new Dictionary<string, JMethod>();
-        public readonly Dictionary<string, bool> SubtypeCache = new Dictionary<string, bool>();
+        public readonly ConcurrentDictionary<string, JMethod> MethodCache = new ConcurrentDictionary<string, JMethod>(StringComparer.Ordinal);
+        public readonly ConcurrentDictionary<string, bool> SubtypeCache = new ConcurrentDictionary<string, bool>(StringComparer.Ordinal);
 
         public JClass(string name) { Name = name; }
     }
