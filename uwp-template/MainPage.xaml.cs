@@ -203,54 +203,6 @@ namespace LumiaApp
             return Path.Combine(CurrentRmsDir(), SanitizeSegment(name) + ".dat");
         }
 
-        private static string SaveStateFile()
-        {
-            string dir = Path.Combine(ApplicationData.Current.LocalFolder.Path, "savestates");
-            Directory.CreateDirectory(dir);
-            return Path.Combine(dir, SanitizeSegment(_currentRmsScope) + ".state");
-        }
-
-        internal static void SaveCurrentVmState()
-        {
-            var vm = Vm.Current;
-            if (vm == null || string.IsNullOrEmpty(_currentRmsScope) || _currentRmsScope == "_default") return;
-            try
-            {
-                VmStateReport report;
-                byte[] data = VmState.Save(vm, out report);
-                if (data == null || data.Length == 0) return;
-                File.WriteAllBytes(SaveStateFile(), data);
-                Vm.Log("[SaveState] Saved " + report.ClassesSavedOrLoaded + " classes, " +
-                       report.FieldsSavedOrLoaded + " fields, " +
-                       report.ObjectsSerialized + " objs (" +
-                       report.UnsupportedSkipped + " host refs skipped, " + data.Length + " B)");
-            }
-            catch (Exception ex)
-            {
-                Vm.Log("[SaveState] Save failed: " + ex.Message);
-            }
-        }
-
-        private static void LoadCurrentVmState(ClassTable table)
-        {
-            if (table == null || string.IsNullOrEmpty(_currentRmsScope) || _currentRmsScope == "_default") return;
-            try
-            {
-                string path = SaveStateFile();
-                if (!File.Exists(path)) return;
-                byte[] data = File.ReadAllBytes(path);
-                VmStateReport report = VmState.Load(table, data);
-                Vm.Log("[SaveState] Restored " + report.ClassesSavedOrLoaded + " classes, " +
-                       report.FieldsSavedOrLoaded + " fields, " +
-                       report.ObjectsSerialized + " objs (" +
-                       report.UnsupportedSkipped + " host refs skipped)");
-            }
-            catch (Exception ex)
-            {
-                Vm.Log("[SaveState] Load failed: " + ex.Message);
-            }
-        }
-
         private static void WireRecordStorePersistence()
         {
             Directory.CreateDirectory(Path.Combine(ApplicationData.Current.LocalFolder.Path, "rms"));
@@ -622,7 +574,6 @@ namespace LumiaApp
             // A running camera preview is not part of the media sink, so close it here too.
             if (MicroEmu.Media.CameraVideoControl.HasOpenCamera)
                 Task.Run(() => MicroEmu.Media.CameraVideoControl.CloseOpenByHost());
-            SaveCurrentVmState();
             Vm.StopCurrent();
             Vm.Current = null;
             Vm.MonitorDepth = 0;
@@ -1423,7 +1374,6 @@ namespace LumiaApp
                     Connector.ResourceResolver = resourceLoader;
                     Javax.AppProperties = attrs;
                     Javax.StartMidlet(table, midletClass, resourceLoader);
-                    LoadCurrentVmState(table);
                 });
                 if (gen != _launchGeneration) return;
                 if (TxtEmulatorTitle != null) TxtEmulatorTitle.Text = midletName;

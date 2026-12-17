@@ -10,20 +10,6 @@ namespace LumiaApp
         public App()
         {
             this.InitializeComponent();
-            this.Suspending += OnSuspending;
-        }
-
-        private void OnSuspending(object sender, Windows.ApplicationModel.SuspendingEventArgs e)
-        {
-            var deferral = e.SuspendingOperation.GetDeferral();
-            try
-            {
-                MainPage.SaveCurrentVmState();
-            }
-            finally
-            {
-                deferral.Complete();
-            }
         }
 
         protected override void OnLaunched(LaunchActivatedEventArgs e)

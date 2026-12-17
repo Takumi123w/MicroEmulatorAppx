@@ -84,7 +84,6 @@
     <Compile Include="Interp\ClassModel.cs" />
     <Compile Include="Interp\JarClassLoader.cs" />
     <Compile Include="Interp\Vm.cs" />
-    <Compile Include="Interp\VmState.cs" />
     <Compile Include="Interp\Exec.cs" />
     <Compile Include="Interp\Monitors.cs" />
     <Compile Include="Interp\HostBridge.cs" />
