@@ -138,9 +138,9 @@ namespace MicroEmu.Lcdui
             if (a == 255) { _buffer[idx] = argb; return; }
             int dst = _buffer[idx];
             int inv = 255 - a;
-            int r = ((((argb >> 16) & 0xFF) * a) + (((dst >> 16) & 0xFF) * inv)) / 255;
-            int g = ((((argb >> 8) & 0xFF) * a) + (((dst >> 8) & 0xFF) * inv)) / 255;
-            int b = (((argb & 0xFF) * a) + ((dst & 0xFF) * inv)) / 255;
+            int r = ((((argb >> 16) & 0xFF) * a) + (((dst >> 16) & 0xFF) * inv) + 128) >> 8;
+            int g = ((((argb >> 8) & 0xFF) * a) + (((dst >> 8) & 0xFF) * inv) + 128) >> 8;
+            int b = (((argb & 0xFF) * a) + ((dst & 0xFF) * inv) + 128) >> 8;
             _buffer[idx] = unchecked((int)0xFF000000) | (r << 16) | (g << 8) | b;
         }
 
@@ -169,10 +169,23 @@ namespace MicroEmu.Lcdui
             if (a == 0) return;
             if (a == 255)
             {
-                for (int py = y0; py < y1; py++)
+                if (x0 >= x1 || y0 >= y1) return;
+                int firstRow = y0 * _bufferWidth;
+                int span = x1 - x0;
+                for (int px = x0; px < x1; px++) _buffer[firstRow + px] = _color;
+                if (span >= 16)
                 {
-                    int row = py * _bufferWidth;
-                    for (int px = x0; px < x1; px++) _buffer[row + px] = _color;
+                    int srcOff = firstRow + x0;
+                    for (int py = y0 + 1; py < y1; py++)
+                        Array.Copy(_buffer, srcOff, _buffer, py * _bufferWidth + x0, span);
+                }
+                else
+                {
+                    for (int py = y0 + 1; py < y1; py++)
+                    {
+                        int row = py * _bufferWidth;
+                        for (int px = x0; px < x1; px++) _buffer[row + px] = _color;
+                    }
                 }
             }
             else
@@ -209,6 +222,26 @@ namespace MicroEmu.Lcdui
         {
             x1 += _translateX; y1 += _translateY;
             x2 += _translateX; y2 += _translateY;
+            if (_strokeStyle == SOLID && (((uint)_color >> 24) == 255))
+            {
+                if (y1 == y2)
+                {
+                    if (y1 < _clipY || y1 >= _clipY + _clipH) return;
+                    int x0 = Math.Max(_clipX, Math.Min(x1, x2));
+                    int xe = Math.Min(_clipX + _clipW - 1, Math.Max(x1, x2));
+                    int row = y1 * _bufferWidth;
+                    for (int px = x0; px <= xe; px++) _buffer[row + px] = _color;
+                    return;
+                }
+                if (x1 == x2)
+                {
+                    if (x1 < _clipX || x1 >= _clipX + _clipW) return;
+                    int y0 = Math.Max(_clipY, Math.Min(y1, y2));
+                    int ye = Math.Min(_clipY + _clipH - 1, Math.Max(y1, y2));
+                    for (int py = y0; py <= ye; py++) _buffer[py * _bufferWidth + x1] = _color;
+                    return;
+                }
+            }
             int dx = Math.Abs(x2 - x1), sx = x1 < x2 ? 1 : -1;
             int dy = -Math.Abs(y2 - y1), sy = y1 < y2 ? 1 : -1;
             int err = dx + dy;
@@ -325,16 +358,22 @@ namespace MicroEmu.Lcdui
             int y0 = Math.Max(_clipY, Math.Min(y1, Math.Min(y2, y3)));
             int xEnd = Math.Min(_clipX + _clipW - 1, Math.Max(x1, Math.Max(x2, x3)));
             int yEnd = Math.Min(_clipY + _clipH - 1, Math.Max(y1, Math.Max(y2, y3)));
+            int e12x = x2 - x1, e12y = y2 - y1;
+            int e23x = x3 - x2, e23y = y3 - y2;
+            int e31x = x1 - x3, e31y = y1 - y3;
             for (int py = y0; py <= yEnd; py++)
             {
+                int row = py * _bufferWidth;
+                int dy1 = 2 * (py - y1) + 1;
+                int dy2 = 2 * (py - y2) + 1;
+                int dy3 = 2 * (py - y3) + 1;
                 for (int px = x0; px <= xEnd; px++)
                 {
-                    double cx = px + 0.5, cy = py + 0.5;
-                    double a = (x2 - x1) * (cy - y1) - (y2 - y1) * (cx - x1);
-                    double b = (x3 - x2) * (cy - y2) - (y3 - y2) * (cx - x2);
-                    double c = (x1 - x3) * (cy - y3) - (y1 - y3) * (cx - x3);
+                    int a = e12x * dy1 - e12y * (2 * (px - x1) + 1);
+                    int b = e23x * dy2 - e23y * (2 * (px - x2) + 1);
+                    int c = e31x * dy3 - e31y * (2 * (px - x3) + 1);
                     if ((a >= 0 && b >= 0 && c >= 0) || (a <= 0 && b <= 0 && c <= 0))
-                        _buffer[py * _bufferWidth + px] = _color;
+                        _buffer[row + px] = _color;
                 }
             }
         }
@@ -386,6 +425,16 @@ namespace MicroEmu.Lcdui
 
                 int[] srcPixels = img.Pixels;
                 int srcStride = img.Width;
+                if (img.IsOpaque)
+                {
+                    int span = xEnd - xStart;
+                    for (int py = yStart; py < yEnd; py++)
+                    {
+                        Array.Copy(srcPixels, (py + syOff) * srcStride + sxOff + xStart,
+                                   _buffer, py * _bufferWidth + xStart, span);
+                    }
+                    return;
+                }
                 for (int py = yStart; py < yEnd; py++)
                 {
                     int srcRow = (py + syOff) * srcStride + sxOff;
@@ -406,16 +455,26 @@ namespace MicroEmu.Lcdui
                 return;
             }
 
-            for (int dy = 0; dy < dh; dy++)
+            int[] rotSrc = img.Pixels;
+            int rotStride = img.Width;
+            int clipRight = _clipX + _clipW;
+            int clipBottom = _clipY + _clipH;
+            int baseDestX = left + _translateX;
+            int baseDestY = top + _translateY;
+            int dyStart = Math.Max(0, _clipY - baseDestY);
+            int dyEnd = Math.Min(dh, clipBottom - baseDestY);
+            int dxStart = Math.Max(0, _clipX - baseDestX);
+            int dxEnd = Math.Min(dw, clipRight - baseDestX);
+            if (dxStart >= dxEnd || dyStart >= dyEnd) return;
+
+            for (int dy = dyStart; dy < dyEnd; dy++)
             {
-                int py = top + dy + _translateY;
-                if (py < _clipY || py >= _clipY + _clipH) continue;
-                for (int dx = 0; dx < dw; dx++)
+                int dstRow = (baseDestY + dy) * _bufferWidth + baseDestX;
+                for (int dx = dxStart; dx < dxEnd; dx++)
                 {
                     int sx, sy;
                     switch (transform)
                     {
-                        case 0: sx = dx; sy = dy; break; // TRANS_NONE
                         case 1: sx = dx; sy = h - 1 - dy; break; // TRANS_MIRROR_ROT180
                         case 2: sx = w - 1 - dx; sy = dy; break; // TRANS_MIRROR
                         case 3: sx = w - 1 - dx; sy = h - 1 - dy; break; // TRANS_ROT180
@@ -424,13 +483,10 @@ namespace MicroEmu.Lcdui
                         case 6: sx = w - 1 - dy; sy = dx; break; // TRANS_ROT270
                         default: sx = w - 1 - dy; sy = h - 1 - dx; break; // TRANS_MIRROR_ROT90 (7)
                     }
-                    if (sx < 0 || sy < 0 || sx >= w || sy >= h) continue;
-                    int px = left + dx + _translateX;
-                    if (px < _clipX || px >= _clipX + _clipW) continue;
-                    int src = img.Pixels[(ys + sy) * img.Width + xs + sx];
+                    int src = rotSrc[(ys + sy) * rotStride + xs + sx];
                     int sa = (src >> 24) & 0xFF;
                     if (sa == 0) continue;
-                    int idx = py * _bufferWidth + px;
+                    int idx = dstRow + dx;
                     // Rotated/mirrored sprites are almost entirely opaque; handle that
                     // case inline instead of paying a Blend() call for every pixel.
                     if (sa == 255) _buffer[idx] = unchecked((int)0xFF000000) | (src & 0x00FFFFFF);
@@ -440,6 +496,7 @@ namespace MicroEmu.Lcdui
         }
 
         // Source-over blending; fully transparent pixels are skipped and opaque ones are copied.
+        // Uses 32-bit integer math (no 64-bit divisions) to stay fast on 32-bit ARM.
         private void Blend(int src, int index)
         {
             int sa = (src >> 24) & 0xFF;
@@ -451,16 +508,24 @@ namespace MicroEmu.Lcdui
                 _buffer[index] = unchecked((int)0xFF000000) | (src & 0x00FFFFFF);
                 return;
             }
-            int na = sa + (da * (255 - sa)) / 255;
-            long sr = (src >> 16) & 0xFF, sg = (src >> 8) & 0xFF, sb = src & 0xFF;
-            long dr = (dst >> 16) & 0xFF, dg = (dst >> 8) & 0xFF, db = dst & 0xFF;
-            long w1 = sr * sa * 255L, w2 = dr * da * (255L - sa);
-            long r = (w1 + w2) / (na * 255L);
-            w1 = sg * sa * 255L; w2 = dg * da * (255L - sa);
-            long g = (w1 + w2) / (na * 255L);
-            w1 = sb * sa * 255L; w2 = db * da * (255L - sa);
-            long b = (w1 + w2) / (na * 255L);
-            _buffer[index] = (na << 24) | ((int)r << 16) | ((int)g << 8) | (int)b;
+            int inv = 255 - sa;
+            if (da == 255)
+            {
+                int r = (((src >> 16) & 0xFF) * sa + ((dst >> 16) & 0xFF) * inv + 128) >> 8;
+                int g = (((src >> 8) & 0xFF) * sa + ((dst >> 8) & 0xFF) * inv + 128) >> 8;
+                int b = ((src & 0xFF) * sa + (dst & 0xFF) * inv + 128) >> 8;
+                _buffer[index] = unchecked((int)0xFF000000) | (r << 16) | (g << 8) | b;
+                return;
+            }
+            int na = sa + ((da * inv) >> 8);
+            if (na == 0) { _buffer[index] = 0; return; }
+            int dWeight = (da * inv) >> 8;
+            int sr = (src >> 16) & 0xFF, sg = (src >> 8) & 0xFF, sb = src & 0xFF;
+            int dr = (dst >> 16) & 0xFF, dg = (dst >> 8) & 0xFF, db = dst & 0xFF;
+            int rr = (sr * sa + dr * dWeight) / na;
+            int rg = (sg * sa + dg * dWeight) / na;
+            int rb = (sb * sa + db * dWeight) / na;
+            _buffer[index] = (na << 24) | (rr << 16) | (rg << 8) | rb;
         }
 
         // ---- Arcs and round rectangles. MIDP conventions: angles are in degrees, counter-clockwise

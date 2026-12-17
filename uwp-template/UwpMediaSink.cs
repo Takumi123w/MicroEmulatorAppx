@@ -13,25 +13,28 @@ namespace LumiaApp
     internal sealed class UwpMediaSink : IPlayerMediaSink
     {
         private const int MaxActivePlayers = 8;
+        // Bound cached MediaElement/stream slots so low-RAM phones (512 MB Lumia 520) don't run out of memory.
+        private const int MaxCachedSounds = 16;
 
         // Identifies a sound by its bytes. Games (Gameloft especially) create a fresh
         // Player for the same short WAV on every effect, so identical buffers must
         // share one MediaElement instead of creating/destroying one each time.
         private struct AudioKey : IEquatable<AudioKey>
         {
-            public ulong Hash;
+            public uint Hash;
             public int Length;
             public bool Equals(AudioKey other) { return Hash == other.Hash && Length == other.Length; }
             public override bool Equals(object obj) { return obj is AudioKey && Equals((AudioKey)obj); }
-            public override int GetHashCode() { return Length ^ (int)Hash ^ (int)(Hash >> 32); }
+            public override int GetHashCode() { return Length ^ (int)Hash; }
 
             public static AudioKey Of(byte[] data)
             {
-                ulong h = 14695981039346656037UL;
+                // 32-bit FNV-1a hash (faster on 32-bit ARM W10M).
+                uint h = 2166136261u;
                 for (int i = 0; i < data.Length; i++)
                 {
                     h ^= data[i];
-                    h *= 1099511628211UL;
+                    h *= 16777619u;
                 }
                 return new AudioKey { Hash = h, Length = data.Length };
             }
@@ -49,6 +52,7 @@ namespace LumiaApp
             public AudioKey Key;
             public bool Cached;
             public Player Owner;
+            public MidiStream Midi;
         }
 
         private readonly CoreDispatcher _dispatcher;
@@ -56,6 +60,7 @@ namespace LumiaApp
         private readonly Dictionary<Player, PlayerSlot> _slots = new Dictionary<Player, PlayerSlot>();
         private readonly List<Player> _order = new List<Player>();
         private readonly Dictionary<AudioKey, PlayerSlot> _soundCache = new Dictionary<AudioKey, PlayerSlot>();
+        private readonly List<AudioKey> _soundCacheOrder = new List<AudioKey>();
         private readonly HashSet<AudioKey> _loggedSounds = new HashSet<AudioKey>();
 
         private MediaElement _toneElement;
@@ -128,7 +133,7 @@ namespace LumiaApp
             byte[] playBytes = data;
             string mime = DetectMimeType(data, locator, contentType);
             int scanOffset;
-            AudioFormatScanner.Scan(data, contentType, out scanOffset);
+            AudioKind scanned = AudioFormatScanner.Scan(data, contentType, out scanOffset);
 
             AudioKey key = data != null && data.Length <= 256 * 1024 ? AudioKey.Of(data) : default(AudioKey);
             bool isSound = data != null && key.Length > 0;
@@ -152,6 +157,27 @@ namespace LumiaApp
             PlayerSlot cachedSlot = null;
             if (isSound) lock (_soundCache) { _soundCache.TryGetValue(key, out cachedSlot); }
 
+            // Play both SMF MIDI and headless raw MIDI with the incremental C# synth
+            // instead of converting the whole file to a multi-megabyte WAV on the interpreter thread.
+            bool isMidi = scanned == AudioKind.Midi || scanned == AudioKind.RawMidi;
+            MidiStream midiStream = null;
+            if (isMidi && data != null &&
+                (cachedSlot == null || cachedSlot.Midi == null) &&
+                (existingSlot == null || existingSlot.Midi == null))
+            {
+                byte[] midiBytes = data;
+                if (scanned == AudioKind.RawMidi)
+                {
+                    midiBytes = MidiSynth.WrapHeadlessSmf(data, scanOffset);
+                }
+                else if (scanOffset > 0 && scanOffset < data.Length)
+                {
+                    midiBytes = new byte[data.Length - scanOffset];
+                    Buffer.BlockCopy(data, scanOffset, midiBytes, 0, midiBytes.Length);
+                }
+                if (midiBytes != null) midiStream = new MidiStream(midiBytes, 90);
+            }
+
             if (existingSlot != null && existingSlot.PreparedBytes != null && ReferenceEquals(data, existingSlot.SourceBytes))
             {
                 playBytes = existingSlot.PreparedBytes;
@@ -163,10 +189,11 @@ namespace LumiaApp
                 playBytes = cachedSlot.PreparedBytes;
                 mime = cachedSlot.PreparedMime;
             }
-            else if (playBytes != null)
+            else if (playBytes != null && !isMidi)
             {
-                // Formats Windows 10 Mobile cannot play (tone sequences, MIDI, AMR,
+                // Formats Windows 10 Mobile cannot play (tone sequences, AMR,
                 // Vorbis, raw ADTS AAC) are converted into a playable format here.
+                // SMF and raw MIDI are streamed by MidiStream instead.
                 AudioConversionResult converted = AudioConverter.Convert(playBytes, mime, contentType);
                 if (converted != null)
                 {
@@ -202,7 +229,7 @@ namespace LumiaApp
                         RemoveSlot(oldest);
                     }
                     var el = new MediaElement { AutoPlay = true };
-                    slot = new PlayerSlot { Element = el, Key = key, Cached = isSound };
+                    slot = new PlayerSlot { Element = el, Key = key, Cached = isSound, Midi = midiStream };
                     el.MediaFailed += (s, e) =>
                         Vm.Log("[Media] Playback failed: " + e.ErrorMessage);
                     el.MediaEnded += (s, e) =>
@@ -217,7 +244,33 @@ namespace LumiaApp
                         if (slot.Owner != null) slot.Owner.RaiseEvent("endOfMedia");
                     };
                     _hostPanel.Children.Add(el);
-                    if (isSound) lock (_soundCache) { _soundCache[key] = slot; }
+                    if (isSound)
+                    {
+                        PlayerSlot evicted = null;
+                        lock (_soundCache)
+                        {
+                            if (_soundCacheOrder.Count >= MaxCachedSounds)
+                            {
+                                AudioKey oldKey = _soundCacheOrder[0];
+                                _soundCacheOrder.RemoveAt(0);
+                                if (_soundCache.TryGetValue(oldKey, out evicted))
+                                    _soundCache.Remove(oldKey);
+                            }
+                            _soundCache[key] = slot;
+                            _soundCacheOrder.Add(key);
+                        }
+                        if (evicted != null)
+                        {
+                            evicted.Cached = false;
+                            if (evicted.Midi != null) { evicted.Midi.Dispose(); evicted.Midi = null; }
+                            if (evicted.Element != null)
+                            {
+                                evicted.Element.Stop();
+                                _hostPanel.Children.Remove(evicted.Element);
+                            }
+                            DisposeStreamPair(ref evicted.RandomStream, ref evicted.BackingStream);
+                        }
+                    }
                 }
 
                 slot.Owner = player;
@@ -226,7 +279,12 @@ namespace LumiaApp
                 slot.Element.IsLooping = (loopCount == -1);
                 slot.RemainingLoops = loopCount > 1 ? loopCount : 1;
 
-                if (!reused && playBytes != null)
+                if (slot.Midi != null)
+                {
+                    slot.Midi.Position = 0;
+                    slot.Element.SetSource(slot.Midi, "audio/wav");
+                }
+                else if (!reused && playBytes != null)
                 {
                     DisposeStreamPair(ref slot.RandomStream, ref slot.BackingStream);
                     slot.SourceBytes = data;
@@ -316,8 +374,13 @@ namespace LumiaApp
                         if (_hostPanel != null) _hostPanel.Children.Remove(slot.Element);
                     }
                     DisposeStreamPair(ref slot.RandomStream, ref slot.BackingStream);
+                    if (slot.Midi != null) { slot.Midi.Dispose(); slot.Midi = null; }
                 }
-                lock (_soundCache) _soundCache.Clear();
+                lock (_soundCache)
+                {
+                    _soundCache.Clear();
+                    _soundCacheOrder.Clear();
+                }
                 lock (_loggedSounds) _loggedSounds.Clear();
                 _slots.Clear();
                 _order.Clear();
@@ -332,6 +395,7 @@ namespace LumiaApp
             // Cached sound elements are shared by every Player for that buffer;
             // closing one Player must not destroy the reusable element.
             if (slot.Cached) return;
+            if (slot.Midi != null) { slot.Midi.Dispose(); slot.Midi = null; }
             if (slot.Element != null)
             {
                 slot.Element.Stop();

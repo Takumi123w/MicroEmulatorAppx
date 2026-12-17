@@ -259,11 +259,20 @@ namespace MicroEmu.Media
             public bool Releasing;
             public int Channel;
             public int Note;
-            public double Phase;
-            public double PhaseInc;
-            public double Amp;
-            public double Env;
+            public float Phase;
+            public float PhaseInc;
+            public float Amp;
+            public float Env;
             public bool IsDrum;
+        }
+
+        private static short SoftClipSample(float mix)
+        {
+            float clipped = mix / (1f + (mix >= 0f ? mix : -mix));
+            int outSample = (int)(clipped * 28000f);
+            if (outSample > 32767) return 32767;
+            if (outSample < -32768) return -32768;
+            return (short)outSample;
         }
 
         public static bool IsMidi(byte[] data, string contentType)
@@ -361,14 +370,14 @@ namespace MicroEmu.Media
                     }
                 }
 
-                double mix = 0.0;
+                float mix = 0f;
                 for (int v = 0; v < MaxVoices; v++)
                 {
                     if (!voices[v].Active) continue;
                     if (voices[v].Releasing)
                     {
-                        voices[v].Env -= 0.0025;
-                        if (voices[v].Env <= 0.0)
+                        voices[v].Env -= 0.0025f;
+                        if (voices[v].Env <= 0f)
                         {
                             voices[v].Active = false;
                             continue;
@@ -377,36 +386,33 @@ namespace MicroEmu.Media
                     else
                     {
                         // Gentle decay for sustained notes so stuck notes fade naturally
-                        voices[v].Env *= voices[v].IsDrum ? 0.9985 : 0.99993;
-                        if (voices[v].Env < 0.002)
+                        voices[v].Env *= voices[v].IsDrum ? 0.9985f : 0.99993f;
+                        if (voices[v].Env < 0.002f)
                         {
                             voices[v].Active = false;
                             continue;
                         }
                     }
 
-                    double sampleVal;
+                    float sampleVal;
                     if (voices[v].IsDrum)
                     {
                         rng = rng * 1664525u + 1013904223u;
-                        double noise = ((rng >> 16) / 32768.0) - 1.0;
-                        double thump = Math.Sin(voices[v].Phase);
+                        float noise = ((rng >> 16) / 32768f) - 1f;
+                        float thump = (float)Math.Sin(voices[v].Phase);
                         voices[v].Phase += voices[v].PhaseInc;
-                        sampleVal = (voices[v].Note < 42 ? thump * 0.75 + noise * 0.25 : noise * 0.65);
+                        sampleVal = (voices[v].Note < 42 ? thump * 0.75f + noise * 0.25f : noise * 0.65f);
                     }
                     else
                     {
-                        double p = voices[v].Phase;
+                        float p = voices[v].Phase;
                         voices[v].Phase += voices[v].PhaseInc;
-                        sampleVal = Math.Sin(p) * 0.72 + Math.Sin(p * 2.0) * 0.20 + Math.Sin(p * 3.0) * 0.08;
+                        sampleVal = (float)Math.Sin(p) * 0.72f + (float)Math.Sin(p * 2f) * 0.20f + (float)Math.Sin(p * 3f) * 0.08f;
                     }
                     mix += sampleVal * voices[v].Amp * voices[v].Env;
                 }
 
-                int outSample = (int)(Math.Tanh(mix) * 28000.0);
-                if (outSample > 32767) outSample = 32767;
-                else if (outSample < -32768) outSample = -32768;
-                pcm[s] = (short)outSample;
+                pcm[s] = SoftClipSample(mix);
             }
 
             return ToneSynth.WrapPcm16MonoWav(pcm, SampleRate);
@@ -416,7 +422,7 @@ namespace MicroEmu.Media
         /// Some MIDlets pass a bare MIDI event stream (no MThd/MTrk) as audio/midi.
         /// Wrap it in a minimal format-0 SMF so it can go through the normal decoder.
         /// </summary>
-        public static byte[] ConvertHeadlessToWav(byte[] events, int offset, int maxSeconds = 90)
+        public static byte[] WrapHeadlessSmf(byte[] events, int offset)
         {
             if (events == null || offset < 0 || offset >= events.Length) return null;
             int len = events.Length - offset;
@@ -443,13 +449,19 @@ namespace MicroEmu.Media
             smf.Write(events, offset, len);
             smf.Write(new byte[] { 0, 0xFF, 0x2F, 0 }, 0, 4); // end of track
 
-            return ConvertToWav(smf.ToArray(), maxSeconds);
+            return smf.ToArray();
+        }
+
+        public static byte[] ConvertHeadlessToWav(byte[] events, int offset, int maxSeconds = 90)
+        {
+            byte[] smf = WrapHeadlessSmf(events, offset);
+            return smf != null ? ConvertToWav(smf, maxSeconds) : null;
         }
 
         private static void AllocVoice(Voice[] voices, int channel, int note, int velocity)
         {
             int slot = -1;
-            double minEnv = double.MaxValue;
+            float minEnv = float.MaxValue;
             for (int i = 0; i < voices.Length; i++)
             {
                 if (!voices[i].Active) { slot = i; break; }
@@ -459,17 +471,17 @@ namespace MicroEmu.Media
             if (slot < 0) slot = 0;
 
             bool isDrum = (channel == 9);
-            double freq = isDrum ? 110.0 : 440.0 * Math.Pow(2.0, (note - 69) / 12.0);
+            float freq = isDrum ? 110f : (float)(440.0 * Math.Pow(2.0, (note - 69) / 12.0));
             voices[slot] = new Voice
             {
                 Active = true,
                 Releasing = false,
                 Channel = channel,
                 Note = note,
-                Phase = 0.0,
-                PhaseInc = 2.0 * Math.PI * freq / SampleRate,
-                Amp = (velocity / 127.0) * 0.24,
-                Env = 1.0,
+                Phase = 0f,
+                PhaseInc = (float)(2.0 * Math.PI) * freq / SampleRate,
+                Amp = (velocity / 127f) * 0.24f,
+                Env = 1f,
                 IsDrum = isDrum
             };
         }
@@ -589,6 +601,137 @@ namespace MicroEmu.Media
         private static int ReadBe32(byte[] data, int off)
         {
             return (data[off] << 24) | (data[off + 1] << 16) | (data[off + 2] << 8) | data[off + 3];
+        }
+
+        // Incremental renderer used by the UWP host: it produces PCM on demand as
+        // MediaElement reads, so a 13 KB MIDI never becomes a 1.4 MB WAV up front.
+        public sealed class MidiRenderer
+        {
+            private readonly MidiEv[] _events;
+            private readonly long[] _evSample;
+            private readonly Voice[] _voices = new Voice[MaxVoices];
+            private int _evIdx;
+            private long _sample;
+            private uint _rng = 0x12345678u;
+
+            public long TotalSamples { get; private set; }
+
+            public MidiRenderer(byte[] midi, int maxSeconds = 90)
+            {
+                _events = new MidiEv[0];
+                _evSample = new long[0];
+                if (midi == null || midi.Length < 14 || midi[0] != 'M' || midi[1] != 'T' || midi[2] != 'h' || midi[3] != 'd')
+                    return;
+
+                int headerLen = ReadBe32(midi, 4);
+                if (headerLen < 6 || 8 + headerLen > midi.Length) return;
+                int numTracks = ReadBe16(midi, 10);
+                int rawDiv = ReadBe16(midi, 12);
+                int tpqn = (rawDiv & 0x8000) == 0 ? Math.Max(1, rawDiv) : 480;
+
+                var list = new List<MidiEv>(256);
+                int pos = 8 + headerLen;
+                int order = 0;
+                for (int t = 0; t < numTracks && pos + 8 <= midi.Length; t++)
+                {
+                    if (midi[pos] != 'M' || midi[pos + 1] != 'T' || midi[pos + 2] != 'r' || midi[pos + 3] != 'k') break;
+                    int trkLen = ReadBe32(midi, pos + 4);
+                    pos += 8;
+                    int trkEnd = Math.Min(midi.Length, pos + Math.Max(0, trkLen));
+                    ParseTrack(midi, pos, trkEnd, list, ref order);
+                    pos = trkEnd;
+                }
+                if (list.Count == 0) return;
+
+                list.Sort((a, b) =>
+                {
+                    int cmp = a.Tick.CompareTo(b.Tick);
+                    return cmp != 0 ? cmp : a.Order.CompareTo(b.Order);
+                });
+                _events = list.ToArray();
+                _evSample = new long[_events.Length];
+                double tempoUs = 500000.0;
+                long prevTick = 0;
+                double curSample = 0.0;
+                for (int i = 0; i < _events.Length; i++)
+                {
+                    long dt = _events[i].Tick - prevTick;
+                    if (dt > 0)
+                    {
+                        double secPerTick = (tempoUs / 1000000.0) / tpqn;
+                        curSample += dt * secPerTick * SampleRate;
+                    }
+                    prevTick = _events[i].Tick;
+                    _evSample[i] = (long)curSample;
+                    if (_events[i].Kind == EvKind.Tempo && _events[i].TempoUs > 0) tempoUs = _events[i].TempoUs;
+                }
+                long maxSamples = (long)SampleRate * Math.Max(1, maxSeconds);
+                TotalSamples = Math.Min(maxSamples, _evSample[_evSample.Length - 1] + SampleRate / 2);
+                if (TotalSamples < 0) TotalSamples = 0;
+            }
+
+            public void Reset()
+            {
+                Array.Clear(_voices, 0, _voices.Length);
+                _evIdx = 0;
+                _sample = 0;
+                _rng = 0x12345678u;
+            }
+
+            public int RenderNext(short[] dest, int offset, int count)
+            {
+                int written = 0;
+                while (written < count && _sample < TotalSamples)
+                {
+                    while (_evIdx < _events.Length && _evSample[_evIdx] <= _sample)
+                    {
+                        MidiEv ev = _events[_evIdx++];
+                        if (ev.Kind == EvKind.NoteOn && ev.Velocity > 0)
+                            AllocVoice(_voices, ev.Channel, ev.Note, ev.Velocity);
+                        else if (ev.Kind == EvKind.NoteOff || (ev.Kind == EvKind.NoteOn && ev.Velocity == 0))
+                            ReleaseVoice(_voices, ev.Channel, ev.Note);
+                        else if (ev.Kind == EvKind.AllNotesOff)
+                            for (int v = 0; v < MaxVoices; v++)
+                                if (_voices[v].Active && _voices[v].Channel == ev.Channel) _voices[v].Releasing = true;
+                    }
+
+                    float mix = 0f;
+                    for (int v = 0; v < MaxVoices; v++)
+                    {
+                        if (!_voices[v].Active) continue;
+                        if (_voices[v].Releasing)
+                        {
+                            _voices[v].Env -= 0.0025f;
+                            if (_voices[v].Env <= 0f) { _voices[v].Active = false; continue; }
+                        }
+                        else
+                        {
+                            _voices[v].Env *= _voices[v].IsDrum ? 0.9985f : 0.99993f;
+                            if (_voices[v].Env < 0.002f) { _voices[v].Active = false; continue; }
+                        }
+
+                        float sampleVal;
+                        if (_voices[v].IsDrum)
+                        {
+                            _rng = _rng * 1664525u + 1013904223u;
+                            float noise = ((_rng >> 16) / 32768f) - 1f;
+                            float thump = (float)Math.Sin(_voices[v].Phase);
+                            _voices[v].Phase += _voices[v].PhaseInc;
+                            sampleVal = (_voices[v].Note < 42 ? thump * 0.75f + noise * 0.25f : noise * 0.65f);
+                        }
+                        else
+                        {
+                            float ph = _voices[v].Phase;
+                            _voices[v].Phase += _voices[v].PhaseInc;
+                            sampleVal = (float)Math.Sin(ph) * 0.72f + (float)Math.Sin(ph * 2f) * 0.20f + (float)Math.Sin(ph * 3f) * 0.08f;
+                        }
+                        mix += sampleVal * _voices[v].Amp * _voices[v].Env;
+                    }
+                    dest[offset + written++] = SoftClipSample(mix);
+                    _sample++;
+                }
+                return written;
+            }
         }
     }
 }

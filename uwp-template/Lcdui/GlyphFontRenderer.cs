@@ -69,30 +69,52 @@ namespace MicroEmu.Lcdui
             int left = d.Glyphs[g + 1], top = d.Glyphs[g + 2], w = d.Glyphs[g + 3], h = d.Glyphs[g + 4], offset = d.Glyphs[g + 5];
             if (w == 0 || h == 0) return;
 
+            int clipLeft = Math.Max(0, clipX);
+            int clipTop = Math.Max(0, clipY);
+            int clipRight = Math.Min(bufferWidth, clipX + clipW);
+            int clipBottom = Math.Min(bufferHeight, clipY + clipH);
+            if (clipLeft >= clipRight || clipTop >= clipBottom) return;
+
             int monoShift = font.Face == Font.FACE_MONOSPACE ? (d.MaxAdvance - advance) / 2 : 0;
             int passes = font.IsBold ? 2 : 1;
             int srcAlpha = (int)((uint)argb >> 24);
             int srcR = (argb >> 16) & 0xFF, srcG = (argb >> 8) & 0xFF, srcB = argb & 0xFF;
+            int opaqueRgb = unchecked((int)0xFF000000) | (argb & 0x00FFFFFF);
+            int baseY = y + top;
+            int gyStart = Math.Max(0, clipTop - baseY);
+            int gyEnd = Math.Min(h, clipBottom - baseY);
+            if (gyStart >= gyEnd) return;
 
+            byte[] alpha = d.Alpha;
             for (int pass = 0; pass < passes; pass++)
             {
-                for (int gy = 0; gy < h; gy++)
+                int baseX = x + left + monoShift + pass;
+                int gxStart = Math.Max(0, clipLeft - baseX);
+                int gxEnd = Math.Min(w, clipRight - baseX);
+                if (gxStart >= gxEnd) continue;
+
+                for (int gy = gyStart; gy < gyEnd; gy++)
                 {
-                    int py = y + top + gy;
-                    if (py < clipY || py >= clipY + clipH || py < 0 || py >= bufferHeight) continue;
-                    for (int gx = 0; gx < w; gx++)
+                    int srcRow = offset + gy * w;
+                    int dstRow = (baseY + gy) * bufferWidth + baseX;
+                    for (int gx = gxStart; gx < gxEnd; gx++)
                     {
-                        int a = d.Alpha[offset + gy * w + gx];
+                        int a = alpha[srcRow + gx];
                         if (a == 0) continue;
-                        int px = x + left + gx + monoShift + pass;
-                        if (px < clipX || px >= clipX + clipW || px < 0 || px >= bufferWidth) continue;
-                        int sa = a * srcAlpha / 255;
-                        int idx = py * bufferWidth + px;
+                        int idx = dstRow + gx;
+                        if (a == 255 && srcAlpha == 255)
+                        {
+                            buffer[idx] = opaqueRgb;
+                            continue;
+                        }
+                        int sa = (a * srcAlpha + 128) >> 8;
+                        if (sa == 0) continue;
+                        int inv = 255 - sa;
                         int dst = buffer[idx];
                         int dr = (dst >> 16) & 0xFF, dg = (dst >> 8) & 0xFF, db = dst & 0xFF;
-                        int r = (srcR * sa + dr * (255 - sa)) / 255;
-                        int gg = (srcG * sa + dg * (255 - sa)) / 255;
-                        int b = (srcB * sa + db * (255 - sa)) / 255;
+                        int r = (srcR * sa + dr * inv + 128) >> 8;
+                        int gg = (srcG * sa + dg * inv + 128) >> 8;
+                        int b = (srcB * sa + db * inv + 128) >> 8;
                         buffer[idx] = unchecked((int)0xFF000000) | (r << 16) | (gg << 8) | b;
                     }
                 }

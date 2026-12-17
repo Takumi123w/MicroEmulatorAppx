@@ -12,6 +12,29 @@ namespace MicroEmu.Lcdui
         public readonly int[] Pixels;
         public bool IsMutable { get; private set; }
         private Graphics _graphics;
+        // 0 = unknown, 1 = opaque (every pixel has alpha 255), -1 = has transparency.
+        private int _opaqueState;
+
+        internal bool IsOpaque
+        {
+            get
+            {
+                if (IsMutable) return false;
+                int state = _opaqueState;
+                if (state != 0) return state > 0;
+                int[] px = Pixels;
+                for (int i = 0; i < px.Length; i++)
+                {
+                    if ((px[i] & unchecked((int)0xFF000000)) != unchecked((int)0xFF000000))
+                    {
+                        _opaqueState = -1;
+                        return false;
+                    }
+                }
+                _opaqueState = 1;
+                return true;
+            }
+        }
 
         // The host (MainPage) supplies resource bytes from the running jar.
         private static Func<string, byte[]> _resourceLoader;
@@ -24,16 +47,24 @@ namespace MicroEmu.Lcdui
                 // must not be reused.
                 if (!ReferenceEquals(_resourceLoader, value))
                 {
-                    lock (DecodedResources) DecodedResources.Clear();
+                    lock (DecodedResources)
+                    {
+                        DecodedResources.Clear();
+                        DecodedOrder.Clear();
+                        _cachedImageBytes = 0;
+                    }
                     _resourceLoader = value;
                 }
             }
         }
 
         // MIDP images loaded from a named resource are immutable, so the decoded
-        // pixels can be shared. Games often call Image.createImage("/x.png") from
-        // their paint loop; decoding the PNG every time was very slow on W10M.
+        // pixels can be shared. Cap total cached pixel memory at 12 MB so 512 MB
+        // devices (e.g. Nokia Lumia 520) don't hit out-of-memory errors.
+        private const int MaxCachedImageBytes = 12 * 1024 * 1024;
         private static readonly Dictionary<string, Image> DecodedResources = new Dictionary<string, Image>(StringComparer.Ordinal);
+        private static readonly List<string> DecodedOrder = new List<string>();
+        private static int _cachedImageBytes;
 
         private Image(int width, int height, int[] pixels, bool mutable)
         {
@@ -148,11 +179,28 @@ namespace MicroEmu.Lcdui
                 throw new System.IO.IOException("resource not found: " + name);
             }
             Image img = CreateImage(data);
-            lock (DecodedResources)
+            int imgBytes = img.Pixels.Length * 4;
+            if (imgBytes <= MaxCachedImageBytes)
             {
-                Image existing;
-                if (DecodedResources.TryGetValue(name, out existing)) return existing;
-                DecodedResources[name] = img;
+                lock (DecodedResources)
+                {
+                    Image existing;
+                    if (DecodedResources.TryGetValue(name, out existing)) return existing;
+                    while (_cachedImageBytes + imgBytes > MaxCachedImageBytes && DecodedOrder.Count > 0)
+                    {
+                        string oldest = DecodedOrder[0];
+                        DecodedOrder.RemoveAt(0);
+                        Image oldImg;
+                        if (DecodedResources.TryGetValue(oldest, out oldImg))
+                        {
+                            DecodedResources.Remove(oldest);
+                            _cachedImageBytes -= oldImg.Pixels.Length * 4;
+                        }
+                    }
+                    DecodedResources[name] = img;
+                    DecodedOrder.Add(name);
+                    _cachedImageBytes += imgBytes;
+                }
             }
             return img;
         }

@@ -145,6 +145,22 @@ namespace MicroEmu.Lcdui.Game
             return (_img.Pixels[sy * _img.Width + sx] >> 24) != 0;
         }
 
+        private static int FloorDiv(int a, int b)
+        {
+            int q = a / b;
+            int r = a % b;
+            if (r != 0 && (r < 0)) q--;
+            return q;
+        }
+
+        private static int CeilDiv(int a, int b)
+        {
+            int q = a / b;
+            int r = a % b;
+            if (r != 0 && (r > 0)) q++;
+            return q;
+        }
+
         public override void Paint(Graphics g)
         {
             if (!IsVisible()) return;
@@ -153,14 +169,15 @@ namespace MicroEmu.Lcdui.Game
             int tW = _tileWidth;
             int tH = _tileHeight;
             int clipX = g.ClipX, clipY = g.ClipY, clipW = g.ClipWidth, clipH = g.ClipHeight;
-            int c0 = Math.Max(0, (int)Math.Floor((clipX - x) / (double)tW));
-            int c1 = Math.Min(_cols, (int)Math.Ceiling((clipX + clipW - x) / (double)tW));
-            int r0 = Math.Max(0, (int)Math.Floor((clipY - y) / (double)tH));
-            int r1 = Math.Min(_rows, (int)Math.Ceiling((clipY + clipH - y) / (double)tH));
+            int c0 = Math.Max(0, FloorDiv(clipX - x, tW));
+            int c1 = Math.Min(_cols, CeilDiv(clipX + clipW - x, tW));
+            int r0 = Math.Max(0, FloorDiv(clipY - y, tH));
+            int r1 = Math.Min(_rows, CeilDiv(clipY + clipH - y, tH));
             int imgCols = _img.Width / tW;
             int anchor = Graphics.LEFT | Graphics.TOP;
             for (int r = r0; r < r1; r++)
             {
+                int dy = y + r * tH;
                 for (int c = c0; c < c1; c++)
                 {
                     int tile = StaticTileAt(c, r);
@@ -168,7 +185,7 @@ namespace MicroEmu.Lcdui.Game
                     tile--;
                     int xSrc = tW * (tile % imgCols);
                     int ySrc = (tile / imgCols) * tH;
-                    g.DrawRegion(_img, xSrc, ySrc, tW, tH, Sprite.TRANS_NONE, x + c * tW, y + r * tH, anchor);
+                    g.DrawRegion(_img, xSrc, ySrc, tW, tH, Sprite.TRANS_NONE, x + c * tW, dy, anchor);
                 }
             }
         }

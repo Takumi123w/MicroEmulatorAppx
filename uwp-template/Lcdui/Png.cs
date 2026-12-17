@@ -265,6 +265,7 @@ namespace MicroEmu.Lcdui
         }
 
         // Undo the five PNG scanline filters. `bpp` is the byte size of one complete pixel.
+        // Hoist the filter switch out of the inner byte loop for faster decoding on ARM.
         private static byte[] Unfilter(byte[] raw, int srcOffset, int stride, int height, int bpp)
         {
             var rows = new byte[stride * height];
@@ -272,28 +273,75 @@ namespace MicroEmu.Lcdui
             for (int y = 0; y < height; y++)
             {
                 int filter = raw[src++];
-                for (int i = 0; i < stride; i++)
+                switch (filter)
                 {
-                    int x = raw[src + i];
-                    int left = i >= bpp ? rows[dst + i - bpp] : 0;
-                    int up = y > 0 ? rows[dst - stride + i] : 0;
-                    int ul = (y > 0 && i >= bpp) ? rows[dst - stride + i - bpp] : 0;
-                    switch (filter)
-                    {
-                        case 0: break;
-                        case 1: x += left; break;
-                        case 2: x += up; break;
-                        case 3: x += (left + up) >> 1; break;
-                        case 4:
+                    case 0:
+                        Buffer.BlockCopy(raw, src, rows, dst, stride);
+                        break;
+                    case 1:
+                        for (int i = 0; i < bpp && i < stride; i++)
+                            rows[dst + i] = raw[src + i];
+                        for (int i = bpp; i < stride; i++)
+                            rows[dst + i] = unchecked((byte)(raw[src + i] + rows[dst + i - bpp]));
+                        break;
+                    case 2:
+                        if (y == 0)
                         {
-                            int p = left + up - ul;
-                            int pa = Math.Abs(p - left), pb = Math.Abs(p - up), pc = Math.Abs(p - ul);
-                            x += (pa <= pb && pa <= pc) ? left : (pb <= pc ? up : ul);
-                            break;
+                            Buffer.BlockCopy(raw, src, rows, dst, stride);
                         }
-                        default: throw new InvalidDataException("bad PNG filter " + filter);
-                    }
-                    rows[dst + i] = unchecked((byte)x);
+                        else
+                        {
+                            int upRow = dst - stride;
+                            for (int i = 0; i < stride; i++)
+                                rows[dst + i] = unchecked((byte)(raw[src + i] + rows[upRow + i]));
+                        }
+                        break;
+                    case 3:
+                        if (y == 0)
+                        {
+                            for (int i = 0; i < bpp && i < stride; i++)
+                                rows[dst + i] = raw[src + i];
+                            for (int i = bpp; i < stride; i++)
+                                rows[dst + i] = unchecked((byte)(raw[src + i] + (rows[dst + i - bpp] >> 1)));
+                        }
+                        else
+                        {
+                            int upRow = dst - stride;
+                            for (int i = 0; i < bpp && i < stride; i++)
+                                rows[dst + i] = unchecked((byte)(raw[src + i] + (rows[upRow + i] >> 1)));
+                            for (int i = bpp; i < stride; i++)
+                                rows[dst + i] = unchecked((byte)(raw[src + i] + ((rows[dst + i - bpp] + rows[upRow + i]) >> 1)));
+                        }
+                        break;
+                    case 4:
+                        if (y == 0)
+                        {
+                            for (int i = 0; i < bpp && i < stride; i++)
+                                rows[dst + i] = raw[src + i];
+                            for (int i = bpp; i < stride; i++)
+                                rows[dst + i] = unchecked((byte)(raw[src + i] + rows[dst + i - bpp]));
+                        }
+                        else
+                        {
+                            int upRow = dst - stride;
+                            for (int i = 0; i < bpp && i < stride; i++)
+                                rows[dst + i] = unchecked((byte)(raw[src + i] + rows[upRow + i]));
+                            for (int i = bpp; i < stride; i++)
+                            {
+                                int left = rows[dst + i - bpp];
+                                int up = rows[upRow + i];
+                                int ul = rows[upRow + i - bpp];
+                                int p = left + up - ul;
+                                int pa = p >= left ? p - left : left - p;
+                                int pb = p >= up ? p - up : up - p;
+                                int pc = p >= ul ? p - ul : ul - p;
+                                int pred = (pa <= pb && pa <= pc) ? left : (pb <= pc ? up : ul);
+                                rows[dst + i] = unchecked((byte)(raw[src + i] + pred));
+                            }
+                        }
+                        break;
+                    default:
+                        throw new InvalidDataException("bad PNG filter " + filter);
                 }
                 src += stride;
                 dst += stride;
