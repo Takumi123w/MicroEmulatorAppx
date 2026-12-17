@@ -9,9 +9,21 @@ namespace MicroEmu.Interp
     {
         public readonly JClass Cls;
         public readonly Dictionary<string, object> Fields = new Dictionary<string, object>();
+        // One-entry memo for the field last touched: game loops read the same few
+        // fields (x, y, hp, state, ...) on every iteration, and the dictionary key
+        // is the same interned string each time. Saves a hash + lookup per access.
+        internal string LastFieldKey;
+        internal object LastFieldValue;
         // C# delegate for a javax.microedition superclass (e.g. the Canvas or MIDlet part of the object).
         public object Host;
         public JObject(JClass cls) { Cls = cls; }
+
+        internal void SetField(string key, object v)
+        {
+            Fields[key] = v;
+            LastFieldKey = key;
+            LastFieldValue = v;
+        }
     }
 
     // `new X` of a library class, replaced by the real host object when its <init> runs.
@@ -156,17 +168,17 @@ namespace MicroEmu.Interp
             {
                 foreach (var f in k.InstFields)
                 {
-                    o.Fields[ScopedFieldKey(k.Name, f[0], f[1])] = ClassParser.DefaultValue(f[1]);
+                    o.SetField(ScopedFieldKey(k.Name, f[0], f[1]), ClassParser.DefaultValue(f[1]));
                 }
             }
             return o;
         }
 
         // Replaces every reference to an Uninit placeholder with the constructed host object.
-        public static void ReplaceRef(object[] stack, int sp, object[] locals, object oldRef, object newRef)
+        public static void ReplaceRef(Slot[] stack, int sp, Slot[] locals, object oldRef, object newRef)
         {
-            for (int i = 0; i < sp; i++) if (ReferenceEquals(stack[i], oldRef)) stack[i] = newRef;
-            for (int i = 0; i < locals.Length; i++) if (ReferenceEquals(locals[i], oldRef)) locals[i] = newRef;
+            for (int i = 0; i < sp; i++) if (stack[i].T == Slots.TObj && ReferenceEquals(stack[i].O, oldRef)) Slots.SetObj(stack, i, newRef);
+            for (int i = 0; i < locals.Length; i++) if (locals[i].T == Slots.TObj && ReferenceEquals(locals[i].O, oldRef)) Slots.SetObj(locals, i, newRef);
         }
 
         // ---------- Java value conversion ----------
@@ -321,12 +333,35 @@ namespace MicroEmu.Interp
             {
                 switch (kinds[i])
                 {
-                    case ArgInt: args[i] = AsInt(args[i]); break;
-                    case ArgLong: args[i] = AsLong(args[i]); break;
-                    case ArgFloat: args[i] = AsFloat(args[i]); break;
-                    case ArgDouble: args[i] = AsDouble(args[i]); break;
+                    // Values coming from bytecode are already boxed to the right type;
+                    // re-normalizing them used to unbox and box again on every call.
+                    case ArgInt: if (!(args[i] is int)) args[i] = Box(AsInt(args[i])); break;
+                    case ArgLong: if (!(args[i] is long)) args[i] = AsLong(args[i]); break;
+                    case ArgFloat: if (!(args[i] is float)) args[i] = AsFloat(args[i]); break;
+                    case ArgDouble: if (!(args[i] is double)) args[i] = AsDouble(args[i]); break;
                 }
             }
+        }
+
+        // Java autoboxes small ints through Integer.valueOf, which caches -128..127.
+        // The CLR does not cache boxes, so every iadd/iload in a game loop allocated
+        // a fresh object. Use a wider cache (-512..3583) so screen coordinates,
+        // sprite positions and timers are allocation-free too. ~100 KB total.
+        private const int BoxMin = -512;
+        private const int BoxCount = 4096;
+        private static readonly object[] SmallBoxes = MakeSmallBoxes();
+
+        private static object[] MakeSmallBoxes()
+        {
+            var a = new object[BoxCount];
+            for (int i = 0; i < a.Length; i++) a[i] = BoxMin + i;
+            return a;
+        }
+
+        public static object Box(int v)
+        {
+            int u = v - BoxMin;
+            return (uint)u < BoxCount ? SmallBoxes[u] : (object)v;
         }
 
         // ---------- method lookup ----------
@@ -372,14 +407,14 @@ namespace MicroEmu.Interp
             return null;
         }
 
-        public static object[] MakeLocals(JMethod m, object recv, object[] args)
+        public static Slot[] MakeLocals(JMethod m, object recv, object[] args)
         {
-            var locals = new object[Math.Max(m.MaxLocals, 1)];
+            var locals = Exec.RentLocals(Math.Max(m.MaxLocals, 1));
             int idx = 0;
-            if (!m.IsStatic) locals[idx++] = recv;
+            if (!m.IsStatic) Slots.SetObj(locals, idx++, recv);
             for (int i = 0; i < args.Length; i++)
             {
-                locals[idx] = args[i];
+                Slots.SetObj(locals, idx, args[i]);
                 idx += ClassParser.IsWideDesc(m.Params[i]) ? 2 : 1;
             }
             return locals;
@@ -486,10 +521,21 @@ namespace MicroEmu.Interp
             if (decl != null)
             {
                 string skey = ScopedFieldKey(decl, name, desc);
-                if (jo.Fields.TryGetValue(skey, out v)) return v;
+                if (jo.Fields.TryGetValue(skey, out v))
+                {
+                    jo.LastFieldKey = skey;
+                    jo.LastFieldValue = v;
+                    return v;
+                }
             }
             string key = desc == null ? (FindKey(jo.Fields, name) ?? FieldKey(name, "")) : FieldKey(name, desc);
-            return jo.Fields.TryGetValue(key, out v) ? v : null;
+            if (jo.Fields.TryGetValue(key, out v))
+            {
+                jo.LastFieldKey = key;
+                jo.LastFieldValue = v;
+                return v;
+            }
+            return null;
         }
 
         public static void PutField(object o, string name, object v)
@@ -510,11 +556,11 @@ namespace MicroEmu.Interp
             string decl = vm != null ? vm.ResolveFieldOwner(owner ?? jo.Cls.Name, name, desc) : null;
             if (decl != null)
             {
-                jo.Fields[ScopedFieldKey(decl, name, desc)] = v;
+                jo.SetField(ScopedFieldKey(decl, name, desc), v);
                 return;
             }
             string key = desc == null ? (FindKey(jo.Fields, name) ?? FieldKey(name, "")) : FieldKey(name, desc);
-            jo.Fields[key] = v;
+            jo.SetField(key, v);
         }
 
         internal static object GetFieldFast(object o, string scopedKey, string fallbackKey)
@@ -522,9 +568,22 @@ namespace MicroEmu.Interp
             if (o == null) throw new NullReferenceException(fallbackKey);
             var jo = o as JObject;
             if (jo == null) throw new MissingFieldException(fallbackKey);
+            string key = scopedKey ?? fallbackKey;
+            if (ReferenceEquals(key, jo.LastFieldKey)) return jo.LastFieldValue;
             object v;
-            if (scopedKey != null && jo.Fields.TryGetValue(scopedKey, out v)) return v;
-            return jo.Fields.TryGetValue(fallbackKey, out v) ? v : null;
+            if (scopedKey != null && jo.Fields.TryGetValue(scopedKey, out v))
+            {
+                jo.LastFieldKey = scopedKey;
+                jo.LastFieldValue = v;
+                return v;
+            }
+            if (jo.Fields.TryGetValue(fallbackKey, out v))
+            {
+                jo.LastFieldKey = fallbackKey;
+                jo.LastFieldValue = v;
+                return v;
+            }
+            return null;
         }
 
         internal static void PutFieldFast(object o, string scopedKey, string fallbackKey, object v)
@@ -532,7 +591,7 @@ namespace MicroEmu.Interp
             if (o == null) throw new NullReferenceException(fallbackKey);
             var jo = o as JObject;
             if (jo == null) throw new MissingFieldException(fallbackKey);
-            jo.Fields[scopedKey ?? fallbackKey] = v;
+            jo.SetField(scopedKey ?? fallbackKey, v);
         }
 
         internal object InvokeMethodFast(JMethod m, object recv, object[] args)

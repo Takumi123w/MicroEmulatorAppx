@@ -194,7 +194,7 @@ namespace MicroEmu.Interp
             if (jo.Host != null) return;
             if (IsThrowableName(owner))
             {
-                jo.Fields[Vm.FieldKey("detailMessage", "Ljava/lang/String;")] = desc == "(Ljava/lang/String;)V" ? args[0] : null;
+                jo.SetField(Vm.FieldKey("detailMessage", "Ljava/lang/String;"), desc == "(Ljava/lang/String;)V" ? args[0] : null);
             }
         }
 
