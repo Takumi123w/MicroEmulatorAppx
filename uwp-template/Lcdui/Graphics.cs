@@ -138,9 +138,10 @@ namespace MicroEmu.Lcdui
             if (a == 255) { _buffer[idx] = argb; return; }
             int dst = _buffer[idx];
             int inv = 255 - a;
-            int r = ((((argb >> 16) & 0xFF) * a) + (((dst >> 16) & 0xFF) * inv) + 128) >> 8;
-            int g = ((((argb >> 8) & 0xFF) * a) + (((dst >> 8) & 0xFF) * inv) + 128) >> 8;
-            int b = (((argb & 0xFF) * a) + ((dst & 0xFF) * inv) + 128) >> 8;
+            // Exact /255 (not >>8): a 50% white-over-green blend must land on exactly 255.
+            int r = (((argb >> 16) & 0xFF) * a + ((dst >> 16) & 0xFF) * inv) / 255;
+            int g = (((argb >> 8) & 0xFF) * a + ((dst >> 8) & 0xFF) * inv) / 255;
+            int b = ((argb & 0xFF) * a + (dst & 0xFF) * inv) / 255;
             _buffer[idx] = unchecked((int)0xFF000000) | (r << 16) | (g << 8) | b;
         }
 
@@ -509,22 +510,23 @@ namespace MicroEmu.Lcdui
                 return;
             }
             int inv = 255 - sa;
+            // All divisions are exact (/255 and /na), matching the reference per-channel math.
             if (da == 255)
             {
-                int r = (((src >> 16) & 0xFF) * sa + ((dst >> 16) & 0xFF) * inv + 128) >> 8;
-                int g = (((src >> 8) & 0xFF) * sa + ((dst >> 8) & 0xFF) * inv + 128) >> 8;
-                int b = ((src & 0xFF) * sa + (dst & 0xFF) * inv + 128) >> 8;
+                int r = (((src >> 16) & 0xFF) * sa + ((dst >> 16) & 0xFF) * inv) / 255;
+                int g = (((src >> 8) & 0xFF) * sa + ((dst >> 8) & 0xFF) * inv) / 255;
+                int b = ((src & 0xFF) * sa + (dst & 0xFF) * inv) / 255;
                 _buffer[index] = unchecked((int)0xFF000000) | (r << 16) | (g << 8) | b;
                 return;
             }
-            int na = sa + ((da * inv) >> 8);
+            int na = sa + (da * inv) / 255;
             if (na == 0) { _buffer[index] = 0; return; }
-            int dWeight = (da * inv) >> 8;
             int sr = (src >> 16) & 0xFF, sg = (src >> 8) & 0xFF, sb = src & 0xFF;
             int dr = (dst >> 16) & 0xFF, dg = (dst >> 8) & 0xFF, db = dst & 0xFF;
-            int rr = (sr * sa + dr * dWeight) / na;
-            int rg = (sg * sa + dg * dWeight) / na;
-            int rb = (sb * sa + db * dWeight) / na;
+            int w2 = da * inv; // dst weight, scaled by 255
+            int rr = (sr * sa * 255 + dr * w2) / (na * 255);
+            int rg = (sg * sa * 255 + dg * w2) / (na * 255);
+            int rb = (sb * sa * 255 + db * w2) / (na * 255);
             _buffer[index] = (na << 24) | (rr << 16) | (rg << 8) | rb;
         }
 

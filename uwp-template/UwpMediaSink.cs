@@ -173,7 +173,7 @@ namespace LumiaApp
                 else if (scanOffset > 0 && scanOffset < data.Length)
                 {
                     midiBytes = new byte[data.Length - scanOffset];
-                    Buffer.BlockCopy(data, scanOffset, midiBytes, 0, midiBytes.Length);
+                    System.Buffer.BlockCopy(data, scanOffset, midiBytes, 0, midiBytes.Length); // qualified: Windows.Storage.Streams.Buffer clashes
                 }
                 if (midiBytes != null) midiStream = new MidiStream(midiBytes, 90);
             }

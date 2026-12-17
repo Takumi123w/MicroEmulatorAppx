@@ -79,7 +79,7 @@ namespace LumiaApp
                 int n = _renderer.RenderNext(chunk, 0, want);
                 if (n <= 0) break;
                 byte[] bytes = new byte[n * 2];
-                Buffer.BlockCopy(chunk, 0, bytes, 0, n * 2);
+                System.Buffer.BlockCopy(chunk, 0, bytes, 0, n * 2); // qualified: Windows.Storage.Streams.Buffer clashes
                 long end = _cache.Length;
                 _cache.Position = end;
                 _cache.Write(bytes, 0, bytes.Length);
