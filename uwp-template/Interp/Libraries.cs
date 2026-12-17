@@ -1519,7 +1519,11 @@ namespace MicroEmu.Interp
                     mic.Reset(); return true;
                 case "getRecordedSize()I":
                     result = mic.RecordedSize; return true;
+                // Apps call the content type through the record control; the recording is WAV.
+                case "getContentType()Ljava/lang/String;":
+                    result = "audio/x-wav"; return true;
                 default:
+                    Vm.Log("[Media] RecordControl." + name + desc + " is not supported");
                     return false;
             }
         }
