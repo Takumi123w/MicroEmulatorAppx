@@ -210,7 +210,7 @@ namespace MicroEmu.Io
 
             if (parts.Count == 0)
             {
-                parts.Add(Connector.InternalRoot);
+                parts.Add(Connector.AppRoot);
                 trailingSlash = true;
             }
             else
@@ -460,21 +460,23 @@ namespace MicroEmu.Io
             return root;
         }
 
-        // Storage roots exposed to J2ME apps (FileSystemRegistry.listRoots).
-        //   E: internal storage. The folder is named "C" on disk, so older data stays visible; C: is an alias for E:.
-        //   F: external storage. Its own folder under the files root.
-        public const string InternalRoot = "E";
-        public const string ExternalRoot = "F";
-        public static readonly string[] RootUrls = { "E:/", "F:/" };
+        // J2ME file roots (FileSystemRegistry.listRoots).
+        //   C: the app's own internal storage. Always available, and the default root.
+        //   E: and F: folders the user sets by hand (Set E:/Set F: buttons). Until one is set,
+        //      they use the app's own folders files\E and files\F.
+        public const string AppRoot = "C";
+        public const string ManualRootE = "E";
+        public const string ManualRootF = "F";
+        public static readonly string[] RootUrls = { "C:/", "E:/", "F:/" };
 
-        // Real folders the user chose for E: and F: (for example Downloads). Null means the app's own storage.
-        public static string InternalRootPath;
-        public static string ExternalRootPath;
+        // Folders the user chose for E: and F: (for example Downloads). Null means not set.
+        public static string ManualRootEPath;
+        public static string ManualRootFPath;
 
         public static void SetRootPath(string canonical, string path)
         {
-            if (canonical == InternalRoot) InternalRootPath = path;
-            else if (canonical == ExternalRoot) ExternalRootPath = path;
+            if (canonical == ManualRootE) ManualRootEPath = path;
+            else if (canonical == ManualRootF) ManualRootFPath = path;
         }
 
         // Full local path for canonical virtual path segments.
@@ -482,8 +484,8 @@ namespace MicroEmu.Io
         {
             string first = parts.Count > 0 ? parts[0] : null;
             string basePath = null;
-            if (first == InternalRoot) basePath = InternalRootPath;
-            else if (first == ExternalRoot) basePath = ExternalRootPath;
+            if (first == ManualRootE) basePath = ManualRootEPath;
+            else if (first == ManualRootF) basePath = ManualRootFPath;
 
             string p;
             int start;
@@ -500,31 +502,32 @@ namespace MicroEmu.Io
 
         public static bool IsRootName(string name)
         {
-            return string.Equals(name, InternalRoot, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(name, ExternalRoot, StringComparison.OrdinalIgnoreCase);
+            return string.Equals(name, AppRoot, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(name, ManualRootE, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(name, ManualRootF, StringComparison.OrdinalIgnoreCase);
         }
 
-        // "C" is the old name for E:, so it maps to E. Other names are kept as they are.
+        // Matches C, E and F in any case. Other names are kept as they are.
         public static string CanonicalRootName(string name)
         {
-            if (string.Equals(name, "C", StringComparison.OrdinalIgnoreCase)) return InternalRoot;
-            if (string.Equals(name, InternalRoot, StringComparison.OrdinalIgnoreCase)) return InternalRoot;
-            if (string.Equals(name, ExternalRoot, StringComparison.OrdinalIgnoreCase)) return ExternalRoot;
+            if (string.Equals(name, AppRoot, StringComparison.OrdinalIgnoreCase)) return AppRoot;
+            if (string.Equals(name, ManualRootE, StringComparison.OrdinalIgnoreCase)) return ManualRootE;
+            if (string.Equals(name, ManualRootF, StringComparison.OrdinalIgnoreCase)) return ManualRootF;
             return name;
         }
 
-        // Folder on disk for a canonical root name.
+        // Folder name under the files root for a canonical root name.
         public static string PhysicalRootName(string canonical)
         {
-            if (string.Equals(canonical, InternalRoot, StringComparison.OrdinalIgnoreCase)) return "C";
             return canonical;
         }
 
         public static void EnsureDefaultRoot()
         {
             string root = GetFileRootDir();
-            Directory.CreateDirectory(Path.Combine(root, PhysicalRootName(InternalRoot)));
-            Directory.CreateDirectory(Path.Combine(root, PhysicalRootName(ExternalRoot)));
+            Directory.CreateDirectory(Path.Combine(root, PhysicalRootName(AppRoot)));
+            Directory.CreateDirectory(Path.Combine(root, PhysicalRootName(ManualRootE)));
+            Directory.CreateDirectory(Path.Combine(root, PhysicalRootName(ManualRootF)));
         }
 
         public static IConnection Open(string name)

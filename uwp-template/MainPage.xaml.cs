@@ -418,8 +418,8 @@ namespace LumiaApp
         // accessible leaves that root in app storage.
         private async void RestoreStorageRootsAsync()
         {
-            await RestoreRootAsync(RootTokenE, Connector.InternalRoot);
-            await RestoreRootAsync(RootTokenF, Connector.ExternalRoot);
+            await RestoreRootAsync(RootTokenE, Connector.ManualRootE);
+            await RestoreRootAsync(RootTokenF, Connector.ManualRootF);
         }
 
         private static async Task RestoreRootAsync(string token, string root)
@@ -451,12 +451,12 @@ namespace LumiaApp
 
         private async void BtnSetRootE_Click(object sender, RoutedEventArgs e)
         {
-            await PickRootAsync(RootTokenE, Connector.InternalRoot);
+            await PickRootAsync(RootTokenE, Connector.ManualRootE);
         }
 
         private async void BtnSetRootF_Click(object sender, RoutedEventArgs e)
         {
-            await PickRootAsync(RootTokenF, Connector.ExternalRoot);
+            await PickRootAsync(RootTokenF, Connector.ManualRootF);
         }
 
         private async void BtnOpenJar_Click(object sender, RoutedEventArgs e)

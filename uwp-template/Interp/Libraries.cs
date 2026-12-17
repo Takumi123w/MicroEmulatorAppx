@@ -1011,7 +1011,7 @@ namespace MicroEmu.Interp
                 case "listRoots()Ljava/util/Enumeration;":
                     Vm.Log("[File] FileSystemRegistry.listRoots()");
                     Connector.EnsureDefaultRoot();
-                    result = new JEnumeration(new object[] { Connector.RootUrls[0], Connector.RootUrls[1] });
+                    result = new JEnumeration(new object[] { Connector.RootUrls[0], Connector.RootUrls[1], Connector.RootUrls[2] });
                     return true;
                 case "addFileSystemListener(Ljavax/microedition/io/file/FileSystemListener;)Z":
                 case "removeFileSystemListener(Ljavax/microedition/io/file/FileSystemListener;)Z":

@@ -42,7 +42,7 @@ class RT
         {
             Connector.FileRootDir = tempRoot;
             var roots = HostBridge.InvokeStatic(null, "javax/microedition/io/file/FileSystemRegistry", "listRoots", "()Ljava/util/Enumeration;", new object[0]) as JEnumeration;
-            C(roots != null && roots.HasMoreElements() && (string)roots.NextElement() == "E:/", "FileSystemRegistry.listRoots starts with E:/");
+            C(roots != null && roots.HasMoreElements() && (string)roots.NextElement() == "C:/", "FileSystemRegistry.listRoots starts with C:/");
 
             var dirConn = Connector.Open("file:///C:/predefgallery/predeffilereceived/downloads/", Connector.READ_WRITE);
             C(HostBridge.IsHostInstance(dirConn, "javax/microedition/io/file/FileConnection"), "file:// connection is FileConnection");
