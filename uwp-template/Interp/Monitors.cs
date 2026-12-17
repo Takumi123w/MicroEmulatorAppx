@@ -39,7 +39,7 @@ namespace MicroEmu.Interp
                     Vm.ReacquireGilAfterBlocking();
                 }
             }
-            m.OwnerThreadId = Environment.CurrentManagedThreadId;
+            Volatile.Write(ref m.OwnerThreadId, Environment.CurrentManagedThreadId);
             m.Depth++;
         }
 
@@ -47,12 +47,12 @@ namespace MicroEmu.Interp
         {
             if (o == null) throw new NullReferenceException("monitorexit");
             Mon m = GetMon(o);
-            if (m.OwnerThreadId != Environment.CurrentManagedThreadId || m.Depth <= 0)
+            if (Volatile.Read(ref m.OwnerThreadId) != Environment.CurrentManagedThreadId || m.Depth <= 0)
             {
                 throw new HostJavaException("java/lang/IllegalMonitorStateException", "current thread is not owner");
             }
             m.Depth--;
-            if (m.Depth == 0) m.OwnerThreadId = -1;
+            if (m.Depth == 0) Volatile.Write(ref m.OwnerThreadId, -1);
             Monitor.Exit(m.Sync);
         }
 
@@ -75,7 +75,7 @@ namespace MicroEmu.Interp
         {
             Mon m = GetMon(recv);
             int tid = Environment.CurrentManagedThreadId;
-            if (m.OwnerThreadId != tid || m.Depth <= 0)
+            if (Volatile.Read(ref m.OwnerThreadId) != tid || m.Depth <= 0)
             {
                 throw new HostJavaException("java/lang/IllegalMonitorStateException",
                     "object not locked by thread before " + name + "()");
@@ -99,7 +99,7 @@ namespace MicroEmu.Interp
             }
             int savedDepth = m.Depth;
             m.Depth = 0;
-            m.OwnerThreadId = -1;
+            Volatile.Write(ref m.OwnerThreadId, -1);
             Vm.ReleaseGilWhileBlocked();
             try
             {
@@ -116,7 +116,7 @@ namespace MicroEmu.Interp
             }
             finally
             {
-                m.OwnerThreadId = tid;
+                Volatile.Write(ref m.OwnerThreadId, tid);
                 m.Depth = savedDepth;
                 Vm.ReacquireGilAfterBlocking();
             }

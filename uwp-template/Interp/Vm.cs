@@ -7,13 +7,19 @@ namespace MicroEmu.Interp
 {
     public sealed class JObject
     {
+        internal sealed class FieldMemo
+        {
+            public readonly string Key;
+            public readonly object Value;
+            public FieldMemo(string key, object value) { Key = key; Value = value; }
+        }
+
         public readonly JClass Cls;
-        public readonly Dictionary<string, object> Fields = new Dictionary<string, object>();
-        // One-entry memo for the field last touched: game loops read the same few
-        // fields (x, y, hp, state, ...) on every iteration, and the dictionary key
-        // is the same interned string each time. Saves a hash + lookup per access.
-        internal string LastFieldKey;
-        internal object LastFieldValue;
+        public readonly System.Collections.Concurrent.ConcurrentDictionary<string, object> Fields =
+            new System.Collections.Concurrent.ConcurrentDictionary<string, object>(StringComparer.Ordinal);
+        // Atomic one-entry memo for the field last touched: replacing an immutable pair
+        // ensures dual-core threads never observe a key from one field with another's value.
+        internal volatile FieldMemo LastField;
         // C# delegate for a javax.microedition superclass (e.g. the Canvas or MIDlet part of the object).
         public object Host;
         public JObject(JClass cls) { Cls = cls; }
@@ -21,8 +27,7 @@ namespace MicroEmu.Interp
         internal void SetField(string key, object v)
         {
             Fields[key] = v;
-            LastFieldKey = key;
-            LastFieldValue = v;
+            LastField = new FieldMemo(key, v);
         }
     }
 
@@ -154,16 +159,38 @@ namespace MicroEmu.Interp
 
         public void EnsureInit(JClass c)
         {
-            if (c.Initialized) return;
-            // Per-class init lock so two threads can initialize different classes in parallel
-            // while ensuring <clinit> runs only once per class.
+            // Fast path: already initialized (JVM spec §5.5).
+            if (System.Threading.Volatile.Read(ref c.InitState) == 2) return;
+            int tid = Environment.CurrentManagedThreadId;
             lock (c.InitLock)
             {
-                if (c.Initialized) return;
-                c.Initialized = true;
+                while (c.InitState == 1)
+                {
+                    // Re-entrant call from the thread currently running <clinit> (allowed by JVM spec).
+                    if (c.InitThreadId == tid) return;
+                    System.Threading.Monitor.Wait(c.InitLock);
+                }
+                if (c.InitState == 2) return;
+                c.InitState = 1;
+                c.InitThreadId = tid;
+            }
+            bool ok = false;
+            try
+            {
                 if (c.Super != null) EnsureInit(c.Super);
                 var clinit = FindDeclared(c, "<clinit>", "()V");
                 if (clinit != null) Exec.Run(this, clinit, MakeLocals(clinit, null, new object[0]));
+                ok = true;
+            }
+            finally
+            {
+                lock (c.InitLock)
+                {
+                    c.InitThreadId = -1;
+                    c.InitState = ok ? 2 : 0;
+                    c.Initialized = ok;
+                    System.Threading.Monitor.PulseAll(c.InitLock);
+                }
             }
         }
 
@@ -464,7 +491,7 @@ namespace MicroEmu.Interp
             return null;
         }
 
-        private static string FindKey<T>(System.Collections.Generic.Dictionary<string, T> map, string name)
+        private static string FindKey<T>(System.Collections.Generic.IDictionary<string, T> map, string name)
         {
             string prefix = name + ":";
             foreach (var kv in map) if (kv.Key.StartsWith(prefix, StringComparison.Ordinal)) return kv.Key;
@@ -529,16 +556,14 @@ namespace MicroEmu.Interp
                 string skey = ScopedFieldKey(decl, name, desc);
                 if (jo.Fields.TryGetValue(skey, out v))
                 {
-                    jo.LastFieldKey = skey;
-                    jo.LastFieldValue = v;
+                    jo.LastField = new JObject.FieldMemo(skey, v);
                     return v;
                 }
             }
             string key = desc == null ? (FindKey(jo.Fields, name) ?? FieldKey(name, "")) : FieldKey(name, desc);
             if (jo.Fields.TryGetValue(key, out v))
             {
-                jo.LastFieldKey = key;
-                jo.LastFieldValue = v;
+                jo.LastField = new JObject.FieldMemo(key, v);
                 return v;
             }
             return null;
@@ -575,18 +600,17 @@ namespace MicroEmu.Interp
             var jo = o as JObject;
             if (jo == null) throw new MissingFieldException(fallbackKey);
             string key = scopedKey ?? fallbackKey;
-            if (ReferenceEquals(key, jo.LastFieldKey)) return jo.LastFieldValue;
+            var memo = jo.LastField;
+            if (memo != null && ReferenceEquals(key, memo.Key)) return memo.Value;
             object v;
             if (scopedKey != null && jo.Fields.TryGetValue(scopedKey, out v))
             {
-                jo.LastFieldKey = scopedKey;
-                jo.LastFieldValue = v;
+                jo.LastField = new JObject.FieldMemo(scopedKey, v);
                 return v;
             }
             if (jo.Fields.TryGetValue(fallbackKey, out v))
             {
-                jo.LastFieldKey = fallbackKey;
-                jo.LastFieldValue = v;
+                jo.LastField = new JObject.FieldMemo(fallbackKey, v);
                 return v;
             }
             return null;
@@ -648,112 +672,36 @@ namespace MicroEmu.Interp
         // Interpreted threads (Thread.start) and the UI thread share one VM. Only the holder of this lock
         // runs interpreted code. It is released by Thread.sleep and handed over now and then between calls,
         // so a game loop cannot starve the screen. A thread inside a synchronized block does not yield.
-        // Dual-core execution is always on. Interpreted threads run in parallel across CPU cores
-        // using per-class init locks, ConcurrentDictionary class caches/statics, and real per-object
-        // Java monitors (Monitors.cs). The single-core GIL path is no longer selectable (const, not
-        // a runtime toggle), so nothing can switch back to serializing bytecode.
+        // Dual-core execution is always on. Interpreted threads run truly in parallel across
+        // CPU cores using per-class JVM §5.5 init barriers, ConcurrentDictionary class caches,
+        // statics, and object fields, atomic field memos, thread-safe inline caches, and real
+        // per-object Java monitors (Monitors.cs) for both monitorenter/monitorexit and
+        // synchronized methods. There is no single-core GIL path.
         public const bool MultiCore = true;
 
-        private static readonly System.Threading.SemaphoreSlim Gil = new System.Threading.SemaphoreSlim(1, 1);
-        private static int _gilWaiting;
-        private static int _yieldCounter;
-        [ThreadStatic] private static int _gilDepth;
         [ThreadStatic] internal static int MonitorDepth;
 
-        internal static bool GilHeldByThisThread { get { return MultiCore || _gilDepth > 0; } }
+        internal static bool GilHeldByThisThread { get { return true; } }
 
-        internal static void EnterGil()
-        {
-            if (MultiCore) return;
-            if (_gilDepth++ == 0) WaitGil();
-        }
+        internal static void EnterGil() { }
+        internal static void ExitGil() { }
+        internal static bool TryEnterGil(int timeoutMs) { return true; }
+        internal static void YieldIfWaiting() { }
 
-        internal static void ExitGil()
-        {
-            if (MultiCore) return;
-            if (--_gilDepth == 0) Gil.Release();
-        }
-
-        private static void WaitGil()
-        {
-            System.Threading.Interlocked.Increment(ref _gilWaiting);
-            try { Gil.Wait(); }
-            finally { System.Threading.Interlocked.Decrement(ref _gilWaiting); }
-        }
-
-        internal static bool TryEnterGil(int timeoutMs)
-        {
-            if (MultiCore) return true;
-            if (_gilDepth++ > 0) return true;
-            System.Threading.Interlocked.Increment(ref _gilWaiting);
-            bool acquired = false;
-            try { acquired = Gil.Wait(timeoutMs); }
-            finally { System.Threading.Interlocked.Decrement(ref _gilWaiting); }
-            if (!acquired) _gilDepth--;
-            return acquired;
-        }
-
-        // Hands the interpreter lock to a thread that is waiting for it (normally the UI thread
-        // wanting to paint the next frame). Task.Delay(1).Wait() used to cost up to ~15 ms on
-        // Windows because of the default timer granularity, which stalled the game loop on
-        // Windows 10 Mobile. UWP has no System.Threading.Thread, so queue an empty thread-pool
-        // work item and wait for it: that yields the CPU without going through a timer, giving
-        // the waiter a chance to take the lock before we try to reacquire it.
-        private static void YieldGil()
-        {
-            if (MultiCore) return;
-            Gil.Release();
-            System.Threading.Tasks.Task.Run(() => { }).Wait();
-            WaitGil();
-        }
-
-        internal static void YieldIfWaiting()
-        {
-            if (MultiCore || SuppressYield || _gilDepth <= 0 || MonitorDepth != 0) return;
-            if (System.Threading.Volatile.Read(ref _gilWaiting) == 0) return;
-            YieldGil();
-        }
-
-        // Java Thread.yield() / Canvas.serviceRepaints(): really give up the CPU.
-        // GameCanvas games don't take the interpreter lock to paint, so YieldIfWaiting()
-        // was a no-op for them and their loop starved the UI thread at 100% CPU.
-        // Task.Delay(0).Wait() also returned immediately. UWP has no Thread.Yield, so
-        // queue an empty work item and block on it: the OS schedules other threads
-        // (including the UI repaint) while this thread waits, without a timer delay.
+        // Java Thread.yield() / Canvas.serviceRepaints(): give up the CPU slice cleanly so
+        // other threads (including UI repaint) are scheduled without a timer delay.
         internal static void YieldThread()
         {
             if (SuppressYield || MonitorDepth != 0) return;
-            // Plain Canvas paint needs the VM lock, so hand it over if the UI is
-            // blocked on it. GameCanvas never takes the lock, so just give up the CPU.
-            if (_gilDepth > 0 && System.Threading.Volatile.Read(ref _gilWaiting) > 0)
-            {
-                YieldGil();
-                return;
-            }
             System.Threading.Tasks.Task.Run(() => { }).Wait();
         }
 
-        // Gives the lock up while blocked (sleep), if this thread holds it.
-        internal static void ReleaseGilWhileBlocked()
-        {
-            if (!MultiCore && _gilDepth > 0) Gil.Release();
-        }
-
-        internal static void ReacquireGilAfterBlocking()
-        {
-            if (!MultiCore && _gilDepth > 0) WaitGil();
-        }
+        internal static void ReleaseGilWhileBlocked() { }
+        internal static void ReacquireGilAfterBlocking() { }
 
         [ThreadStatic] internal static bool SuppressYield;
 
-        // Called on method entry: hands the lock to a waiting thread every so often.
-        private static void MaybeYield()
-        {
-            if (MultiCore || SuppressYield || _gilDepth <= 0 || MonitorDepth != 0) return;
-            if (System.Threading.Volatile.Read(ref _gilWaiting) == 0) return;
-            if ((++_yieldCounter & 255) != 0) return;
-            YieldGil();
-        }
+        private static void MaybeYield() { }
 
         // Level-placement diagnostics. Only on while the game's level loader (dp.a) is running,
         // so the log shows exactly which objects are placed and with what scale.

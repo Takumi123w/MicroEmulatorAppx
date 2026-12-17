@@ -200,6 +200,7 @@ namespace MicroEmu.Interp
 
     public static class Rms
     {
+        private static readonly object StoresLock = new object();
         private static readonly Dictionary<string, JRecordStore> Stores = new Dictionary<string, JRecordStore>();
 
         // Installed by the host to persist stores between sessions.
@@ -209,29 +210,36 @@ namespace MicroEmu.Interp
 
         public static void Reset()
         {
-            Stores.Clear();
+            lock (StoresLock) Stores.Clear();
         }
 
         public static JRecordStore Open(string name, bool createIfNecessary)
         {
             if (string.IsNullOrEmpty(name))
                 throw new JavaThrow(new JThrowable("javax/microedition/rms/RecordStoreNotOpenException", null));
-            JRecordStore s;
-            if (!Stores.TryGetValue(name, out s))
+            lock (StoresLock)
             {
-                byte[] saved = Load != null ? Load(name) : null;
-                if (saved == null && !createIfNecessary)
-                    throw new JavaThrow(new JThrowable("javax/microedition/rms/RecordStoreNotFoundException", name));
-                s = new JRecordStore(name);
-                if (saved != null) s.Deserialize(saved);
-                Stores[name] = s;
+                JRecordStore s;
+                if (!Stores.TryGetValue(name, out s))
+                {
+                    byte[] saved = Load != null ? Load(name) : null;
+                    if (saved == null && !createIfNecessary)
+                        throw new JavaThrow(new JThrowable("javax/microedition/rms/RecordStoreNotFoundException", name));
+                    s = new JRecordStore(name);
+                    if (saved != null) s.Deserialize(saved);
+                    Stores[name] = s;
+                }
+                return s;
             }
-            return s;
         }
 
         public static string[] List()
         {
-            var all = new HashSet<string>(Stores.Keys, StringComparer.Ordinal);
+            HashSet<string> all;
+            lock (StoresLock)
+            {
+                all = new HashSet<string>(Stores.Keys, StringComparer.Ordinal);
+            }
             if (ListPersisted != null)
             {
                 string[] disk = ListPersisted();

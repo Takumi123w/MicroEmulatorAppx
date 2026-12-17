@@ -2,6 +2,7 @@
 // and zero-allocation thread-local operand stacks/argument pools (100% UWP/.NET Native safe).
 using System;
 using System.Collections.Generic;
+using System.Threading;
 
 namespace MicroEmu.Interp
 {
@@ -56,7 +57,7 @@ namespace MicroEmu.Interp
             public string DeclOwner;
             public string ScopedKey;
             public string FallbackKey;
-            public bool DeclResolved;
+            public volatile bool DeclResolved;
         }
 
         private sealed class MemberRef
@@ -65,23 +66,23 @@ namespace MicroEmu.Interp
             public string[] Params;
             public bool ReturnsVoid;
             public JMethod CachedStatic;
-            public bool StaticChecked;
-            // Polymorphic inline cache: a virtual call site in a game is often hit by
-            // several receiver classes (player, several enemy types, ...). One entry
-            // meant a method lookup on every switch; four cover the common cases.
+            public volatile bool StaticChecked;
+            // Polymorphic inline cache: written under lock(mr), read lock-free via PolyCount
+            // acquire + PolyCls/PolyMethod volatile ordering so dual-core threads never observe
+            // a class paired with another class's method.
             public readonly JClass[] PolyCls = new JClass[4];
             public readonly JMethod[] PolyMethod = new JMethod[4];
             public int PolyCount;
             public int PolyNext;
             public JMethod CachedSpecial;
-            public bool SpecialChecked;
+            public volatile bool SpecialChecked;
         }
 
         private sealed class ClassRef
         {
             public string Name;
             private JClass _jclass;
-            private bool _resolved;
+            private volatile bool _resolved;
 
             public JClass Resolve(Vm vm)
             {
@@ -160,7 +161,7 @@ namespace MicroEmu.Interp
 
         public static object Run(Vm vm, JMethod m, Slot[] slots)
         {
-            var dm = (DecodedMethod)m.DecodedCode ?? GetOrDecode(m);
+            var dm = (DecodedMethod)Volatile.Read(ref m.DecodedCode) ?? GetOrDecode(m);
             var insns = dm.Insns;
             int stackSize = m.MaxStack + 4;
             Slot[] s = RentStack(stackSize);
@@ -168,6 +169,19 @@ namespace MicroEmu.Interp
             int sp = 0;
             int ip = 0;
             int maxSp = 0;
+
+            object syncObj = null;
+            if (m.IsSynchronized)
+            {
+                syncObj = m.IsStatic
+                    ? (object)JClassObj.Of(m.Owner.Name, m.Owner.IsInterface)
+                    : Slots.Obj(l[0]);
+                if (syncObj != null)
+                {
+                    Monitors.Enter(syncObj);
+                    Vm.MonitorDepth++;
+                }
+            }
 
             try
             {
@@ -550,11 +564,12 @@ namespace MicroEmu.Interp
                                                 JMethod cached = null;
                                                 if (jo != null)
                                                 {
-                                                    for (int k = 0; k < mr.PolyCount; k++)
+                                                    int pcount = Volatile.Read(ref mr.PolyCount);
+                                                    for (int k = 0; k < pcount; k++)
                                                     {
-                                                        if (ReferenceEquals(mr.PolyCls[k], jo.Cls))
+                                                        if (ReferenceEquals(Volatile.Read(ref mr.PolyCls[k]), jo.Cls))
                                                         {
-                                                            cached = mr.PolyMethod[k];
+                                                            cached = Volatile.Read(ref mr.PolyMethod[k]);
                                                             break;
                                                         }
                                                     }
@@ -568,11 +583,37 @@ namespace MicroEmu.Interp
                                                     res = vm.InvokeVirtualInternal(op, recv, mr.Owner, mr.Name, mr.Desc, args);
                                                     if (jo != null && mr.Name != "getClass" && !Monitors.IsMonitorCall(mr.Name, mr.Desc))
                                                     {
-                                                        int slot;
-                                                        if (mr.PolyCount < 4) slot = mr.PolyCount++;
-                                                        else { slot = mr.PolyNext; mr.PolyNext = (mr.PolyNext + 1) & 3; }
-                                                        mr.PolyCls[slot] = jo.Cls;
-                                                        mr.PolyMethod[slot] = vm.FindMethod(jo.Cls, mr.Name, mr.Desc);
+                                                        var resolved = vm.FindMethod(jo.Cls, mr.Name, mr.Desc);
+                                                        if (resolved != null)
+                                                        {
+                                                            lock (mr)
+                                                            {
+                                                                bool exists = false;
+                                                                for (int k = 0; k < mr.PolyCount; k++)
+                                                                {
+                                                                    if (ReferenceEquals(mr.PolyCls[k], jo.Cls)) { exists = true; break; }
+                                                                }
+                                                                if (!exists)
+                                                                {
+                                                                    int slot;
+                                                                    if (mr.PolyCount < 4)
+                                                                    {
+                                                                        slot = mr.PolyCount;
+                                                                        Volatile.Write(ref mr.PolyMethod[slot], resolved);
+                                                                        Volatile.Write(ref mr.PolyCls[slot], jo.Cls);
+                                                                        Volatile.Write(ref mr.PolyCount, slot + 1);
+                                                                    }
+                                                                    else
+                                                                    {
+                                                                        slot = mr.PolyNext;
+                                                                        mr.PolyNext = (slot + 1) & 3;
+                                                                        Volatile.Write(ref mr.PolyCls[slot], null);
+                                                                        Volatile.Write(ref mr.PolyMethod[slot], resolved);
+                                                                        Volatile.Write(ref mr.PolyCls[slot], jo.Cls);
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -743,6 +784,11 @@ namespace MicroEmu.Interp
             }
             finally
             {
+                if (syncObj != null)
+                {
+                    if (Vm.MonitorDepth > 0) Vm.MonitorDepth--;
+                    Monitors.Exit(syncObj);
+                }
                 ReturnStack(s, maxSp);
                 ReturnLocals(l);
             }
@@ -1016,8 +1062,8 @@ namespace MicroEmu.Interp
             }
 
             var dm = new DecodedMethod { Insns = arr, PcToInsn = pcToInsn };
-            m.DecodedCode = dm;
-            return dm;
+            var existing = Interlocked.CompareExchange(ref m.DecodedCode, dm, null) as DecodedMethod;
+            return existing ?? dm;
         }
 
         private static bool TryDecodeIcon(byte[] c, int pc, out int val, out int nextPc)
@@ -1423,20 +1469,21 @@ namespace MicroEmu.Interp
 
         private static FieldRef GetFieldRef(JMethod m, object[] cp, int idx)
         {
-            var r = m.CpRefs[idx] as FieldRef;
+            var r = Volatile.Read(ref m.CpRefs[idx]) as FieldRef;
             if (r == null)
             {
                 var ref2 = (int[])cp[idx];
                 var nat = (int[])cp[ref2[1]];
                 r = new FieldRef { Owner = ClassParser.ClassName(cp, ref2[0]), Name = (string)cp[nat[0]], Desc = (string)cp[nat[1]] };
-                m.CpRefs[idx] = r;
+                var prev = Interlocked.CompareExchange(ref m.CpRefs[idx], r, null) as FieldRef;
+                if (prev != null) r = prev;
             }
             return r;
         }
 
         private static MemberRef GetMemberRef(JMethod m, object[] cp, int idx)
         {
-            var r = m.CpRefs[idx] as MemberRef;
+            var r = Volatile.Read(ref m.CpRefs[idx]) as MemberRef;
             if (r == null)
             {
                 var ref2 = (int[])cp[idx];
@@ -1450,18 +1497,20 @@ namespace MicroEmu.Interp
                     Params = ClassParser.ParamDescs(desc),
                     ReturnsVoid = desc.EndsWith(")V", StringComparison.Ordinal)
                 };
-                m.CpRefs[idx] = r;
+                var prev = Interlocked.CompareExchange(ref m.CpRefs[idx], r, null) as MemberRef;
+                if (prev != null) r = prev;
             }
             return r;
         }
 
         private static ClassRef GetClassRef(JMethod m, object[] cp, int idx)
         {
-            var r = m.CpRefs[idx] as ClassRef;
+            var r = Volatile.Read(ref m.CpRefs[idx]) as ClassRef;
             if (r == null)
             {
                 r = new ClassRef { Name = ClassParser.ClassName(cp, idx) };
-                m.CpRefs[idx] = r;
+                var prev = Interlocked.CompareExchange(ref m.CpRefs[idx], r, null) as ClassRef;
+                if (prev != null) r = prev;
             }
             return r;
         }

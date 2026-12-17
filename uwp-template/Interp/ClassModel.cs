@@ -25,6 +25,8 @@ namespace MicroEmu.Interp
         public bool IsAbstract;
         public bool IsEnum;
         public volatile bool Initialized;
+        internal int InitState;          // 0 = uninitialized, 1 = initializing, 2 = initialized
+        internal int InitThreadId = -1;
         internal readonly object InitLock = new object();
         // Interpreter caches: resolved method by name+desc, and subtype answers by class name.
         public readonly ConcurrentDictionary<string, JMethod> MethodCache = new ConcurrentDictionary<string, JMethod>(StringComparer.Ordinal);
