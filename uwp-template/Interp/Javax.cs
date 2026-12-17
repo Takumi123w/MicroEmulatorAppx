@@ -81,6 +81,8 @@ namespace MicroEmu.Interp
             }
         }
 
+        private bool _loggedTornPaint;
+
         protected internal override bool TryPaint(Graphics g)
         {
             bool prev = Vm.SuppressYield;
@@ -88,15 +90,43 @@ namespace MicroEmu.Interp
             try
             {
                 object unused;
-                // Wait long enough for a busy game loop to hand over the interpreter lock;
-                // a 4 ms window made the UI frequently miss paint and skip the frame.
                 return _vm.TryInvokeVirtualInternal(12, 182, _self, "javax/microedition/lcdui/Canvas",
                     "paint", "(Ljavax/microedition/lcdui/Graphics;)V", new object[] { new JGraphics(g) }, out unused);
+            }
+            catch (JavaThrow jt)
+            {
+                // Under true dual-core execution, classic MIDP games that iterate a Vector
+                // with size()/elementAt(i) in paint() without locking can race against their
+                // run() thread shrinking the Vector mid-frame. Drop that single torn frame
+                // rather than killing the MIDlet.
+                if (IsVectorRaceInPaint(jt))
+                {
+                    if (!_loggedTornPaint)
+                    {
+                        _loggedTornPaint = true;
+                        Vm.Log("[DualCore] Skipped torn paint frame due to concurrent Vector resize: " + jt.Message);
+                    }
+                    return false;
+                }
+                throw;
             }
             finally
             {
                 Vm.SuppressYield = prev;
             }
+        }
+
+        private static bool IsVectorRaceInPaint(JavaThrow jt)
+        {
+            if (jt == null || jt.Message == null ||
+                jt.Message.IndexOf("ArrayIndexOutOfBoundsException", StringComparison.Ordinal) < 0)
+                return false;
+            foreach (string fr in jt.JavaFrames)
+            {
+                if (fr.StartsWith("java/util/Vector.", StringComparison.Ordinal))
+                    return true;
+            }
+            return false;
         }
 
         protected override void KeyPressed(int keyCode) { Call("keyPressed", "(I)V", keyCode); }

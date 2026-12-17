@@ -1,6 +1,6 @@
 package java.util;
 
-// CLDC Hashtable: chained buckets keyed by hashCode() and equals().
+// CLDC Hashtable: synchronized chained buckets keyed by hashCode() and equals().
 public class Hashtable {
     private static final class Entry {
         final int hash;
@@ -48,19 +48,19 @@ public class Hashtable {
         table = nt;
     }
 
-    public int size() {
+    public synchronized int size() {
         return count;
     }
 
-    public boolean isEmpty() {
+    public synchronized boolean isEmpty() {
         return count == 0;
     }
 
-    public boolean containsKey(Object key) {
+    public synchronized boolean containsKey(Object key) {
         return find(key) != null;
     }
 
-    public Object get(Object key) {
+    public synchronized Object get(Object key) {
         Entry e = find(key);
         return e == null ? null : e.value;
     }
@@ -74,7 +74,7 @@ public class Hashtable {
         return null;
     }
 
-    public Object put(Object key, Object value) {
+    public synchronized Object put(Object key, Object value) {
         if (key == null || value == null) throw new NullPointerException();
         Entry e = find(key);
         if (e != null) {
@@ -90,7 +90,7 @@ public class Hashtable {
         return null;
     }
 
-    public Object remove(Object key) {
+    public synchronized Object remove(Object key) {
         if (key == null) return null;
         int h = hashOf(key);
         int idx = h % table.length;
@@ -106,7 +106,7 @@ public class Hashtable {
         return null;
     }
 
-    public boolean contains(Object value) {
+    public synchronized boolean contains(Object value) {
         if (value == null) throw new NullPointerException();
         for (int i = 0; i < table.length; i++) {
             for (Entry e = table[i]; e != null; e = e.next) {
@@ -116,7 +116,7 @@ public class Hashtable {
         return false;
     }
 
-    public void clear() {
+    public synchronized void clear() {
         for (int i = 0; i < table.length; i++) table[i] = null;
         count = 0;
     }
@@ -138,7 +138,9 @@ public class Hashtable {
         HashEnumeration(Hashtable owner, boolean keys) {
             this.owner = owner;
             this.keys = keys;
-            advance(null);
+            synchronized (owner) {
+                advance(null);
+            }
         }
 
         private void advance(Entry from) {
@@ -149,14 +151,18 @@ public class Hashtable {
         }
 
         public boolean hasMoreElements() {
-            return current != null;
+            synchronized (owner) {
+                return current != null;
+            }
         }
 
         public Object nextElement() {
-            if (current == null) throw new NoSuchElementException();
-            Entry e = current;
-            advance(e);
-            return keys ? e.key : e.value;
+            synchronized (owner) {
+                if (current == null) throw new NoSuchElementException();
+                Entry e = current;
+                advance(e);
+                return keys ? e.key : e.value;
+            }
         }
     }
 }

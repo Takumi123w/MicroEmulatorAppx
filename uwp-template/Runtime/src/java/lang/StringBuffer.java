@@ -1,6 +1,6 @@
 package java.lang;
 
-// CLDC StringBuffer, written in Java over a char array. Every method mirrors the CLDC signature.
+// CLDC StringBuffer, synchronized over a char array. Every method mirrors the CLDC signature.
 public final class StringBuffer {
     private char[] value;
     private int count;
@@ -30,32 +30,32 @@ public final class StringBuffer {
         }
     }
 
-    public int length() {
+    public synchronized int length() {
         return count;
     }
 
-    public int capacity() {
+    public synchronized int capacity() {
         return value.length;
     }
 
-    public char charAt(int index) {
+    public synchronized char charAt(int index) {
         if (index < 0 || index >= count) throw new StringIndexOutOfBoundsException("index " + index);
         return value[index];
     }
 
-    public void setCharAt(int index, char ch) {
+    public synchronized void setCharAt(int index, char ch) {
         if (index < 0 || index >= count) throw new StringIndexOutOfBoundsException("index " + index);
         value[index] = ch;
     }
 
-    public void setLength(int newLength) {
+    public synchronized void setLength(int newLength) {
         if (newLength < 0) throw new StringIndexOutOfBoundsException("length " + newLength);
         ensureCapacity(newLength);
         for (int i = count; i < newLength; i++) value[i] = '\0';
         count = newLength;
     }
 
-    public StringBuffer append(String str) {
+    public synchronized StringBuffer append(String str) {
         if (str == null) str = "null";
         int len = str.length();
         ensureCapacity(count + len);
@@ -64,19 +64,19 @@ public final class StringBuffer {
         return this;
     }
 
-    public StringBuffer append(Object obj) {
+    public synchronized StringBuffer append(Object obj) {
         return append(String.valueOf(obj));
     }
 
-    public StringBuffer append(StringBuffer sb) {
+    public synchronized StringBuffer append(StringBuffer sb) {
         return append((Object) sb);
     }
 
-    public StringBuffer append(char[] str) {
+    public synchronized StringBuffer append(char[] str) {
         return append(str, 0, str.length);
     }
 
-    public StringBuffer append(char[] str, int offset, int len) {
+    public synchronized StringBuffer append(char[] str, int offset, int len) {
         if (offset < 0 || len < 0 || offset + len > str.length) throw new StringIndexOutOfBoundsException("append");
         ensureCapacity(count + len);
         System.arraycopy(str, offset, value, count, len);
@@ -84,33 +84,33 @@ public final class StringBuffer {
         return this;
     }
 
-    public StringBuffer append(boolean b) {
+    public synchronized StringBuffer append(boolean b) {
         return append(b ? "true" : "false");
     }
 
-    public StringBuffer append(char c) {
+    public synchronized StringBuffer append(char c) {
         ensureCapacity(count + 1);
         value[count++] = c;
         return this;
     }
 
-    public StringBuffer append(int i) {
+    public synchronized StringBuffer append(int i) {
         return append(String.valueOf(i));
     }
 
-    public StringBuffer append(long l) {
+    public synchronized StringBuffer append(long l) {
         return append(String.valueOf(l));
     }
 
-    public StringBuffer append(float f) {
+    public synchronized StringBuffer append(float f) {
         return append(Float.toString(f));
     }
 
-    public StringBuffer append(double d) {
+    public synchronized StringBuffer append(double d) {
         return append(Double.toString(d));
     }
 
-    public StringBuffer insert(int offset, String str) {
+    public synchronized StringBuffer insert(int offset, String str) {
         if (offset < 0 || offset > count) throw new StringIndexOutOfBoundsException("offset " + offset);
         if (str == null) str = "null";
         int len = str.length();
@@ -121,39 +121,39 @@ public final class StringBuffer {
         return this;
     }
 
-    public StringBuffer insert(int offset, char[] str) {
+    public synchronized StringBuffer insert(int offset, char[] str) {
         return insert(offset, new String(str));
     }
 
-    public StringBuffer insert(int offset, Object obj) {
+    public synchronized StringBuffer insert(int offset, Object obj) {
         return insert(offset, String.valueOf(obj));
     }
 
-    public StringBuffer insert(int offset, boolean b) {
+    public synchronized StringBuffer insert(int offset, boolean b) {
         return insert(offset, b ? "true" : "false");
     }
 
-    public StringBuffer insert(int offset, char c) {
+    public synchronized StringBuffer insert(int offset, char c) {
         return insert(offset, String.valueOf(c));
     }
 
-    public StringBuffer insert(int offset, int i) {
+    public synchronized StringBuffer insert(int offset, int i) {
         return insert(offset, String.valueOf(i));
     }
 
-    public StringBuffer insert(int offset, long l) {
+    public synchronized StringBuffer insert(int offset, long l) {
         return insert(offset, String.valueOf(l));
     }
 
-    public StringBuffer insert(int offset, float f) {
+    public synchronized StringBuffer insert(int offset, float f) {
         return insert(offset, Float.toString(f));
     }
 
-    public StringBuffer insert(int offset, double d) {
+    public synchronized StringBuffer insert(int offset, double d) {
         return insert(offset, Double.toString(d));
     }
 
-    public StringBuffer delete(int start, int end) {
+    public synchronized StringBuffer delete(int start, int end) {
         if (end > count) end = count;
         if (start < 0 || start > end) throw new StringIndexOutOfBoundsException("start " + start);
         int len = end - start;
@@ -164,14 +164,14 @@ public final class StringBuffer {
         return this;
     }
 
-    public StringBuffer deleteCharAt(int index) {
+    public synchronized StringBuffer deleteCharAt(int index) {
         if (index < 0 || index >= count) throw new StringIndexOutOfBoundsException("index " + index);
         System.arraycopy(value, index + 1, value, index, count - index - 1);
         count--;
         return this;
     }
 
-    public StringBuffer reverse() {
+    public synchronized StringBuffer reverse() {
         int i = 0;
         int j = count - 1;
         while (i < j) {
@@ -184,7 +184,7 @@ public final class StringBuffer {
         return this;
     }
 
-    public String toString() {
+    public synchronized String toString() {
         char[] copy = new char[count];
         System.arraycopy(value, 0, copy, 0, count);
         return new String(copy);
