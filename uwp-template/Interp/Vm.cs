@@ -28,10 +28,9 @@ namespace MicroEmu.Interp
         {
             Fields[key] = v;
             var memo = LastField;
-            if (memo != null && ReferenceEquals(key, memo.Key))
+            if (memo != null && string.Equals(key, memo.Key, StringComparison.Ordinal))
             {
-                if (!ReferenceEquals(memo.Value, v))
-                    LastField = new FieldMemo(key, v);
+                LastField = new FieldMemo(memo.Key, v);
             }
         }
     }
@@ -300,7 +299,8 @@ namespace MicroEmu.Interp
         // one-entry memo for the interned constant-pool string at the call site.
         private const int ArgRef = 0, ArgInt = 1, ArgLong = 2, ArgFloat = 3, ArgDouble = 4;
         private static readonly int[] NoArgs2 = new int[0];
-        private static readonly Dictionary<string, int[]> ArgKindCache = new Dictionary<string, int[]>();
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, int[]> ArgKindCache =
+            new System.Collections.Concurrent.ConcurrentDictionary<string, int[]>(StringComparer.Ordinal);
         [ThreadStatic] private static string _lastNormDesc;
         [ThreadStatic] private static int[] _lastNormKinds;
 
@@ -355,13 +355,10 @@ namespace MicroEmu.Interp
                 kinds = _lastNormKinds;
             else
             {
-                lock (ArgKindCache)
+                if (!ArgKindCache.TryGetValue(desc, out kinds))
                 {
-                    if (!ArgKindCache.TryGetValue(desc, out kinds))
-                    {
-                        kinds = ParseArgKinds(desc);
-                        ArgKindCache[desc] = kinds;
-                    }
+                    kinds = ParseArgKinds(desc);
+                    ArgKindCache.TryAdd(desc, kinds);
                 }
                 _lastNormDesc = desc;
                 _lastNormKinds = kinds;

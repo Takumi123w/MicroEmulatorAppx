@@ -172,7 +172,6 @@ namespace MicroEmu.Interp
             Slot[] l = slots;
             int sp = 0;
             int ip = 0;
-            int maxSp = 0;
 
             object syncObj = null;
             if (m.IsSynchronized)
@@ -198,7 +197,6 @@ namespace MicroEmu.Interp
                         {
                             var insn = insns[ip];
                             int op = insn.Op;
-                            if (sp > maxSp) maxSp = sp;
                             switch (op)
                             {
                                 // ---- Superinstructions ----
@@ -321,60 +319,60 @@ namespace MicroEmu.Interp
                                 case 52: { int i = Slots.Int(s[--sp]); var a = (char[])Slots.Obj(s[--sp]); s[sp++] = Slots.MakeInt((int)a[i]); ip++; continue; }
                                 case 53: { int i = Slots.Int(s[--sp]); var a = (short[])Slots.Obj(s[--sp]); s[sp++] = Slots.MakeInt((int)a[i]); ip++; continue; }
 
-                                // array stores
-                                case 79: { object v = Slots.Obj(s[--sp]); int i = Slots.Int(s[--sp]); var a = (int[])Slots.Obj(s[--sp]); a[i] = Vm.AsInt(v); ip++; continue; }
-                                case 80: { object v = Slots.Obj(s[--sp]); int i = Slots.Int(s[--sp]); var a = (long[])Slots.Obj(s[--sp]); a[i] = Vm.AsLong(v); ip++; continue; }
-                                case 81: { object v = Slots.Obj(s[--sp]); int i = Slots.Int(s[--sp]); var a = (float[])Slots.Obj(s[--sp]); a[i] = Vm.AsFloat(v); ip++; continue; }
-                                case 82: { object v = Slots.Obj(s[--sp]); int i = Slots.Int(s[--sp]); var a = (double[])Slots.Obj(s[--sp]); a[i] = Vm.AsDouble(v); ip++; continue; }
+                                // array stores (zero-boxing for primitives)
+                                case 79: { int v = Slots.Int(s[--sp]); int i = Slots.Int(s[--sp]); var a = (int[])Slots.Obj(s[--sp]); a[i] = v; ip++; continue; }
+                                case 80: { long v = Slots.Long(s[--sp]); int i = Slots.Int(s[--sp]); var a = (long[])Slots.Obj(s[--sp]); a[i] = v; ip++; continue; }
+                                case 81: { float v = Slots.Float(s[--sp]); int i = Slots.Int(s[--sp]); var a = (float[])Slots.Obj(s[--sp]); a[i] = v; ip++; continue; }
+                                case 82: { double v = Slots.Double(s[--sp]); int i = Slots.Int(s[--sp]); var a = (double[])Slots.Obj(s[--sp]); a[i] = v; ip++; continue; }
                                 case 83: { object v = Slots.Obj(s[--sp]); int i = Slots.Int(s[--sp]); var a = (object[])Slots.Obj(s[--sp]); a[i] = v; ip++; continue; }
-                                case 84: { object v = Slots.Obj(s[--sp]); int i = Slots.Int(s[--sp]); var a = (byte[])Slots.Obj(s[--sp]); a[i] = unchecked((byte)Vm.AsInt(v)); ip++; continue; }
-                                case 85: { object v = Slots.Obj(s[--sp]); int i = Slots.Int(s[--sp]); var a = (char[])Slots.Obj(s[--sp]); a[i] = unchecked((char)Vm.AsInt(v)); ip++; continue; }
-                                case 86: { object v = Slots.Obj(s[--sp]); int i = Slots.Int(s[--sp]); var a = (short[])Slots.Obj(s[--sp]); a[i] = unchecked((short)Vm.AsInt(v)); ip++; continue; }
+                                case 84: { int v = Slots.Int(s[--sp]); int i = Slots.Int(s[--sp]); var a = (byte[])Slots.Obj(s[--sp]); a[i] = unchecked((byte)v); ip++; continue; }
+                                case 85: { int v = Slots.Int(s[--sp]); int i = Slots.Int(s[--sp]); var a = (char[])Slots.Obj(s[--sp]); a[i] = unchecked((char)v); ip++; continue; }
+                                case 86: { int v = Slots.Int(s[--sp]); int i = Slots.Int(s[--sp]); var a = (short[])Slots.Obj(s[--sp]); a[i] = unchecked((short)v); ip++; continue; }
 
-                                // stack manipulation
+                                // stack manipulation (zero-boxing direct Slot copies)
                                 case 87: sp--; ip++; continue;
-                                case 88: { object v = Slots.Obj(s[--sp]); if (!IsCat2(v)) sp--; ip++; continue; }
-                                case 89: { object v1 = Slots.Obj(s[sp - 1]); s[sp++] = Slots.MakeObj(v1); ip++; continue; }
-                                case 90: { object v1 = Slots.Obj(s[--sp]), v2 = Slots.Obj(s[--sp]); s[sp++] = Slots.MakeObj(v1); s[sp++] = Slots.MakeObj(v2); s[sp++] = Slots.MakeObj(v1); ip++; continue; }
+                                case 88: { Slot v = s[--sp]; if (!IsCat2Slot(v)) sp--; ip++; continue; }
+                                case 89: { s[sp] = s[sp - 1]; sp++; ip++; continue; }
+                                case 90: { Slot v1 = s[--sp], v2 = s[--sp]; s[sp++] = v1; s[sp++] = v2; s[sp++] = v1; ip++; continue; }
                                 case 91:
                                 {
-                                    object v1 = Slots.Obj(s[--sp]), v2 = Slots.Obj(s[--sp]);
-                                    if (IsCat2(v2)) { s[sp++] = Slots.MakeObj(v1); s[sp++] = Slots.MakeObj(v2); s[sp++] = Slots.MakeObj(v1); }
-                                    else { object v3 = Slots.Obj(s[--sp]); s[sp++] = Slots.MakeObj(v1); s[sp++] = Slots.MakeObj(v3); s[sp++] = Slots.MakeObj(v2); s[sp++] = Slots.MakeObj(v1); }
+                                    Slot v1 = s[--sp], v2 = s[--sp];
+                                    if (IsCat2Slot(v2)) { s[sp++] = v1; s[sp++] = v2; s[sp++] = v1; }
+                                    else { Slot v3 = s[--sp]; s[sp++] = v1; s[sp++] = v3; s[sp++] = v2; s[sp++] = v1; }
                                     ip++; continue;
                                 }
                                 case 92:
                                 {
-                                    object v1 = Slots.Obj(s[--sp]);
-                                    if (IsCat2(v1)) { s[sp++] = Slots.MakeObj(v1); s[sp++] = Slots.MakeObj(v1); }
-                                    else { object v2 = Slots.Obj(s[--sp]); s[sp++] = Slots.MakeObj(v2); s[sp++] = Slots.MakeObj(v1); s[sp++] = Slots.MakeObj(v2); s[sp++] = Slots.MakeObj(v1); }
+                                    Slot v1 = s[--sp];
+                                    if (IsCat2Slot(v1)) { s[sp++] = v1; s[sp++] = v1; }
+                                    else { Slot v2 = s[--sp]; s[sp++] = v2; s[sp++] = v1; s[sp++] = v2; s[sp++] = v1; }
                                     ip++; continue;
                                 }
                                 case 93:
                                 {
-                                    object v1 = Slots.Obj(s[--sp]);
-                                    if (IsCat2(v1)) { object v2 = Slots.Obj(s[--sp]); s[sp++] = Slots.MakeObj(v1); s[sp++] = Slots.MakeObj(v2); s[sp++] = Slots.MakeObj(v1); }
-                                    else { object v2 = Slots.Obj(s[--sp]), v3 = Slots.Obj(s[--sp]); s[sp++] = Slots.MakeObj(v2); s[sp++] = Slots.MakeObj(v1); s[sp++] = Slots.MakeObj(v3); s[sp++] = Slots.MakeObj(v2); s[sp++] = Slots.MakeObj(v1); }
+                                    Slot v1 = s[--sp];
+                                    if (IsCat2Slot(v1)) { Slot v2 = s[--sp]; s[sp++] = v1; s[sp++] = v2; s[sp++] = v1; }
+                                    else { Slot v2 = s[--sp], v3 = s[--sp]; s[sp++] = v2; s[sp++] = v1; s[sp++] = v3; s[sp++] = v2; s[sp++] = v1; }
                                     ip++; continue;
                                 }
                                 case 94:
                                 {
-                                    object v1 = Slots.Obj(s[--sp]);
-                                    if (IsCat2(v1))
+                                    Slot v1 = s[--sp];
+                                    if (IsCat2Slot(v1))
                                     {
-                                        object v2 = Slots.Obj(s[--sp]);
-                                        if (IsCat2(v2)) { s[sp++] = Slots.MakeObj(v1); s[sp++] = Slots.MakeObj(v2); s[sp++] = Slots.MakeObj(v1); }
-                                        else { object v3 = Slots.Obj(s[--sp]); s[sp++] = Slots.MakeObj(v1); s[sp++] = Slots.MakeObj(v3); s[sp++] = Slots.MakeObj(v2); s[sp++] = Slots.MakeObj(v1); }
+                                        Slot v2 = s[--sp];
+                                        if (IsCat2Slot(v2)) { s[sp++] = v1; s[sp++] = v2; s[sp++] = v1; }
+                                        else { Slot v3 = s[--sp]; s[sp++] = v1; s[sp++] = v3; s[sp++] = v2; s[sp++] = v1; }
                                     }
                                     else
                                     {
-                                        object v2 = Slots.Obj(s[--sp]), v3 = Slots.Obj(s[--sp]);
-                                        if (IsCat2(v3)) { s[sp++] = Slots.MakeObj(v2); s[sp++] = Slots.MakeObj(v1); s[sp++] = Slots.MakeObj(v3); s[sp++] = Slots.MakeObj(v2); s[sp++] = Slots.MakeObj(v1); }
-                                        else { object v4 = Slots.Obj(s[--sp]); s[sp++] = Slots.MakeObj(v2); s[sp++] = Slots.MakeObj(v1); s[sp++] = Slots.MakeObj(v4); s[sp++] = Slots.MakeObj(v3); s[sp++] = Slots.MakeObj(v2); s[sp++] = Slots.MakeObj(v1); }
+                                        Slot v2 = s[--sp], v3 = s[--sp];
+                                        if (IsCat2Slot(v3)) { s[sp++] = v2; s[sp++] = v1; s[sp++] = v3; s[sp++] = v2; s[sp++] = v1; }
+                                        else { Slot v4 = s[--sp]; s[sp++] = v2; s[sp++] = v1; s[sp++] = v4; s[sp++] = v3; s[sp++] = v2; s[sp++] = v1; }
                                     }
                                     ip++; continue;
                                 }
-                                case 95: { object v1 = Slots.Obj(s[--sp]), v2 = Slots.Obj(s[--sp]); s[sp++] = Slots.MakeObj(v1); s[sp++] = Slots.MakeObj(v2); ip++; continue; }
+                                case 95: { Slot v1 = s[--sp], v2 = s[--sp]; s[sp++] = v1; s[sp++] = v2; ip++; continue; }
 
                                 // int arithmetic fast-paths
                                 case 96: { int b = Slots.Int(s[--sp]); s[sp - 1] = Slots.MakeInt(unchecked(Slots.Int(s[sp - 1]) + b)); ip++; continue; }
@@ -555,11 +553,58 @@ namespace MicroEmu.Interp
                                     continue;
                                 }
 
-                                // method invocations (with monomorphic inline cache + arg pooling)
+                                // method invocations (zero-boxing direct Slot[] fast path + polymorphic inline cache)
                                 case 182: case 183: case 184: case 185:
                                 {
                                     var mr = (MemberRef)insn.Obj;
                                     int nArgs = mr.Params.Length;
+                                    int argBase = sp - nArgs;
+                                    if (op == 184 && mr.StaticChecked && mr.CachedStatic != null)
+                                    {
+                                        sp = argBase;
+                                        object res = CallDirect(vm, mr.CachedStatic, null, s, argBase, mr.Params);
+                                        if (!mr.ReturnsVoid) s[sp++] = Slots.MakeObj(res);
+                                        ip++;
+                                        continue;
+                                    }
+                                    if (op == 183 && mr.SpecialChecked && mr.CachedSpecial != null && mr.Name != "<init>")
+                                    {
+                                        var srecv = s[argBase - 1];
+                                        if (srecv.T == Slots.TObj && srecv.O is JObject)
+                                        {
+                                            sp = argBase - 1;
+                                            object res = CallDirect(vm, mr.CachedSpecial, srecv.O, s, argBase, mr.Params);
+                                            if (!mr.ReturnsVoid) s[sp++] = Slots.MakeObj(res);
+                                            ip++;
+                                            continue;
+                                        }
+                                    }
+                                    else if ((op == 182 || op == 185) && argBase > 0)
+                                    {
+                                        var srecv = s[argBase - 1];
+                                        var joFast = srecv.T == Slots.TObj ? srecv.O as JObject : null;
+                                        if (joFast != null)
+                                        {
+                                            int pcount = Volatile.Read(ref mr.PolyCount);
+                                            JMethod cachedFast = null;
+                                            for (int k = 0; k < pcount; k++)
+                                            {
+                                                if (ReferenceEquals(Volatile.Read(ref mr.PolyCls[k]), joFast.Cls))
+                                                {
+                                                    cachedFast = Volatile.Read(ref mr.PolyMethod[k]);
+                                                    break;
+                                                }
+                                            }
+                                            if (cachedFast != null)
+                                            {
+                                                sp = argBase - 1;
+                                                object res = CallDirect(vm, cachedFast, joFast, s, argBase, mr.Params);
+                                                if (!mr.ReturnsVoid) s[sp++] = Slots.MakeObj(res);
+                                                ip++;
+                                                continue;
+                                            }
+                                        }
+                                    }
                                     object[] args = RentArgs(nArgs);
                                     try
                                     {
@@ -826,7 +871,6 @@ namespace MicroEmu.Interp
                         }
                         sp = 0;
                         s[sp++] = Slots.MakeObj(ex);
-                        if (sp > maxSp) maxSp = sp;
                         ip = dm.PcToInsn[h];
                     }
                 }
@@ -838,7 +882,7 @@ namespace MicroEmu.Interp
                     if (Vm.MonitorDepth > 0) Vm.MonitorDepth--;
                     Monitors.Exit(syncObj);
                 }
-                ReturnStack(s, maxSp);
+                ReturnStack(s, stackSize);
                 ReturnLocals(l);
             }
         }
@@ -1453,6 +1497,31 @@ namespace MicroEmu.Interp
         }
 
         private static bool IsCat2(object v) { return v is long || v is double; }
+        private static bool IsCat2Slot(Slot x)
+        {
+            return x.T == Slots.TLong || x.T == Slots.TDouble ||
+                   (x.T == Slots.TObj && (x.O is long || x.O is double));
+        }
+
+        // Zero-boxing direct Slot[] call path for cached interpreted methods:
+        // skips RentArgs, primitive boxing, NormalizeArgs, and MakeLocals unboxing.
+        private static object CallDirect(Vm vm, JMethod target, object recv, Slot[] s, int argBase, string[] paramDescs)
+        {
+            int nArgs = paramDescs.Length;
+            int minLocals = target.MaxLocals + 2;
+            Slot[] childLocals = RentLocals(minLocals);
+            int li = 0;
+            if (recv != null) childLocals[li++] = Slots.MakeObj(recv);
+            for (int i = 0; i < nArgs; i++)
+            {
+                Slot val = s[argBase + i];
+                string pd = paramDescs[i];
+                if (li < childLocals.Length) childLocals[li++] = val;
+                if (pd.Length == 1 && (pd[0] == 'J' || pd[0] == 'D'))
+                    li++;
+            }
+            return Run(vm, target, childLocals);
+        }
 
         private static short S16(byte[] c, int i) { return unchecked((short)U2(c, i)); }
         private static int U2(byte[] c, int i) { return ((c[i] & 0xff) << 8) | (c[i + 1] & 0xff); }
