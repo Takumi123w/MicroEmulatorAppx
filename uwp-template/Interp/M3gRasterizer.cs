@@ -71,6 +71,7 @@ namespace MicroEmu.Interp
         private static int _warnNanVert;
         private static int _warnBigArea;
         private static int _warnUvNoTex;
+        private static int _warnBadIdxCount;
 
         [ThreadStatic] private static Vert[] _clipIn;
         [ThreadStatic] private static Vert[] _clipOut;
@@ -881,7 +882,20 @@ namespace MicroEmu.Interp
                     int i1 = indices[offset + k + 1];
                     int i2 = indices[offset + k + 2];
                     if ((k & 1) != 0) { int tmp = i1; i1 = i2; i2 = tmp; }
-                    if (i0 < 0 || i0 >= vCount || i1 < 0 || i1 >= vCount || i2 < 0 || i2 >= vCount) { localBadIdx++; continue; }
+                    if (i0 < 0 || i0 >= vCount || i1 < 0 || i1 >= vCount || i2 < 0 || i2 >= vCount)
+                    {
+                        localBadIdx++;
+                        if (localBadIdx == 1 && Interlocked.Increment(ref _warnBadIdxCount) <= 8)
+                        {
+                            float[] bm = model.M;
+                            Vm.Log("[M3G] badIdx: vCount=" + vCount + " strips=" + strips.Length + " slen=" + slen +
+                                   " idxLen=" + indices.Length + " k=" + k + " tri=(" + i0 + "," + i1 + "," + i2 + ")" +
+                                   " tex=" + (tex != null && tex.Image != null ? (tex.Image.Width + "x" + tex.Image.Height) : "null") +
+                                   " mdlPos=(" + bm[3].ToString("0.#") + "," + bm[7].ToString("0.#") + "," + bm[11].ToString("0.#") + ")" +
+                                   " posScale=" + vb.PosScale.ToString("0.###"));
+                        }
+                        continue;
+                    }
                     if (i0 == i1 || i1 == i2 || i0 == i2) { localDegen++; continue; }
                     st.Tris++;
                     ClipAndDrawTriangle(g3d, g, vx, vy, vw, vh, app, verts[i0], verts[i1], verts[i2], ref st);
