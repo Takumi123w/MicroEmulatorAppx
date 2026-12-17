@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Threading.Tasks;
 using Windows.Foundation;
+using Windows.Graphics.Imaging;
 using Windows.Media.Capture;
 using Windows.Media.MediaProperties;
 using Windows.Storage.Streams;
@@ -21,6 +22,10 @@ namespace LumiaApp
     internal sealed class UwpCameraSink : ICameraSink
     {
         private static readonly TimeSpan WaitLimit = TimeSpan.FromSeconds(15);
+
+        // The sensor is mounted sideways, so frames and stills come out rotated 90 degrees counter-clockwise.
+        // Turn the preview clockwise by this many degrees, and rotate stills clockwise (see RotateJpegClockwiseAsync).
+        private const double PreviewRotationDegrees = 90;
 
         private readonly CoreDispatcher _dispatcher;
         private readonly Grid _overlay;
@@ -93,12 +98,8 @@ namespace LumiaApp
             {
                 Wait(mc.CapturePhotoToStreamAsync(ImageEncodingProperties.CreateJpeg(), stream).AsTask(), "capture");
                 stream.Seek(0);
-                using (var net = stream.AsStreamForRead())
-                using (var ms = new MemoryStream())
-                {
-                    net.CopyTo(ms);
-                    return ms.ToArray();
-                }
+                // Task.Run keeps the awaits off the UI thread, which is where the MIDlet is running.
+                return WaitResult(Task.Run(() => RotateJpegClockwiseAsync(stream)), "rotate photo");
             }
         }
 
@@ -168,9 +169,18 @@ namespace LumiaApp
                 }
 
                 Point origin = _screen.TransformToVisual(_overlay).TransformPoint(new Point(0, 0));
-                preview.Margin = new Thickness(origin.X + offX + cam.X * scale, origin.Y + offY + cam.Y * scale, 0, 0);
-                preview.Width = Math.Max(0, cam.Width * scale);
-                preview.Height = Math.Max(0, cam.Height * scale);
+
+                // Lay the preview out with width and height swapped, centred on the camera box, then rotate
+                // it about its centre so it fills the box.
+                double boxW = Math.Max(0, cam.Width * scale);
+                double boxH = Math.Max(0, cam.Height * scale);
+                double centreX = origin.X + offX + (cam.X * scale) + boxW / 2;
+                double centreY = origin.Y + offY + (cam.Y * scale) + boxH / 2;
+                preview.Width = boxH;
+                preview.Height = boxW;
+                preview.Margin = new Thickness(centreX - boxH / 2, centreY - boxW / 2, 0, 0);
+                preview.RenderTransformOrigin = new Point(0.5, 0.5);
+                preview.RenderTransform = new RotateTransform { Angle = PreviewRotationDegrees };
                 preview.Visibility = cam.Visible ? Visibility.Visible : Visibility.Collapsed;
             }), "camera layout");
         }
@@ -197,6 +207,49 @@ namespace LumiaApp
                 }
             });
             return tcs.Task;
+        }
+
+        // Like Wait, but returns the operation's result.
+        private static T WaitResult<T>(Task<T> task, string what)
+        {
+            Wait(task, what);
+            return task.Result;
+        }
+
+        // Rotates a JPEG 90 degrees clockwise and returns the new JPEG bytes.
+        private static async Task<byte[]> RotateJpegClockwiseAsync(IRandomAccessStream source)
+        {
+            BitmapDecoder decoder = await BitmapDecoder.CreateAsync(source).AsTask().ConfigureAwait(false);
+            var transform = new BitmapTransform { Rotation = BitmapRotation.Clockwise90Degrees };
+            PixelDataProvider pixels = await decoder.GetPixelDataAsync(
+                BitmapPixelFormat.Bgra8,
+                BitmapAlphaMode.Premultiplied,
+                transform,
+                ExifOrientationMode.IgnoreExifOrientation,
+                ColorManagementMode.DoNotColorManage).AsTask().ConfigureAwait(false);
+
+            using (var output = new InMemoryRandomAccessStream())
+            {
+                BitmapEncoder encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.JpegEncoderId, output).AsTask().ConfigureAwait(false);
+                // Turned 90 degrees, so the width and height swap.
+                encoder.SetPixelData(
+                    BitmapPixelFormat.Bgra8,
+                    BitmapAlphaMode.Premultiplied,
+                    decoder.PixelHeight,
+                    decoder.PixelWidth,
+                    decoder.DpiX,
+                    decoder.DpiY,
+                    pixels.DetachPixelData());
+                await encoder.FlushAsync().AsTask().ConfigureAwait(false);
+
+                output.Seek(0);
+                using (var net = output.AsStreamForRead())
+                using (var ms = new MemoryStream())
+                {
+                    await net.CopyToAsync(ms).ConfigureAwait(false);
+                    return ms.ToArray();
+                }
+            }
         }
 
         // Blocks the interpreter thread until a WinRT operation finishes, and turns failures into CameraException.
