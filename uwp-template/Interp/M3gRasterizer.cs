@@ -19,6 +19,18 @@ namespace MicroEmu.Interp
         private static int _dbgTexItems;
         private static int _dbgUntexItems;
         private static int _dbgSkipped;
+        private static int _dbgClears;
+        private static long _dbgPxTested;
+        private static long _dbgPxWritten;
+        private static long _dbgTriArea;
+        private static int _dbgLastVx;
+        private static int _dbgLastVy;
+        private static int _dbgLastVw;
+        private static int _dbgLastVh;
+        private static int _dbgMinX = int.MaxValue;
+        private static int _dbgMinY = int.MaxValue;
+        private static int _dbgMaxX = int.MinValue;
+        private static int _dbgMaxY = int.MinValue;
         private static long _dbgRenderTicks;
         private static long _dbgLastLogTicks;
 
@@ -28,10 +40,26 @@ namespace MicroEmu.Interp
         private static int _warnNoPos;
         private static int _warnNoIdx;
 
+        [ThreadStatic] private static Vert[] _clipIn;
+        [ThreadStatic] private static Vert[] _clipOut;
+
         private static void WarnOnce(ref int flag, string msg)
         {
             if (Interlocked.CompareExchange(ref flag, 1, 0) == 0)
                 Vm.Log("[M3G] warn: " + msg);
+        }
+
+        private static void UpdateBounds(int minX, int minY, int maxX, int maxY)
+        {
+            int cur;
+            while (minX < (cur = Volatile.Read(ref _dbgMinX)))
+                Interlocked.CompareExchange(ref _dbgMinX, minX, cur);
+            while (minY < (cur = Volatile.Read(ref _dbgMinY)))
+                Interlocked.CompareExchange(ref _dbgMinY, minY, cur);
+            while (maxX > (cur = Volatile.Read(ref _dbgMaxX)))
+                Interlocked.CompareExchange(ref _dbgMaxX, maxX, cur);
+            while (maxY > (cur = Volatile.Read(ref _dbgMaxY)))
+                Interlocked.CompareExchange(ref _dbgMaxY, maxY, cur);
         }
 
         private static void Log3DStats(M3gGraphics3D g3d)
@@ -52,26 +80,58 @@ namespace MicroEmu.Interp
             int tex = Interlocked.Exchange(ref _dbgTexItems, 0);
             int untex = Interlocked.Exchange(ref _dbgUntexItems, 0);
             int skipped = Interlocked.Exchange(ref _dbgSkipped, 0);
+            int clears = Interlocked.Exchange(ref _dbgClears, 0);
+            long pxTested = Interlocked.Exchange(ref _dbgPxTested, 0);
+            long pxWritten = Interlocked.Exchange(ref _dbgPxWritten, 0);
+            long triArea = Interlocked.Exchange(ref _dbgTriArea, 0);
+            int minX = Interlocked.Exchange(ref _dbgMinX, int.MaxValue);
+            int minY = Interlocked.Exchange(ref _dbgMinY, int.MaxValue);
+            int maxX = Interlocked.Exchange(ref _dbgMaxX, int.MinValue);
+            int maxY = Interlocked.Exchange(ref _dbgMaxY, int.MinValue);
             long ticks = Interlocked.Exchange(ref _dbgRenderTicks, 0);
             int calls = worlds + nodes + meshes;
-            if (calls == 0 && skipped == 0) return;
-            int renderMs = calls > 0 ? (int)(ticks / TimeSpan.TicksPerMillisecond / calls) : 0;
+            if (calls == 0 && skipped == 0 && clears == 0) return;
+            int totalMs = (int)(ticks / TimeSpan.TicksPerMillisecond);
+            int avgMs = calls > 0 ? totalMs / calls : 0;
+            int vx = Volatile.Read(ref _dbgLastVx);
+            int vy = Volatile.Read(ref _dbgLastVy);
             int vw = g3d.HasViewport ? g3d.ViewportW : g3d.ZWidth;
             int vh = g3d.HasViewport ? g3d.ViewportH : g3d.ZHeight;
-            Vm.Log("[Gameplay 3D] worlds=" + worlds +
+            if (vw == 0 && vh == 0)
+            {
+                vw = Volatile.Read(ref _dbgLastVw);
+                vh = Volatile.Read(ref _dbgLastVh);
+            }
+            string areaStr = minX <= maxX && minY <= maxY
+                ? ("[" + minX + "," + minY + "-" + maxX + "," + maxY + "]")
+                : "none";
+            string rendering =
+                (clears > 0 ? "clear," : "") +
+                (worlds > 0 ? "world," : "") +
+                (nodes > 0 ? "node," : "") +
+                (meshes > 0 ? "mesh," : "") +
+                (sprites > 0 ? "sprite," : "");
+            if (rendering.Length > 0) rendering = rendering.Substring(0, rendering.Length - 1);
+            else rendering = "idle";
+            Vm.Log("[Gameplay 3D] rendering=" + rendering +
+                   " worlds=" + worlds +
                    " nodes=" + nodes +
                    " meshes=" + meshes +
                    " items=" + items +
                    " sprites=" + sprites +
+                   " clears=" + clears +
                    " tris=" + tris +
                    " drawn=" + drawn +
                    " culled=" + culled +
                    " tex=" + tex +
                    " untex=" + untex +
                    " skipped=" + skipped +
-                   " renderMs=" + renderMs +
+                   " px=" + pxWritten + "/" + pxTested +
+                   " triArea=" + triArea +
+                   " area=" + areaStr +
+                   " renderMs=" + totalMs + "/" + avgMs +
                    " lights=" + g3d.Lights.Count +
-                   " vp=" + vw + "x" + vh);
+                   " vp=" + vx + "," + vy + "," + vw + "x" + vh);
         }
         private struct Vert
         {
@@ -120,6 +180,11 @@ namespace MicroEmu.Interp
             int vx, vy, vw, vh;
             GetViewport(g3d, g, out vx, out vy, out vw, out vh);
             if (vw == 0 || vh == 0) return;
+            Interlocked.Increment(ref _dbgClears);
+            Volatile.Write(ref _dbgLastVx, vx);
+            Volatile.Write(ref _dbgLastVy, vy);
+            Volatile.Write(ref _dbgLastVw, vw);
+            Volatile.Write(ref _dbgLastVh, vh);
 
             EnsureZBuffer(g3d, g.BufferWidth, g.BufferHeight);
             if (bg == null || bg.DepthClearEnable)
@@ -597,6 +662,13 @@ namespace MicroEmu.Interp
                 Interlocked.Increment(ref _dbgUntexItems);
 
             int localTris = 0, localDrawn = 0, localCulled = 0;
+            long localPxTested = 0, localPxWritten = 0, localTriArea = 0;
+            int localMinX = int.MaxValue, localMinY = int.MaxValue;
+            int localMaxX = int.MinValue, localMaxY = int.MinValue;
+            Volatile.Write(ref _dbgLastVx, vx);
+            Volatile.Write(ref _dbgLastVy, vy);
+            Volatile.Write(ref _dbgLastVw, vw);
+            Volatile.Write(ref _dbgLastVh, vh);
             int offset = 0;
             for (int s = 0; s < strips.Length; s++)
             {
@@ -610,13 +682,20 @@ namespace MicroEmu.Interp
                     if (i0 < 0 || i0 >= vCount || i1 < 0 || i1 >= vCount || i2 < 0 || i2 >= vCount) continue;
                     if (i0 == i1 || i1 == i2 || i0 == i2) continue;
                     localTris++;
-                    ClipAndDrawTriangle(g3d, g, vx, vy, vw, vh, app, verts[i0], verts[i1], verts[i2], ref localDrawn, ref localCulled);
+                    ClipAndDrawTriangle(g3d, g, vx, vy, vw, vh, app, verts[i0], verts[i1], verts[i2],
+                        ref localDrawn, ref localCulled, ref localPxTested, ref localPxWritten, ref localTriArea,
+                        ref localMinX, ref localMinY, ref localMaxX, ref localMaxY);
                 }
                 offset += slen;
             }
             if (localTris > 0) Interlocked.Add(ref _dbgTris, localTris);
             if (localDrawn > 0) Interlocked.Add(ref _dbgDrawn, localDrawn);
             if (localCulled > 0) Interlocked.Add(ref _dbgCulled, localCulled);
+            if (localPxTested > 0) Interlocked.Add(ref _dbgPxTested, localPxTested);
+            if (localPxWritten > 0) Interlocked.Add(ref _dbgPxWritten, localPxWritten);
+            if (localTriArea > 0) Interlocked.Add(ref _dbgTriArea, localTriArea);
+            if (localMinX <= localMaxX && localMinY <= localMaxY)
+                UpdateBounds(localMinX, localMinY, localMaxX, localMaxY);
         }
 
         private static void ApplyLighting(M3gGraphics3D g3d, M3gMaterial mat, float[] viewM, float[] mv, M3gVertexArray normals, int vIdx,
@@ -748,40 +827,75 @@ namespace MicroEmu.Interp
             oB = Math.Min(1f, b);
         }
 
-        private static void ClipAndDrawTriangle(M3gGraphics3D g3d, Graphics g, int vx, int vy, int vw, int vh,
-            M3gAppearance app, Vert v0, Vert v1, Vert v2, ref int drawn, ref int culled)
-        {
-            // Clip against near plane: Cz + Cw >= 0 (and Cw > 1e-5f)
-            bool in0 = v0.Cz + v0.Cw >= 0f && v0.Cw > 1e-5f;
-            bool in1 = v1.Cz + v1.Cw >= 0f && v1.Cw > 1e-5f;
-            bool in2 = v2.Cz + v2.Cw >= 0f && v2.Cw > 1e-5f;
+        private const float ClipWEps = 1e-3f;
 
-            if (!in0 && !in1 && !in2) { culled++; return; }
-            if (in0 && in1 && in2)
+        private static int ClipPolyPlane(Vert[] src, int count, Vert[] dst, bool wPlane)
+        {
+            if (count == 0) return 0;
+            int outCount = 0;
+            for (int i = 0; i < count; i++)
             {
-                DrawScreenTriangle(g3d, g, vx, vy, vw, vh, app, v0, v1, v2, ref drawn, ref culled);
+                int j = i + 1;
+                if (j == count) j = 0;
+                Vert a = src[i];
+                Vert b = src[j];
+                float d0 = wPlane ? (a.Cw - ClipWEps) : (a.Cz + a.Cw);
+                float d1 = wPlane ? (b.Cw - ClipWEps) : (b.Cz + b.Cw);
+                bool in0 = d0 >= 0f;
+                bool in1 = d1 >= 0f;
+                if (in0) dst[outCount++] = a;
+                if (in0 != in1)
+                {
+                    float denom = d0 - d1;
+                    float t = Math.Abs(denom) > 1e-6f ? (d0 / denom) : 0.5f;
+                    if (t < 0f) t = 0f;
+                    else if (t > 1f) t = 1f;
+                    dst[outCount++] = LerpVert(a, b, t);
+                }
+            }
+            return outCount;
+        }
+
+        private static void ClipAndDrawTriangle(M3gGraphics3D g3d, Graphics g, int vx, int vy, int vw, int vh,
+            M3gAppearance app, Vert v0, Vert v1, Vert v2,
+            ref int drawn, ref int culled, ref long pxTested, ref long pxWritten, ref long triArea,
+            ref int bMinX, ref int bMinY, ref int bMaxX, ref int bMaxY)
+        {
+            bool w0 = v0.Cw >= ClipWEps, w1 = v1.Cw >= ClipWEps, w2 = v2.Cw >= ClipWEps;
+            bool n0 = v0.Cz + v0.Cw >= 0f, n1 = v1.Cz + v1.Cw >= 0f, n2 = v2.Cz + v2.Cw >= 0f;
+
+            // Fast trivial reject: all behind w plane or all outside near plane
+            if ((!w0 && !w1 && !w2) || (!n0 && !n1 && !n2)) { culled++; return; }
+
+            // Fast trivial accept: all inside both planes
+            if (w0 && w1 && w2 && n0 && n1 && n2)
+            {
+                DrawScreenTriangle(g3d, g, vx, vy, vw, vh, app, v0, v1, v2,
+                    ref drawn, ref culled, ref pxTested, ref pxWritten, ref triArea,
+                    ref bMinX, ref bMinY, ref bMaxX, ref bMaxY);
                 return;
             }
 
-            // Sutherland-Hodgman 1-plane clip
-            var poly = new Vert[4];
-            int count = 0;
-            Vert[] src = new[] { v0, v1, v2 };
-            bool[] ins = new[] { in0, in1, in2 };
-            for (int i = 0; i < 3; i++)
+            // Two-stage exact Sutherland-Hodgman clip: first Cw >= ClipWEps, then Cz + Cw >= 0
+            Vert[] bufA = _clipIn ?? (_clipIn = new Vert[8]);
+            Vert[] bufB = _clipOut ?? (_clipOut = new Vert[8]);
+            bufA[0] = v0; bufA[1] = v1; bufA[2] = v2;
+            int count = 3;
+            if (!w0 || !w1 || !w2)
             {
-                int j = (i + 1) % 3;
-                if (ins[i]) poly[count++] = src[i];
-                if (ins[i] != ins[j])
-                {
-                    float d0 = src[i].Cz + src[i].Cw;
-                    float d1 = src[j].Cz + src[j].Cw;
-                    float t = d0 / (d0 - d1);
-                    poly[count++] = LerpVert(src[i], src[j], t);
-                }
+                count = ClipPolyPlane(bufA, count, bufB, true);
+                if (count < 3) { culled++; return; }
+                var tmp = bufA; bufA = bufB; bufB = tmp;
             }
-            if (count >= 3) DrawScreenTriangle(g3d, g, vx, vy, vw, vh, app, poly[0], poly[1], poly[2], ref drawn, ref culled);
-            if (count == 4) DrawScreenTriangle(g3d, g, vx, vy, vw, vh, app, poly[0], poly[2], poly[3], ref drawn, ref culled);
+            count = ClipPolyPlane(bufA, count, bufB, false);
+            if (count < 3) { culled++; return; }
+
+            for (int i = 1; i + 1 < count; i++)
+            {
+                DrawScreenTriangle(g3d, g, vx, vy, vw, vh, app, bufB[0], bufB[i], bufB[i + 1],
+                    ref drawn, ref culled, ref pxTested, ref pxWritten, ref triArea,
+                    ref bMinX, ref bMinY, ref bMaxX, ref bMaxY);
+            }
         }
 
         private static Vert LerpVert(Vert a, Vert b, float t)
@@ -805,11 +919,13 @@ namespace MicroEmu.Interp
         }
 
         private static void DrawScreenTriangle(M3gGraphics3D g3d, Graphics g, int vx, int vy, int vw, int vh,
-            M3gAppearance app, Vert v0, Vert v1, Vert v2, ref int drawn, ref int culled)
+            M3gAppearance app, Vert v0, Vert v1, Vert v2,
+            ref int drawn, ref int culled, ref long pxTested, ref long pxWritten, ref long triArea,
+            ref int bMinX, ref int bMinY, ref int bMaxX, ref int bMaxY)
         {
-            float iw0 = 1f / Math.Max(1e-5f, v0.Cw);
-            float iw1 = 1f / Math.Max(1e-5f, v1.Cw);
-            float iw2 = 1f / Math.Max(1e-5f, v2.Cw);
+            float iw0 = 1f / Math.Max(ClipWEps, v0.Cw);
+            float iw1 = 1f / Math.Max(ClipWEps, v1.Cw);
+            float iw2 = 1f / Math.Max(ClipWEps, v2.Cw);
 
             float sx0 = vx + (v0.Cx * iw0 * 0.5f + 0.5f) * vw;
             float sy0 = vy + (0.5f - v0.Cy * iw0 * 0.5f) * vh;
@@ -824,7 +940,7 @@ namespace MicroEmu.Interp
             float sz2 = v2.Cz * iw2 * 0.5f + 0.5f;
 
             float area = (sx1 - sx0) * (sy2 - sy0) - (sy1 - sy0) * (sx2 - sx0);
-            if (Math.Abs(area) < 1e-4f) { culled++; return; }
+            if (float.IsNaN(area) || float.IsInfinity(area) || Math.Abs(area) < 1e-4f) { culled++; return; }
 
             var pm = app.PolygonMode;
             int culling = pm != null ? pm.Culling : M3g.POLY_CULL_BACK;
@@ -840,6 +956,11 @@ namespace MicroEmu.Interp
             int maxY = Math.Min(Math.Min(g.BufferHeight - 1, vy + vh - 1), (int)Math.Ceiling(Math.Max(sy0, Math.Max(sy1, sy2))));
             if (minX > maxX || minY > maxY) { culled++; return; }
             drawn++;
+            triArea += (long)(Math.Abs(area) * 0.5f);
+            if (minX < bMinX) bMinX = minX;
+            if (minY < bMinY) bMinY = minY;
+            if (maxX > bMaxX) bMaxX = maxX;
+            if (maxY > bMaxY) bMaxY = maxY;
 
             var cm = app.CompositingMode;
             bool depthTest = cm == null || cm.DepthTest;
@@ -885,11 +1006,12 @@ namespace MicroEmu.Interp
                 float w0 = w0Row, w1 = w1Row;
                 for (int x = minX; x <= maxX; x++, w0 += dw0dx, w1 += dw1dx)
                 {
+                    pxTested++;
                     float w2 = 1f - w0 - w1;
                     if (w0 < -1e-4f || w1 < -1e-4f || w2 < -1e-4f) continue;
 
                     float z = w0 * sz0 + w1 * sz1 + w2 * sz2 + depthOffset;
-                    if (z < 0f || z > 1f) continue;
+                    if (z < -1e-4f || z > 1f + 1e-4f) continue;
                     int idx = row + x;
                     if (depthTest && z >= g3d.ZBuffer[idx]) continue;
 
@@ -949,6 +1071,7 @@ namespace MicroEmu.Interp
                     }
 
                     int sr = Clamp255(cr * 255f), sg = Clamp255(cg * 255f), sb = Clamp255(cb * 255f), sa = Clamp255(ca * 255f);
+                    pxWritten++;
                     if (blending == M3g.COMP_REPLACE || (blending == M3g.COMP_ALPHA && sa == 255))
                     {
                         g.BufferPixels[idx] = unchecked((int)0xFF000000) | (sr << 16) | (sg << 8) | sb;
