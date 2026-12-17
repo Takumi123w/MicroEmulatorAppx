@@ -106,6 +106,7 @@ namespace LumiaApp
             _mediaSink = new UwpMediaSink(Dispatcher, AudioHostGrid);
             MicroEmu.Media.Manager.Sink = _mediaSink;
             MicroEmu.Media.CameraBridge.Sink = new UwpCameraSink(Dispatcher, CameraHostGrid, ScreenImage);
+            MicroEmu.Media.MicBridge.Sink = new UwpMicSink();
             Vm.LogSink = msg => AppendLog(msg, false);
             AppendLog("No jar loaded.\n", false);
             // The CLDC runtime written in Java (java.util, java.io, StringBuffer) ships as an embedded jar.

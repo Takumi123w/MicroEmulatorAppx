@@ -691,6 +691,8 @@ namespace MicroEmu.Interp
             if (o is MicroEmu.Media.Player) return cn == "javax/microedition/media/Player" || cn == "javax/microedition/media/Controllable";
             if (o is MicroEmu.Media.IVolumeControl)
                 return cn == "javax/microedition/media/control/VolumeControl" || cn == "javax/microedition/media/Control";
+            if (o is MicroEmu.Media.MicRecordControl)
+                return cn == "javax/microedition/media/control/RecordControl" || cn == "javax/microedition/media/Control";
             if (o is MicroEmu.Media.CameraVideoControl)
                 return cn == "javax/microedition/media/control/VideoControl" || cn == "javax/microedition/media/Control";
             if (o is MicroEmu.Media.IToneControl)

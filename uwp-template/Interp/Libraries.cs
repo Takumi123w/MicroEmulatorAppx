@@ -1324,6 +1324,8 @@ namespace MicroEmu.Interp
             if (player != null) return PlayerCall(player, name, desc, a, out result);
             var cam = recv as CameraVideoControl;
             if (cam != null) return CameraControlCall(cam, name, desc, a, out result);
+            var mic = recv as MicRecordControl;
+            if (mic != null) return MicControlCall(mic, name, desc, a, out result);
             var vc = recv as IVolumeControl;
             if (vc != null)
             {
@@ -1483,6 +1485,42 @@ namespace MicroEmu.Interp
                 case "isEmpty()Z": result = Bool(h.Entries.Count == 0); return true;
                 case "clear()V": h.Entries.Clear(); return true;
                 default: return false;
+            }
+        }
+
+        // javax.microedition.media.control.RecordControl (JSR-135 microphone). commit() writes the recording
+        // to the app's OutputStream, as the MIDP spec describes.
+        private static bool MicControlCall(MicRecordControl mic, string name, string desc, object[] a, out object result)
+        {
+            result = null;
+            switch (name + desc)
+            {
+                case "setRecordStream(Ljava/io/OutputStream;)V":
+                    mic.SetRecordStream(a[0]); return true;
+                case "setRecordSizeLimit(I)V":
+                    return true;   // size limits are not enforced
+                case "setRecordLocation(Ljava/lang/String;)V":
+                    return true;
+                case "startRecord()V":
+                    mic.StartRecord(); return true;
+                case "stopRecord()V":
+                    mic.StopRecord(); return true;
+                case "commit()V":
+                    {
+                        if (mic.Stream == null) throw new InvalidOperationException("record stream is not set");
+                        byte[] data = mic.TakePending();
+                        var vm = Vm.Current;
+                        if (data != null && data.Length > 0)
+                            vm.InvokeVirtualInternal(182, mic.Stream, "java/io/OutputStream", "write", "([BII)V", new object[] { data, 0, data.Length });
+                        vm.InvokeVirtualInternal(182, mic.Stream, "java/io/OutputStream", "flush", "()V", new object[0]);
+                        return true;
+                    }
+                case "reset()V":
+                    mic.Reset(); return true;
+                case "getRecordedSize()I":
+                    result = mic.RecordedSize; return true;
+                default:
+                    return false;
             }
         }
 
