@@ -53,6 +53,7 @@ namespace LumiaApp
             public bool Cached;
             public Player Owner;
             public MidiStream Midi;
+            public NativeMidiPlayer NativeMidi;
         }
 
         private readonly CoreDispatcher _dispatcher;
@@ -71,6 +72,7 @@ namespace LumiaApp
         {
             _dispatcher = dispatcher;
             _hostPanel = hostPanel;
+            NativeMidiPlayer.EnsureInitialized();
         }
 
         public void PlayTone(int note, int durationMs, int volume)
@@ -161,9 +163,10 @@ namespace LumiaApp
             // instead of converting the whole file to a multi-megabyte WAV on the interpreter thread.
             bool isMidi = scanned == AudioKind.Midi || scanned == AudioKind.RawMidi;
             MidiStream midiStream = null;
-            if (isMidi && data != null &&
-                (cachedSlot == null || cachedSlot.Midi == null) &&
-                (existingSlot == null || existingSlot.Midi == null))
+            // Preferred: send the file's messages to the system synth (no audio rendered or converted).
+            // Fallback when that synth is unavailable: MidiStream renders PCM on demand.
+            List<NativeMidiPlayer.TimedMsg> nativeEvents = null;
+            if (isMidi && data != null)
             {
                 byte[] midiBytes = data;
                 if (scanned == AudioKind.RawMidi)
@@ -175,7 +178,12 @@ namespace LumiaApp
                     midiBytes = new byte[data.Length - scanOffset];
                     System.Buffer.BlockCopy(data, scanOffset, midiBytes, 0, midiBytes.Length); // qualified: Windows.Storage.Streams.Buffer clashes
                 }
-                if (midiBytes != null) midiStream = new MidiStream(midiBytes, 90);
+                if (midiBytes != null && NativeMidiPlayer.IsAvailable)
+                    nativeEvents = NativeMidiPlayer.Parse(midiBytes);
+                if (nativeEvents == null && midiBytes != null &&
+                    (cachedSlot == null || cachedSlot.Midi == null) &&
+                    (existingSlot == null || existingSlot.Midi == null))
+                    midiStream = new MidiStream(midiBytes, 90);
             }
 
             if (existingSlot != null && existingSlot.PreparedBytes != null && ReferenceEquals(data, existingSlot.SourceBytes))
@@ -273,11 +281,28 @@ namespace LumiaApp
                     }
                 }
 
+                if (slot.NativeMidi != null) { slot.NativeMidi.Dispose(); slot.NativeMidi = null; }
                 slot.Owner = player;
                 slot.Element.Volume = Math.Max(0.0, Math.Min(1.0, volume / 100.0));
                 slot.Element.IsMuted = muted;
                 slot.Element.IsLooping = (loopCount == -1);
                 slot.RemainingLoops = loopCount > 1 ? loopCount : 1;
+
+                if (nativeEvents != null)
+                {
+                    Player owner = player;
+                    slot.NativeMidi = new NativeMidiPlayer(nativeEvents, () => RunOnUi(() =>
+                    {
+                        if (owner != null) owner.RaiseEvent("endOfMedia");
+                    }));
+                    slot.NativeMidi.Start(loopCount, volume, muted);
+                    if (player != null)
+                    {
+                        _slots[player] = slot;
+                        _order.Add(player);
+                    }
+                    return;
+                }
 
                 if (slot.Midi != null)
                 {
@@ -320,10 +345,14 @@ namespace LumiaApp
             RunOnUi(() =>
             {
                 PlayerSlot slot;
-                if (_slots.TryGetValue(player, out slot) && slot.Element != null)
+                if (_slots.TryGetValue(player, out slot))
                 {
-                    slot.RemainingLoops = 1;
-                    slot.Element.Stop();
+                    if (slot.NativeMidi != null) slot.NativeMidi.Stop();
+                    if (slot.Element != null)
+                    {
+                        slot.RemainingLoops = 1;
+                        slot.Element.Stop();
+                    }
                 }
             });
         }
@@ -334,10 +363,14 @@ namespace LumiaApp
             RunOnUi(() =>
             {
                 PlayerSlot slot;
-                if (_slots.TryGetValue(player, out slot) && slot.Element != null)
+                if (_slots.TryGetValue(player, out slot))
                 {
-                    slot.Element.Volume = Math.Max(0.0, Math.Min(1.0, volume / 100.0));
-                    slot.Element.IsMuted = muted;
+                    if (slot.NativeMidi != null) slot.NativeMidi.SetVolume(volume, muted);
+                    if (slot.Element != null)
+                    {
+                        slot.Element.Volume = Math.Max(0.0, Math.Min(1.0, volume / 100.0));
+                        slot.Element.IsMuted = muted;
+                    }
                 }
             });
         }
@@ -375,6 +408,7 @@ namespace LumiaApp
                     }
                     DisposeStreamPair(ref slot.RandomStream, ref slot.BackingStream);
                     if (slot.Midi != null) { slot.Midi.Dispose(); slot.Midi = null; }
+                    if (slot.NativeMidi != null) { slot.NativeMidi.Dispose(); slot.NativeMidi = null; }
                 }
                 lock (_soundCache)
                 {
@@ -396,6 +430,7 @@ namespace LumiaApp
             // closing one Player must not destroy the reusable element.
             if (slot.Cached) return;
             if (slot.Midi != null) { slot.Midi.Dispose(); slot.Midi = null; }
+            if (slot.NativeMidi != null) { slot.NativeMidi.Dispose(); slot.NativeMidi = null; }
             if (slot.Element != null)
             {
                 slot.Element.Stop();

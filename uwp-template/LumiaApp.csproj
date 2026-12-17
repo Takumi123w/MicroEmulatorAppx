@@ -105,6 +105,7 @@
     <Compile Include="Media\MediaPlayer.cs" />
     <Compile Include="Media\MidiSynth.cs" />
     <Compile Include="Media\MidiStream.cs" />
+    <Compile Include="Media\NativeMidiPlayer.cs" />
     <Compile Include="Media\AudioConverter.cs" />
     <Compile Include="Media\AudioFormatScanner.cs" />
     <Compile Include="Media\AdtsMp4Muxer.cs" />
