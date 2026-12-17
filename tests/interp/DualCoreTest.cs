@@ -27,10 +27,15 @@ class DualCoreTestRunner
             Check("static synchronized method preserves exact count across 2 threads", statCount == 4000, "got " + statCount);
 
             // GIL mode (dual core off, per-app setting): the same counter must still be exact.
+            // Fresh class table: static fields persist in a loaded table, so reusing one would add to the counts.
             Vm.MultiCore = false;
-            var gilVm = new Vm(table);
-            int gilRes = Vm.AsInt(gilVm.InvokeStatic("DualCoreTest", "runSyncTest", "()I"));
-            Check("GIL mode: synchronized counters exact across 2 threads", gilRes / 10000 == 4000 && gilRes % 10000 == 4000, "got " + gilRes);
+            using (var fs2 = File.OpenRead(args[0]))
+            {
+                var gilTable = JarClassLoader.Load(fs2);
+                var gilVm = new Vm(gilTable);
+                int gilRes = Vm.AsInt(gilVm.InvokeStatic("DualCoreTest", "runSyncTest", "()I"));
+                Check("GIL mode: synchronized counters exact across 2 threads", gilRes / 10000 == 4000 && gilRes % 10000 == 4000, "got " + gilRes);
+            }
             Vm.MultiCore = true;
 
             int initRes = Vm.AsInt(vm.InvokeStatic("DualCoreTest", "runInitBarrierTest", "()I"));
