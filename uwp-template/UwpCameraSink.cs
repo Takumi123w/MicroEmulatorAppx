@@ -30,19 +30,28 @@ namespace LumiaApp
         private readonly CoreDispatcher _dispatcher;
         private readonly Grid _overlay;
         private readonly FrameworkElement _screen;
+        private readonly Action<bool> _onActiveChanged;
         private readonly object _gate = new object();
 
         private MediaCapture _capture;
         private CaptureElement _preview;
         private bool _previewing;
+        private bool _switching;
         private CameraVideoControl _activeCam;
         private bool _front;   // false = back camera (default), true = front camera
 
-        public UwpCameraSink(CoreDispatcher dispatcher, Grid overlay, FrameworkElement screen)
+        public UwpCameraSink(CoreDispatcher dispatcher, Grid overlay, FrameworkElement screen, Action<bool> onActiveChanged = null)
         {
             _dispatcher = dispatcher;
             _overlay = overlay;
             _screen = screen;
+            _onActiveChanged = onActiveChanged;
+        }
+
+        private void NotifyActive(bool active)
+        {
+            if (_onActiveChanged == null) return;
+            var _ = OnUi(() => _onActiveChanged(active));
         }
 
         // Switches between the back and front camera. If a preview is running, it restarts on the new camera.
@@ -54,27 +63,37 @@ namespace LumiaApp
             bool running;
             lock (_gate)
             {
-                _front = !_front;
                 front = _front;
                 cam = _activeCam;
                 running = _capture != null;
+                if (!running || _switching || cam == null) return front;
+                _front = !_front;
+                front = _front;
+                _switching = true;
             }
-            if (running && cam != null)
+            // Runs off the UI thread: Close and Open wait for WinRT operations.
+            Task.Run(() =>
             {
-                // Runs off the UI thread: Close and Open wait for WinRT operations.
-                Task.Run(() =>
+                try
                 {
-                    try
+                    Close(cam);
+                    Open(cam);
+                }
+                catch (CameraException ex)
+                {
+                    Vm.Log("[Camera] switch failed: " + ex.Message);
+                }
+                finally
+                {
+                    bool active;
+                    lock (_gate)
                     {
-                        Close(cam);
-                        Open(cam);
+                        _switching = false;
+                        active = _capture != null;
                     }
-                    catch (CameraException ex)
-                    {
-                        Vm.Log("[Camera] switch failed: " + ex.Message);
-                    }
-                });
-            }
+                    NotifyActive(active);
+                }
+            });
             return front;
         }
 
@@ -119,6 +138,7 @@ namespace LumiaApp
                 }
             }
             ApplyLayout(cam);
+            NotifyActive(true);
         }
 
         public void Apply(CameraVideoControl cam)
@@ -146,16 +166,23 @@ namespace LumiaApp
             MediaCapture mc;
             CaptureElement preview;
             bool wasPreviewing;
+            bool switching;
             lock (_gate)
             {
                 mc = _capture;
                 preview = _preview;
                 wasPreviewing = _previewing;
+                switching = _switching;
                 _capture = null;
                 _preview = null;
                 _previewing = false;
+                if (!switching) _activeCam = null;
             }
-            if (mc == null) return;
+            if (mc == null)
+            {
+                if (!switching) NotifyActive(false);
+                return;
+            }
 
             try
             {
@@ -181,6 +208,7 @@ namespace LumiaApp
             }
 
             mc.Dispose();
+            if (!switching) NotifyActive(false);
         }
 
         // Places the preview over the emulator screen. The game's coordinates are scaled by the

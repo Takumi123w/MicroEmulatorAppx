@@ -105,7 +105,11 @@ namespace LumiaApp
             Connector.UiThreadId = System.Environment.CurrentManagedThreadId;
             _mediaSink = new UwpMediaSink(Dispatcher, AudioHostGrid);
             MicroEmu.Media.Manager.Sink = _mediaSink;
-            MicroEmu.Media.CameraBridge.Sink = new UwpCameraSink(Dispatcher, CameraHostGrid, ScreenImage);
+            MicroEmu.Media.CameraBridge.Sink = new UwpCameraSink(Dispatcher, CameraHostGrid, ScreenImage, active =>
+            {
+                if (BtnSwitchCamera != null)
+                    BtnSwitchCamera.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+            });
             MicroEmu.Media.MicBridge.Sink = new UwpMicSink();
             Vm.LogSink = msg => AppendLog(msg, false);
             AppendLog("No jar loaded.\n", false);
