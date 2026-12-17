@@ -58,6 +58,10 @@ namespace MicroEmu.Interp
             public string ScopedKey;
             public string FallbackKey;
             public volatile bool DeclResolved;
+            public JClass StaticDecl;
+            public string StaticKey;
+            public bool StaticIsTyped;
+            public volatile bool StaticResolved;
         }
 
         private sealed class MemberRef
@@ -460,18 +464,63 @@ namespace MicroEmu.Interp
                                 case 177:
                                     return null;
 
-                                // fields (with pre-resolved ScopedKey/FallbackKey)
+                                // fields (with pre-resolved ScopedKey/FallbackKey and static inline cache)
                                 case 178:
                                 {
                                     var fr = (FieldRef)insn.Obj;
-                                    s[sp++] = Slots.MakeObj(vm.GetStatic(fr.Owner, fr.Name, fr.Desc));
+                                    if (!fr.StaticResolved)
+                                    {
+                                        JClass sdecl;
+                                        string skey;
+                                        bool sisTyped, sfullyInit;
+                                        if (vm.ResolveStaticField(fr.Owner, fr.Name, fr.Desc, out sdecl, out skey, out sisTyped, out sfullyInit) && sfullyInit)
+                                        {
+                                            fr.StaticDecl = sdecl;
+                                            fr.StaticKey = skey;
+                                            fr.StaticIsTyped = sisTyped;
+                                            fr.StaticResolved = true;
+                                        }
+                                    }
+                                    if (fr.StaticResolved)
+                                    {
+                                        object sv;
+                                        if (fr.StaticIsTyped) fr.StaticDecl.TypedStatics.TryGetValue(fr.StaticKey, out sv);
+                                        else fr.StaticDecl.Statics.TryGetValue(fr.StaticKey, out sv);
+                                        s[sp++] = Slots.MakeObj(sv);
+                                    }
+                                    else
+                                    {
+                                        s[sp++] = Slots.MakeObj(vm.GetStatic(fr.Owner, fr.Name, fr.Desc));
+                                    }
                                     ip++;
                                     continue;
                                 }
                                 case 179:
                                 {
                                     var fr = (FieldRef)insn.Obj;
-                                    vm.PutStatic(fr.Owner, fr.Name, fr.Desc, Slots.Obj(s[--sp]));
+                                    object sv = Slots.Obj(s[--sp]);
+                                    if (!fr.StaticResolved)
+                                    {
+                                        JClass sdecl;
+                                        string skey;
+                                        bool sisTyped, sfullyInit;
+                                        if (vm.ResolveStaticField(fr.Owner, fr.Name, fr.Desc, out sdecl, out skey, out sisTyped, out sfullyInit) && sfullyInit)
+                                        {
+                                            fr.StaticDecl = sdecl;
+                                            fr.StaticKey = skey;
+                                            fr.StaticIsTyped = sisTyped;
+                                            fr.StaticResolved = true;
+                                        }
+                                    }
+                                    if (fr.StaticResolved)
+                                    {
+                                        if (fr.StaticIsTyped) fr.StaticDecl.TypedStatics[fr.StaticKey] = sv;
+                                        fr.StaticDecl.Statics[fr.Name] = sv;
+                                    }
+                                    else
+                                    {
+                                        vm.PutStatic(fr.Owner, fr.Name, fr.Desc, sv);
+                                    }
                                     ip++;
                                     continue;
                                 }

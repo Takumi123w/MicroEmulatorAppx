@@ -85,36 +85,41 @@ namespace MicroEmu.Interp
         private int _dbgPaintFrames;
         private int _dbgSkippedFrames;
         private long _dbgLastLogTicks;
+        private long _dbgPaintTicksTotal;
 
-        private void Log2DStats(bool ok, bool skipped)
+        private void Log2DStats(bool ok, bool skipped, long elapsedTicks)
         {
-            if (ok) _dbgPaintFrames++;
+            if (ok) { _dbgPaintFrames++; _dbgPaintTicksTotal += elapsedTicks; }
             if (skipped) _dbgSkippedFrames++;
             long now = DateTime.UtcNow.Ticks;
             long prev = _dbgLastLogTicks;
             if (prev == 0) { _dbgLastLogTicks = now; return; }
             if (now - prev < TimeSpan.TicksPerSecond) return;
             _dbgLastLogTicks = now;
+            long avgMs = _dbgPaintFrames > 0 ? (_dbgPaintTicksTotal / _dbgPaintFrames) / TimeSpan.TicksPerMillisecond : 0;
             string cls = _self != null && _self.Cls != null ? _self.Cls.Name : "?";
             Vm.Log("[Gameplay 2D] screen=" + cls +
                    " mode=" + (ShowsFrontBuffer ? "GameCanvas" : "Canvas") +
                    " fps=" + _dbgPaintFrames +
                    " skipped=" + _dbgSkippedFrames +
+                   " paintMs=" + avgMs +
                    " size=" + Displayable.ScreenWidth + "x" + Displayable.ScreenHeight);
             _dbgPaintFrames = 0;
             _dbgSkippedFrames = 0;
+            _dbgPaintTicksTotal = 0;
         }
 
         protected internal override bool TryPaint(Graphics g)
         {
             bool prev = Vm.SuppressYield;
             Vm.SuppressYield = true;
+            long t0 = DateTime.UtcNow.Ticks;
             try
             {
                 object unused;
                 bool ok = _vm.TryInvokeVirtualInternal(12, 182, _self, "javax/microedition/lcdui/Canvas",
                     "paint", "(Ljavax/microedition/lcdui/Graphics;)V", new object[] { new JGraphics(g) }, out unused);
-                Log2DStats(ok, !ok);
+                Log2DStats(ok, !ok, DateTime.UtcNow.Ticks - t0);
                 return ok;
             }
             catch (JavaThrow jt)
@@ -130,7 +135,7 @@ namespace MicroEmu.Interp
                         _loggedTornPaint = true;
                         Vm.Log("[DualCore] Skipped torn paint frame due to concurrent Vector resize: " + jt.Message);
                     }
-                    Log2DStats(false, true);
+                    Log2DStats(false, true, DateTime.UtcNow.Ticks - t0);
                     return false;
                 }
                 throw;

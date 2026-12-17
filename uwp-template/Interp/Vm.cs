@@ -508,6 +508,34 @@ namespace MicroEmu.Interp
             return GetStatic(owner, name, null);
         }
 
+        internal bool ResolveStaticField(string owner, string name, string desc, out JClass decl, out string key, out bool isTyped, out bool fullyInit)
+        {
+            decl = null;
+            key = null;
+            isTyped = false;
+            fullyInit = false;
+            var c = Classes.Get(owner);
+            if (c == null) return false;
+            EnsureInit(c);
+            fullyInit = c.InitState == 2;
+            decl = StaticOwner(c, name, desc);
+            if (decl == null) return false;
+            if (desc != null)
+            {
+                string tk = FieldKey(name, desc);
+                object unused;
+                if (decl.TypedStatics.TryGetValue(tk, out unused))
+                {
+                    key = tk;
+                    isTyped = true;
+                    return true;
+                }
+            }
+            key = name;
+            isTyped = false;
+            return true;
+        }
+
         public object GetStatic(string owner, string name, string desc)
         {
             var c = Classes.Get(owner);
