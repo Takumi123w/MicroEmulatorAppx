@@ -282,6 +282,7 @@ namespace LumiaApp
             _bitmap = new WriteableBitmap(MicroEmu.Lcdui.Displayable.ScreenWidth, MicroEmu.Lcdui.Displayable.ScreenHeight);
             ScreenImage.Source = _bitmap;
             Javax.LcduiDisplay.FrameReady += CopyFrameToBitmap;
+            Javax.LcduiDisplay.RepaintRequested += OnRepaintRequested;
             Javax.LcduiDisplay.TextInputRequested += OnTextInputRequested;
             Javax.LcduiDisplay.TextInputDismissed += OnTextInputDismissed;
             Javax.LcduiDisplay.SetCurrent(new MicroEmu.Lcdui.DemoScreen());
@@ -335,6 +336,24 @@ namespace LumiaApp
                 _tickTimer.Stop();
                 AppendLog("\nThe MIDlet stopped: " + ex + "\n", true);
             }
+        }
+
+        // A game asked for a repaint: render on the UI thread now instead of waiting for the next
+        // 16 ms tick. Dispatch is asynchronous, so the requesting game thread is never blocked here.
+        private void OnRepaintRequested()
+        {
+            var ignored = Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.High, () =>
+            {
+                if (_midletStopped) return;
+                try
+                {
+                    RenderScreen();
+                }
+                catch (Exception ex)
+                {
+                    AppendLog("\nRender error: " + ex.Message + "\n", true);
+                }
+            });
         }
 
         // Paints the lcdui screen into the bitmap.
