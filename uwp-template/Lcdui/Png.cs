@@ -105,14 +105,49 @@ namespace MicroEmu.Lcdui
                 int stride = (width * channels * bitDepth + 7) / 8;
                 if (raw.Length < (stride + 1) * height) throw new InvalidDataException("short PNG image data");
                 byte[] rows = Unfilter(raw, 0, stride, height, bpp);
-                int rp = 0;
-                for (int y = 0; y < height; y++)
+                if (bitDepth == 8 && colorType == 6)
                 {
-                    for (int x = 0; x < width; x++)
+                    // 8-bit RGBA: the usual sprite sheet format. Inline the pixel
+                    // conversion instead of calling DecodePixel with ten arguments
+                    // for every pixel of a large sheet.
+                    int rp = 0;
+                    for (int y = 0; y < height; y++)
                     {
-                        pixels[y * width + x] = DecodePixel(rows, rp, x, bitDepth, colorType, channels, palette, paletteAlpha, transGray, transRgb);
+                        int sp2 = rp, dst = y * width;
+                        for (int x = 0; x < width; x++)
+                        {
+                            pixels[dst + x] = (rows[sp2 + 3] << 24) | (rows[sp2] << 16) | (rows[sp2 + 1] << 8) | rows[sp2 + 2];
+                            sp2 += 4;
+                        }
+                        rp += stride;
                     }
-                    rp += stride;
+                }
+                else if (bitDepth == 8 && colorType == 2 && transRgb == null)
+                {
+                    // 8-bit RGB with no transparent colour: fully opaque.
+                    int rp = 0;
+                    for (int y = 0; y < height; y++)
+                    {
+                        int sp2 = rp, dst = y * width;
+                        for (int x = 0; x < width; x++)
+                        {
+                            pixels[dst + x] = unchecked((int)0xFF000000) | (rows[sp2] << 16) | (rows[sp2 + 1] << 8) | rows[sp2 + 2];
+                            sp2 += 3;
+                        }
+                        rp += stride;
+                    }
+                }
+                else
+                {
+                    int rp = 0;
+                    for (int y = 0; y < height; y++)
+                    {
+                        for (int x = 0; x < width; x++)
+                        {
+                            pixels[y * width + x] = DecodePixel(rows, rp, x, bitDepth, colorType, channels, palette, paletteAlpha, transGray, transRgb);
+                        }
+                        rp += stride;
+                    }
                 }
             }
             else

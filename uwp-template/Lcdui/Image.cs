@@ -1,6 +1,7 @@
 // Port of javax.microedition.lcdui.Image: PNG decoding, immutable/mutable images and offscreen
 // graphics. Pixels are ARGB (0xAARRGGBB); the PNG decoder lives in Png.cs.
 using System;
+using System.Collections.Generic;
 
 namespace MicroEmu.Lcdui
 {
@@ -13,7 +14,26 @@ namespace MicroEmu.Lcdui
         private Graphics _graphics;
 
         // The host (MainPage) supplies resource bytes from the running jar.
-        public static Func<string, byte[]> ResourceLoader;
+        private static Func<string, byte[]> _resourceLoader;
+        public static Func<string, byte[]> ResourceLoader
+        {
+            get { return _resourceLoader; }
+            set
+            {
+                // A new jar means new resources: decoded images from the previous jar
+                // must not be reused.
+                if (!ReferenceEquals(_resourceLoader, value))
+                {
+                    lock (DecodedResources) DecodedResources.Clear();
+                    _resourceLoader = value;
+                }
+            }
+        }
+
+        // MIDP images loaded from a named resource are immutable, so the decoded
+        // pixels can be shared. Games often call Image.createImage("/x.png") from
+        // their paint loop; decoding the PNG every time was very slow on W10M.
+        private static readonly Dictionary<string, Image> DecodedResources = new Dictionary<string, Image>(StringComparer.Ordinal);
 
         private Image(int width, int height, int[] pixels, bool mutable)
         {
@@ -109,8 +129,16 @@ namespace MicroEmu.Lcdui
         public static Image CreateImage(string name)
         {
             if (name == null) throw new ArgumentNullException("name");
-            if (ResourceLoader == null) throw new InvalidOperationException("no jar resource loader is installed");
-            byte[] data = ResourceLoader(name);
+            var loader = ResourceLoader;
+            if (loader == null) throw new InvalidOperationException("no jar resource loader is installed");
+
+            // Named-resource images are immutable in MIDP, so decoded pixels can be
+            // shared. Games often call createImage("/x.png") inside their paint loop.
+            Image cached;
+            lock (DecodedResources)
+                if (DecodedResources.TryGetValue(name, out cached)) return cached;
+
+            byte[] data = loader(name);
             if (data == null)
             {
                 // MIDP: a missing resource is an IOException. Apps rely on it, e.g. they catch it
@@ -119,7 +147,14 @@ namespace MicroEmu.Lcdui
                 MicroEmu.Interp.Vm.Log("[Image] Missing jar resource: " + name);
                 throw new System.IO.IOException("resource not found: " + name);
             }
-            return CreateImage(data);
+            Image img = CreateImage(data);
+            lock (DecodedResources)
+            {
+                Image existing;
+                if (DecodedResources.TryGetValue(name, out existing)) return existing;
+                DecodedResources[name] = img;
+            }
+            return img;
         }
 
         public static Image CreateImage(int width, int height)

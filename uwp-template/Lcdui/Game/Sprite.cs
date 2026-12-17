@@ -349,6 +349,19 @@ namespace MicroEmu.Lcdui.Game
             if (!IsVisible()) return;
             int f = CurrentFrame();
             int w = GetWidth(), h = GetHeight();
+
+            // Cull sprites entirely outside the clip before touching the pixel blitter.
+            // Games keep many entities just off screen (spawns, dead enemies, scroll
+            // buffers); skipping them avoids per-call setup and bounds work each frame.
+            bool swapped = _transform == TRANS_MIRROR_ROT270 || _transform == TRANS_ROT90 ||
+                           _transform == TRANS_ROT270 || _transform == TRANS_MIRROR_ROT90;
+            int dw = swapped ? h : w;
+            int dh = swapped ? w : h;
+            int sx = GetX() + g.TranslateX;
+            int sy = GetY() + g.TranslateY;
+            if (sx + dw <= g.RawClipX || sx >= g.RawClipX + g.RawClipW ||
+                sy + dh <= g.RawClipY || sy >= g.RawClipY + g.RawClipH) return;
+
             int fx = w * (f % _cols), fy = h * (f / _cols);
             g.DrawRegion(_img, fx, fy, w, h, _transform, GetX(), GetY(), Graphics.TOP | Graphics.LEFT);
         }
