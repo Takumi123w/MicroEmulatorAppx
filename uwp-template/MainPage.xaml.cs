@@ -632,6 +632,14 @@ namespace LumiaApp
             }
         }
 
+        private void BtnSwitchCamera_Click(object sender, RoutedEventArgs e)
+        {
+            var sink = MicroEmu.Media.CameraBridge.Sink as UwpCameraSink;
+            if (sink == null) return;
+            bool front = sink.ToggleFacing();
+            if (BtnSwitchCamera != null) BtnSwitchCamera.Content = front ? "Cam: Front" : "Cam: Back";
+        }
+
         private void BtnBackToStart_Click(object sender, RoutedEventArgs e)
         {
             StopAndResetEmulator(true);

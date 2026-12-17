@@ -35,6 +35,8 @@ namespace LumiaApp
         private MediaCapture _capture;
         private CaptureElement _preview;
         private bool _previewing;
+        private CameraVideoControl _activeCam;
+        private bool _front;   // false = back camera (default), true = front camera
 
         public UwpCameraSink(CoreDispatcher dispatcher, Grid overlay, FrameworkElement screen)
         {
@@ -43,16 +45,51 @@ namespace LumiaApp
             _screen = screen;
         }
 
+        // Switches between the back and front camera. If a preview is running, it restarts on the new camera.
+        // Returns true when the front camera is now selected.
+        public bool ToggleFacing()
+        {
+            bool front;
+            CameraVideoControl cam;
+            bool running;
+            lock (_gate)
+            {
+                _front = !_front;
+                front = _front;
+                cam = _activeCam;
+                running = _capture != null;
+            }
+            if (running && cam != null)
+            {
+                // Runs off the UI thread: Close and Open wait for WinRT operations.
+                Task.Run(() =>
+                {
+                    try
+                    {
+                        Close(cam);
+                        Open(cam);
+                    }
+                    catch (CameraException ex)
+                    {
+                        Vm.Log("[Camera] switch failed: " + ex.Message);
+                    }
+                });
+            }
+            return front;
+        }
+
         public void Open(CameraVideoControl cam)
         {
             lock (_gate)
             {
+                _activeCam = cam;
                 if (_capture == null)
                 {
                     var mc = new MediaCapture();
                     var settings = new MediaCaptureInitializationSettings
                     {
-                        StreamingCaptureMode = StreamingCaptureMode.Video
+                        StreamingCaptureMode = StreamingCaptureMode.Video,
+                        VideoDeviceId = FindCameraId(_front)
                     };
                     Wait(mc.InitializeAsync(settings).AsTask(), "camera init");
                     _capture = mc;
@@ -250,6 +287,29 @@ namespace LumiaApp
                     return ms.ToArray();
                 }
             }
+        }
+
+        // Id of the front or back camera. Null means the default camera (used when the wanted one is not found).
+        private static string FindCameraId(bool front)
+        {
+            var want = front ? Windows.Devices.Enumeration.Panel.Front : Windows.Devices.Enumeration.Panel.Back;
+            try
+            {
+                var all = WaitResult(
+                    Windows.Devices.Enumeration.DeviceInformation.FindAllAsync(
+                        Windows.Devices.Enumeration.DeviceClass.VideoCapture).AsTask(),
+                    "camera list");
+                foreach (var d in all)
+                {
+                    if (d.EnclosureLocation != null && d.EnclosureLocation.Panel == want) return d.Id;
+                }
+                Vm.Log("[Camera] no " + (front ? "front" : "back") + " camera found; using the default camera");
+            }
+            catch (CameraException ex)
+            {
+                Vm.Log("[Camera] " + ex.Message);
+            }
+            return null;
         }
 
         // Blocks the interpreter thread until a WinRT operation finishes, and turns failures into CameraException.
