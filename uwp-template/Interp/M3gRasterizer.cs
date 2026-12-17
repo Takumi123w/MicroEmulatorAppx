@@ -1,12 +1,43 @@
 // Software 3D rasterizer for JSR-184 (Graphics3D).
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using MicroEmu.Lcdui;
 
 namespace MicroEmu.Interp
 {
     public static class M3gRasterizer
     {
+        private static int _dbgWorldCalls;
+        private static int _dbgNodeCalls;
+        private static int _dbgMeshCalls;
+        private static int _dbgDrawItems;
+        private static int _dbgSprites;
+        private static long _dbgLastLogTicks;
+
+        private static void Log3DStats(M3gGraphics3D g3d)
+        {
+            long now = DateTime.UtcNow.Ticks;
+            long prev = Interlocked.Read(ref _dbgLastLogTicks);
+            if (prev == 0) { Interlocked.CompareExchange(ref _dbgLastLogTicks, now, 0); return; }
+            if (now - prev < TimeSpan.TicksPerSecond) return;
+            if (Interlocked.CompareExchange(ref _dbgLastLogTicks, now, prev) != prev) return;
+            int worlds = Interlocked.Exchange(ref _dbgWorldCalls, 0);
+            int nodes = Interlocked.Exchange(ref _dbgNodeCalls, 0);
+            int meshes = Interlocked.Exchange(ref _dbgMeshCalls, 0);
+            int items = Interlocked.Exchange(ref _dbgDrawItems, 0);
+            int sprites = Interlocked.Exchange(ref _dbgSprites, 0);
+            if (worlds == 0 && nodes == 0 && meshes == 0) return;
+            int vw = g3d.HasViewport ? g3d.ViewportW : g3d.ZWidth;
+            int vh = g3d.HasViewport ? g3d.ViewportH : g3d.ZHeight;
+            Vm.Log("[Gameplay 3D] worlds=" + worlds +
+                   " nodes=" + nodes +
+                   " meshes=" + meshes +
+                   " items=" + items +
+                   " sprites=" + sprites +
+                   " lights=" + g3d.Lights.Count +
+                   " vp=" + vw + "x" + vh);
+        }
         private struct Vert
         {
             public float Cx, Cy, Cz, Cw; // clip-space
@@ -135,13 +166,18 @@ namespace MicroEmu.Interp
             var sprites = new List<KeyValuePair<M3gSprite3D, M3gTransform>>();
             for (int i = 0; i < world.Children.Count; i++)
                 CollectDrawItems(world.Children[i], identity, items, sprites, world.AlphaFactor, camScope);
+            Interlocked.Increment(ref _dbgWorldCalls);
+            Interlocked.Add(ref _dbgDrawItems, items.Count);
+            Interlocked.Add(ref _dbgSprites, sprites.Count);
             RenderCollected(g3d, items, sprites);
+            Log3DStats(g3d);
         }
 
         public static void RenderNode(M3gGraphics3D g3d, M3gNode node, M3gTransform transform)
         {
             if (node == null || !node.RenderingEnabled || g3d.BoundTarget == null || g3d.BoundTarget.G == null) return;
             if (g3d.ActiveCamera == null) return;
+            Interlocked.Increment(ref _dbgNodeCalls);
             int camScope = g3d.ActiveCamera.Scope;
             var rootT = transform != null ? new M3gTransform(transform) : new M3gTransform();
             var items = new List<DrawItem>();
@@ -273,6 +309,8 @@ namespace MicroEmu.Interp
 
         public static void RenderMesh(M3gGraphics3D g3d, M3gVertexBuffer vb, M3gIndexBuffer ib, M3gAppearance app, M3gTransform model, int scope)
         {
+            Interlocked.Increment(ref _dbgMeshCalls);
+            Log3DStats(g3d);
             if (g3d.BoundTarget == null || g3d.BoundTarget.G == null || g3d.ActiveCamera == null) return;
             if (vb == null || ib == null || app == null) return;
             if ((scope & g3d.ActiveCamera.Scope) == 0) return;

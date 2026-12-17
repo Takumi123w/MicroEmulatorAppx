@@ -57,12 +57,10 @@ namespace LumiaApp
             {
                 _synth = await MidiSynthesizer.CreateAsync();
                 _available = _synth != null;
-                Vm.Log("[Media] native MIDI synth " + (_available ? "ready" : "unavailable"));
             }
-            catch (Exception ex)
+            catch (Exception)
             {
                 _available = false;
-                Vm.Log("[Media] native MIDI synth unavailable: " + ex.Message);
             }
         }
 

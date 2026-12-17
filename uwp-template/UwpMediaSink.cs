@@ -85,8 +85,6 @@ namespace LumiaApp
                 if (_toneElement == null)
                 {
                     _toneElement = new MediaElement { AutoPlay = true };
-                    _toneElement.MediaFailed += (s, e) =>
-                        Vm.Log("[Media] Tone playback failed: " + e.ErrorMessage);
                     _hostPanel.Children.Add(_toneElement);
                 }
                 else
@@ -142,17 +140,6 @@ namespace LumiaApp
 
             // Games create a new Player for each effect; logging every one used to
             // flood the log (and the UI dispatcher) with hundreds of lines a second.
-            if (isSound)
-            {
-                bool firstTime;
-                lock (_loggedSounds) firstTime = _loggedSounds.Add(key);
-                if (firstTime)
-                {
-                    string hdr = BitConverter.ToString(data, 0, Math.Min(8, data.Length));
-                    Vm.Log("[Media] sound len=" + data.Length + " hdr=" + hdr);
-                }
-            }
-
             PlayerSlot existingSlot = null;
             if (player != null) _slots.TryGetValue(player, out existingSlot);
 
@@ -238,8 +225,6 @@ namespace LumiaApp
                     }
                     var el = new MediaElement { AutoPlay = true };
                     slot = new PlayerSlot { Element = el, Key = key, Cached = isSound, Midi = midiStream };
-                    el.MediaFailed += (s, e) =>
-                        Vm.Log("[Media] Playback failed: " + e.ErrorMessage);
                     el.MediaEnded += (s, e) =>
                     {
                         if (slot.RemainingLoops > 1)

@@ -82,6 +82,28 @@ namespace MicroEmu.Interp
         }
 
         private bool _loggedTornPaint;
+        private int _dbgPaintFrames;
+        private int _dbgSkippedFrames;
+        private long _dbgLastLogTicks;
+
+        private void Log2DStats(bool ok, bool skipped)
+        {
+            if (ok) _dbgPaintFrames++;
+            if (skipped) _dbgSkippedFrames++;
+            long now = DateTime.UtcNow.Ticks;
+            long prev = _dbgLastLogTicks;
+            if (prev == 0) { _dbgLastLogTicks = now; return; }
+            if (now - prev < TimeSpan.TicksPerSecond) return;
+            _dbgLastLogTicks = now;
+            string cls = _self != null && _self.Cls != null ? _self.Cls.Name : "?";
+            Vm.Log("[Gameplay 2D] screen=" + cls +
+                   " mode=" + (ShowsFrontBuffer ? "GameCanvas" : "Canvas") +
+                   " fps=" + _dbgPaintFrames +
+                   " skipped=" + _dbgSkippedFrames +
+                   " size=" + Displayable.ScreenWidth + "x" + Displayable.ScreenHeight);
+            _dbgPaintFrames = 0;
+            _dbgSkippedFrames = 0;
+        }
 
         protected internal override bool TryPaint(Graphics g)
         {
@@ -90,8 +112,10 @@ namespace MicroEmu.Interp
             try
             {
                 object unused;
-                return _vm.TryInvokeVirtualInternal(12, 182, _self, "javax/microedition/lcdui/Canvas",
+                bool ok = _vm.TryInvokeVirtualInternal(12, 182, _self, "javax/microedition/lcdui/Canvas",
                     "paint", "(Ljavax/microedition/lcdui/Graphics;)V", new object[] { new JGraphics(g) }, out unused);
+                Log2DStats(ok, !ok);
+                return ok;
             }
             catch (JavaThrow jt)
             {
@@ -106,6 +130,7 @@ namespace MicroEmu.Interp
                         _loggedTornPaint = true;
                         Vm.Log("[DualCore] Skipped torn paint frame due to concurrent Vector resize: " + jt.Message);
                     }
+                    Log2DStats(false, true);
                     return false;
                 }
                 throw;

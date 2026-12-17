@@ -351,7 +351,6 @@ namespace MicroEmu.Interp
                 case "java/lang/String":
                     return NewString(a, desc);
                 case "com/nokia/mid/sound/Sound":
-                    Vm.Log("[Media] NokiaSound(" + (a.Length >= 2 && a[0] is byte[] ? "bytes[" + ((byte[])a[0]).Length + "], type=" + a[1] : (a.Length >= 2 ? "freq=" + a[0] + ", dur=" + a[1] : "")) + ")");
                     if (a.Length >= 2 && a[0] is byte[]) return new NokiaSound((byte[])a[0], I(a[1]));
                     if (a.Length >= 2) return new NokiaSound(I(a[0]), J(a[1]));
                     return new NokiaSound(new byte[0], NokiaSound.FORMAT_TONE);
@@ -968,21 +967,12 @@ namespace MicroEmu.Interp
                     Manager.PlayTone(I(a[0]), I(a[1]), I(a[2]));
                     return true;
                 case "createPlayer(Ljava/lang/String;)Ljavax/microedition/media/Player;":
-                    Vm.Log("[Media] createPlayer(" + a[0] + ")");
                     result = Manager.CreatePlayer((string)a[0]);
                     return true;
                 case "createPlayer(Ljava/io/InputStream;Ljava/lang/String;)Ljavax/microedition/media/Player;":
                     if (a[0] == null) throw new NullReferenceException("createPlayer");
                     {
                         byte[] data = ReadPlayerInput(a[0]);
-                        int off;
-                        AudioKind kind = AudioFormatScanner.Scan(data, (string)a[1], out off);
-                        Vm.Log("[Media] createPlayer(stream=" +
-                               (a[0] is JObject ? "jobject" : (a[0] is System.IO.Stream ? "host" : "other")) +
-                               ", " + a[1] + ") scan=" + AudioFormatScanner.Name(kind) + "@" + off +
-                               " len=" + (data != null ? data.Length : 0) +
-                               " hdr=" + (data != null && data.Length > 0
-                                   ? BitConverter.ToString(data, 0, Math.Min(8, data.Length)) : "none"));
                         result = Manager.CreatePlayer(
                             new System.IO.MemoryStream(data ?? new byte[0], false), (string)a[1]);
                     }
@@ -1344,7 +1334,6 @@ namespace MicroEmu.Interp
                 if (name == "setSequence" && desc == "([B)V")
                 {
                     var seq = a[0] as byte[];
-                    Vm.Log("[Media] ToneControl.setSequence(len=" + (seq != null ? seq.Length : 0) + ")");
                     tc.SetSequence(seq);
                     return true;
                 }
@@ -1523,7 +1512,6 @@ namespace MicroEmu.Interp
                 case "getContentType()Ljava/lang/String;":
                     result = "audio/x-wav"; return true;
                 default:
-                    Vm.Log("[Media] RecordControl." + name + desc + " is not supported");
                     return false;
             }
         }
@@ -1562,7 +1550,6 @@ namespace MicroEmu.Interp
                 case "realize()V": p.Realize(); return true;
                 case "prefetch()V": p.Prefetch(); return true;
                 case "start()V":
-                    Vm.Log("[Media] Player.start ct=" + p.ContentType + " state=" + p.State);
                     p.Start();
                     return true;
                 case "stop()V": p.Stop(); return true;
