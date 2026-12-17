@@ -113,14 +113,11 @@ namespace MicroEmu.Lcdui
             byte[] data = ResourceLoader(name);
             if (data == null)
             {
-                // Real jars sometimes ship without an optional resource. Instead of killing the
-                // MIDlet, supply a blank screen-sized image so the app can keep running.
+                // MIDP: a missing resource is an IOException. Apps rely on it, e.g. they catch it
+                // and draw their own fallback. Returning a blank image hid that fallback.
                 System.Diagnostics.Debug.WriteLine("missing jar resource: " + name);
                 MicroEmu.Interp.Vm.Log("[Image] Missing jar resource: " + name);
-                Image blank = CreateImage(Displayable.ScreenWidth, Displayable.ScreenHeight);
-                int white = unchecked((int)0xFFFFFFFF);
-                for (int i = 0; i < blank.Pixels.Length; i++) blank.Pixels[i] = white;
-                return blank;
+                throw new System.IO.IOException("resource not found: " + name);
             }
             return CreateImage(data);
         }
