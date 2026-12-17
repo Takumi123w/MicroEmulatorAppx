@@ -29,6 +29,7 @@ namespace MicroEmu.Lcdui
         private bool _pointerInChrome;
 
         internal Display CurrentDisplay;
+        internal object JavaWrapper;
         protected bool FullScreenMode;
         private string _title;
 

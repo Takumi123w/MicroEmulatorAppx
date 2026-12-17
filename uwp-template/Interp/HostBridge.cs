@@ -172,6 +172,10 @@ namespace MicroEmu.Interp
             if (owner.StartsWith("javax/microedition/lcdui/", StringComparison.Ordinal))
             {
                 jo.Host = Javax.NewLcdui(vm, owner, desc, args);
+                var disp = jo.Host as MicroEmu.Lcdui.Displayable;
+                if (disp != null) disp.JavaWrapper = jo;
+                var item = jo.Host as MicroEmu.Lcdui.Item;
+                if (item != null) item.JavaWrapper = jo;
                 return;
             }
             // Interpreted subclasses of JSR-184 classes (e.g. a VertexArray subclass) need a native M3G peer

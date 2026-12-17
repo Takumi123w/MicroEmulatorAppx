@@ -51,6 +51,8 @@ namespace MicroEmu.Lcdui
             _label = label;
         }
 
+        internal object JavaWrapper;
+
         public string GetLabel() { return _label; }
 
         public void SetLabel(string label)

@@ -139,7 +139,7 @@ namespace MicroEmu.Interp
                     "javax/microedition/lcdui/CommandListener",
                     "commandAction",
                     "(Ljavax/microedition/lcdui/Command;Ljavax/microedition/lcdui/Displayable;)V",
-                    new object[] { _commandRef ?? command, _displayableRef ?? displayable });
+                    new object[] { _commandRef ?? command, _displayableRef ?? WrapDisplayable(displayable) });
             }
         }
 
@@ -979,11 +979,7 @@ namespace MicroEmu.Interp
                     return null;
                 }
                 case "getCurrent()Ljavax/microedition/lcdui/Displayable;":
-                {
-                    var cur = LcduiDisplay.Current;
-                    var ic = cur as InterpCanvas;
-                    return ic != null ? (object)ic.Self : cur;
-                }
+                    return WrapDisplayable(LcduiDisplay.Current);
                 case "setCurrentItem(Ljavax/microedition/lcdui/Item;)V":
                     LcduiDisplay.SetCurrentItem(ExtractItem(a[0]));
                     return null;
@@ -1008,6 +1004,19 @@ namespace MicroEmu.Interp
                 }
             }
             throw new MissingMethodException("Display." + name + desc + " is not supported yet");
+        }
+
+        private static object WrapDisplayable(Displayable d)
+        {
+            if (d == null) return null;
+            var ic = d as InterpCanvas;
+            if (ic != null) return ic.Self;
+            return d.JavaWrapper ?? d;
+        }
+
+        private static object WrapItem(Item it)
+        {
+            return it == null ? null : (it.JavaWrapper ?? it);
         }
 
         private static Displayable ExtractDisplayable(object raw)
@@ -1078,7 +1087,7 @@ namespace MicroEmu.Interp
             public void CommandAction(Command c, Item item)
             {
                 _vm.InvokeVirtualInternal(185, _listenerObj, "javax/microedition/lcdui/ItemCommandListener", "commandAction",
-                    "(Ljavax/microedition/lcdui/Command;Ljavax/microedition/lcdui/Item;)V", new object[] { c, item });
+                    "(Ljavax/microedition/lcdui/Command;Ljavax/microedition/lcdui/Item;)V", new object[] { c, WrapItem(item) });
             }
         }
 
@@ -1096,7 +1105,7 @@ namespace MicroEmu.Interp
             public void ItemStateChanged(Item item)
             {
                 _vm.InvokeVirtualInternal(185, _listenerObj, "javax/microedition/lcdui/ItemStateListener", "itemStateChanged",
-                    "(Ljavax/microedition/lcdui/Item;)V", new object[] { item });
+                    "(Ljavax/microedition/lcdui/Item;)V", new object[] { WrapItem(item) });
             }
         }
 
@@ -1340,8 +1349,7 @@ namespace MicroEmu.Interp
                         d.SetCommandListener(a[0] as ICommandListener);
                         return null;
                     }
-                    var ic = d as InterpCanvas;
-                    object dispRef = ic != null ? (object)ic.Self : d;
+                    object dispRef = WrapDisplayable(d);
                     d.SetCommandListener(new InterpretedCommandListener(vm, listenerObj, null, dispRef));
                     return null;
                 }
@@ -1375,7 +1383,7 @@ namespace MicroEmu.Interp
                 case "insert(ILjavax/microedition/lcdui/Item;)V": form.Insert((int)a[0], (Item)a[1]); return null;
                 case "delete(I)V": form.Delete((int)a[0]); return null;
                 case "deleteAll()V": form.DeleteAll(); return null;
-                case "get(I)Ljavax/microedition/lcdui/Item;": return form.Get((int)a[0]);
+                case "get(I)Ljavax/microedition/lcdui/Item;": return WrapItem(form.Get((int)a[0]));
                 case "set(ILjavax/microedition/lcdui/Item;)V": form.Set((int)a[0], (Item)a[1]); return null;
             }
             object baseResult = DisplayableCall(vm, form, name, desc, a);
