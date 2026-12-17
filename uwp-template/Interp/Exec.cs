@@ -62,6 +62,7 @@ namespace MicroEmu.Interp
             public JClass StaticDecl;
             public string StaticKey;
             public bool StaticIsTyped;
+            public int StaticSlotIndex = -1;
             public volatile bool StaticResolved;
         }
 
@@ -81,6 +82,7 @@ namespace MicroEmu.Interp
             public int PolyNext;
             public JMethod CachedSpecial;
             public volatile bool SpecialChecked;
+            public int GfxOp; // 0 = unresolved, -1 = not a fast Graphics op, >0 = HostOp
         }
 
         private sealed class ClassRef
@@ -476,7 +478,7 @@ namespace MicroEmu.Interp
                                 case 177:
                                     return null;
 
-                                // fields (with pre-resolved ScopedKey/FallbackKey and static inline cache)
+                                // fields (with flat indexed static slot fast path and instance field slot fast path)
                                 case 178:
                                 {
                                     var fr = (FieldRef)insn.Obj;
@@ -485,20 +487,30 @@ namespace MicroEmu.Interp
                                         JClass sdecl;
                                         string skey;
                                         bool sisTyped, sfullyInit;
-                                        if (vm.ResolveStaticField(fr.Owner, fr.Name, fr.Desc, out sdecl, out skey, out sisTyped, out sfullyInit) && sfullyInit)
+                                        int sslotIdx;
+                                        if (vm.ResolveStaticField(fr.Owner, fr.Name, fr.Desc, out sdecl, out skey, out sisTyped, out sslotIdx, out sfullyInit) && sfullyInit)
                                         {
                                             fr.StaticDecl = sdecl;
                                             fr.StaticKey = skey;
                                             fr.StaticIsTyped = sisTyped;
+                                            fr.StaticSlotIndex = sslotIdx;
                                             fr.StaticResolved = true;
                                         }
                                     }
                                     if (fr.StaticResolved)
                                     {
-                                        object sv;
-                                        if (fr.StaticIsTyped) fr.StaticDecl.TypedStatics.TryGetValue(fr.StaticKey, out sv);
-                                        else fr.StaticDecl.Statics.TryGetValue(fr.StaticKey, out sv);
-                                        s[sp++] = Slots.MakeObj(sv);
+                                        int sidx = fr.StaticSlotIndex;
+                                        if (sidx >= 0)
+                                        {
+                                            s[sp++] = Slots.MakeObj(Volatile.Read(ref fr.StaticDecl.StaticSlots[sidx]));
+                                        }
+                                        else
+                                        {
+                                            object sv;
+                                            if (fr.StaticIsTyped) fr.StaticDecl.TypedStatics.TryGetValue(fr.StaticKey, out sv);
+                                            else fr.StaticDecl.Statics.TryGetValue(fr.StaticKey, out sv);
+                                            s[sp++] = Slots.MakeObj(sv);
+                                        }
                                     }
                                     else
                                     {
@@ -516,18 +528,28 @@ namespace MicroEmu.Interp
                                         JClass sdecl;
                                         string skey;
                                         bool sisTyped, sfullyInit;
-                                        if (vm.ResolveStaticField(fr.Owner, fr.Name, fr.Desc, out sdecl, out skey, out sisTyped, out sfullyInit) && sfullyInit)
+                                        int sslotIdx;
+                                        if (vm.ResolveStaticField(fr.Owner, fr.Name, fr.Desc, out sdecl, out skey, out sisTyped, out sslotIdx, out sfullyInit) && sfullyInit)
                                         {
                                             fr.StaticDecl = sdecl;
                                             fr.StaticKey = skey;
                                             fr.StaticIsTyped = sisTyped;
+                                            fr.StaticSlotIndex = sslotIdx;
                                             fr.StaticResolved = true;
                                         }
                                     }
                                     if (fr.StaticResolved)
                                     {
-                                        if (fr.StaticIsTyped) fr.StaticDecl.TypedStatics[fr.StaticKey] = sv;
-                                        fr.StaticDecl.Statics[fr.Name] = sv;
+                                        int sidx = fr.StaticSlotIndex;
+                                        if (sidx >= 0)
+                                        {
+                                            Volatile.Write(ref fr.StaticDecl.StaticSlots[sidx], sv);
+                                        }
+                                        else
+                                        {
+                                            if (fr.StaticIsTyped) fr.StaticDecl.TypedStatics[fr.StaticKey] = sv;
+                                            fr.StaticDecl.Statics[fr.Name] = sv;
+                                        }
                                     }
                                     else
                                     {
@@ -620,6 +642,11 @@ namespace MicroEmu.Interp
                                     }
                                     else if ((op == 182 || op == 185) && argBase > 0)
                                     {
+                                        if (op == 182 && mr.GfxOp >= 0 && TryInvokeGraphicsFast(mr, s, ref sp, argBase))
+                                        {
+                                            ip++;
+                                            continue;
+                                        }
                                         var srecv = s[argBase - 1];
                                         var joFast = srecv.T == Slots.TObj ? srecv.O as JObject : null;
                                         if (joFast != null)
@@ -1540,6 +1567,82 @@ namespace MicroEmu.Interp
         {
             return x.T == Slots.TLong || x.T == Slots.TDouble ||
                    (x.T == Slots.TObj && (x.O is long || x.O is double));
+        }
+
+        // Direct zero-boxing fast-path for javax/microedition/lcdui/Graphics calls.
+        // Bypasses RentArgs, Slots.Obj boxing, NormalizeArgs, InvokeVirtualCore, and HostBridge.
+        private static bool TryInvokeGraphicsFast(MemberRef mr, Slot[] s, ref int sp, int argBase)
+        {
+            if (argBase <= 0) return false;
+            var jg = s[argBase - 1].T == Slots.TObj ? s[argBase - 1].O as JGraphics : null;
+            if (jg == null) return false;
+            var g = jg.G;
+            if (g == null) return false;
+            int gop = mr.GfxOp;
+            if (gop == 0)
+            {
+                gop = HostSig.Resolve(HostSig.Graphics, mr.Name, mr.Desc);
+                mr.GfxOp = gop > 0 ? gop : -1;
+            }
+            if (gop < 0) return false;
+            long gt0 = DateTime.UtcNow.Ticks;
+            switch (gop)
+            {
+                case (int)HostOp.G_SetColor_I:
+                    g.SetColor(Slots.Int(s[argBase])); sp = argBase - 1; break;
+                case (int)HostOp.G_SetColor_III:
+                    g.SetColor(Slots.Int(s[argBase]), Slots.Int(s[argBase + 1]), Slots.Int(s[argBase + 2])); sp = argBase - 1; break;
+                case (int)HostOp.G_GetColor:
+                    s[argBase - 1] = Slots.MakeInt(g.Color); sp = argBase; break;
+                case (int)HostOp.G_FillRect:
+                    g.FillRect(Slots.Int(s[argBase]), Slots.Int(s[argBase + 1]), Slots.Int(s[argBase + 2]), Slots.Int(s[argBase + 3])); sp = argBase - 1; break;
+                case (int)HostOp.G_DrawRect:
+                    g.DrawRect(Slots.Int(s[argBase]), Slots.Int(s[argBase + 1]), Slots.Int(s[argBase + 2]), Slots.Int(s[argBase + 3])); sp = argBase - 1; break;
+                case (int)HostOp.G_DrawLine:
+                    g.DrawLine(Slots.Int(s[argBase]), Slots.Int(s[argBase + 1]), Slots.Int(s[argBase + 2]), Slots.Int(s[argBase + 3])); sp = argBase - 1; break;
+                case (int)HostOp.G_FillTriangle:
+                    g.FillTriangle(Slots.Int(s[argBase]), Slots.Int(s[argBase + 1]), Slots.Int(s[argBase + 2]), Slots.Int(s[argBase + 3]), Slots.Int(s[argBase + 4]), Slots.Int(s[argBase + 5])); sp = argBase - 1; break;
+                case (int)HostOp.G_Translate:
+                    g.Translate(Slots.Int(s[argBase]), Slots.Int(s[argBase + 1])); sp = argBase - 1; break;
+                case (int)HostOp.G_GetTranslateX:
+                    s[argBase - 1] = Slots.MakeInt(g.TranslateX); sp = argBase; break;
+                case (int)HostOp.G_GetTranslateY:
+                    s[argBase - 1] = Slots.MakeInt(g.TranslateY); sp = argBase; break;
+                case (int)HostOp.G_SetClip:
+                    g.SetClip(Slots.Int(s[argBase]), Slots.Int(s[argBase + 1]), Slots.Int(s[argBase + 2]), Slots.Int(s[argBase + 3])); sp = argBase - 1; break;
+                case (int)HostOp.G_ClipRect:
+                    g.ClipRect(Slots.Int(s[argBase]), Slots.Int(s[argBase + 1]), Slots.Int(s[argBase + 2]), Slots.Int(s[argBase + 3])); sp = argBase - 1; break;
+                case (int)HostOp.G_GetClipX:
+                    s[argBase - 1] = Slots.MakeInt(g.ClipX); sp = argBase; break;
+                case (int)HostOp.G_GetClipY:
+                    s[argBase - 1] = Slots.MakeInt(g.ClipY); sp = argBase; break;
+                case (int)HostOp.G_GetClipWidth:
+                    s[argBase - 1] = Slots.MakeInt(g.ClipWidth); sp = argBase; break;
+                case (int)HostOp.G_GetClipHeight:
+                    s[argBase - 1] = Slots.MakeInt(g.ClipHeight); sp = argBase; break;
+                case (int)HostOp.G_DrawImage:
+                    g.DrawImage((MicroEmu.Lcdui.Image)Slots.Obj(s[argBase]), Slots.Int(s[argBase + 1]), Slots.Int(s[argBase + 2]), Slots.Int(s[argBase + 3])); sp = argBase - 1; break;
+                case (int)HostOp.G_DrawRegion:
+                    g.DrawRegion((MicroEmu.Lcdui.Image)Slots.Obj(s[argBase]), Slots.Int(s[argBase + 1]), Slots.Int(s[argBase + 2]), Slots.Int(s[argBase + 3]), Slots.Int(s[argBase + 4]), Slots.Int(s[argBase + 5]), Slots.Int(s[argBase + 6]), Slots.Int(s[argBase + 7]), Slots.Int(s[argBase + 8])); sp = argBase - 1; break;
+                case (int)HostOp.G_DrawRGB:
+                    g.DrawRGB((int[])Slots.Obj(s[argBase]), Slots.Int(s[argBase + 1]), Slots.Int(s[argBase + 2]), Slots.Int(s[argBase + 3]), Slots.Int(s[argBase + 4]), Slots.Int(s[argBase + 5]), Slots.Int(s[argBase + 6]), Slots.Int(s[argBase + 7]) != 0); sp = argBase - 1; break;
+                case (int)HostOp.G_DrawString:
+                    g.DrawString((string)Slots.Obj(s[argBase]), Slots.Int(s[argBase + 1]), Slots.Int(s[argBase + 2]), Slots.Int(s[argBase + 3])); sp = argBase - 1; break;
+                case (int)HostOp.G_DrawSubstring:
+                    g.DrawSubstring((string)Slots.Obj(s[argBase]), Slots.Int(s[argBase + 1]), Slots.Int(s[argBase + 2]), Slots.Int(s[argBase + 3]), Slots.Int(s[argBase + 4]), Slots.Int(s[argBase + 5])); sp = argBase - 1; break;
+                case (int)HostOp.G_DrawChar:
+                    g.DrawChar((char)Slots.Int(s[argBase]), Slots.Int(s[argBase + 1]), Slots.Int(s[argBase + 2]), Slots.Int(s[argBase + 3])); sp = argBase - 1; break;
+                case (int)HostOp.G_GetFont:
+                    s[argBase - 1] = Slots.MakeObj(g.GetFont()); sp = argBase; break;
+                case (int)HostOp.G_SetFont:
+                    g.SetFont((MicroEmu.Lcdui.Font)Slots.Obj(s[argBase])); sp = argBase - 1; break;
+                default:
+                    mr.GfxOp = -1;
+                    return false;
+            }
+            Javax._dbgGfxTicks += DateTime.UtcNow.Ticks - gt0;
+            Javax._dbgGfxCalls++;
+            return true;
         }
 
         // Zero-boxing direct Slot[] call path for cached interpreted methods:

@@ -19,6 +19,9 @@ namespace MicroEmu.Interp
         public readonly List<string[]> InstFields = new List<string[]>();   // {name, desc}
         public readonly ConcurrentDictionary<string, object> Statics = new ConcurrentDictionary<string, object>(StringComparer.Ordinal);
         public readonly ConcurrentDictionary<string, object> TypedStatics = new ConcurrentDictionary<string, object>(StringComparer.Ordinal);
+        // Flat indexed static field storage (populated during ClassParser.Parse).
+        internal readonly Dictionary<string, int> StaticSlotMap = new Dictionary<string, int>(StringComparer.Ordinal);
+        internal object[] StaticSlots;
         public readonly List<JMethod> Methods = new List<JMethod>();
         public int[][] BootstrapMethods;
         public bool IsInterface;
@@ -146,6 +149,7 @@ namespace MicroEmu.Interp
             for (int k = 0; k < ni; k++) c.Interfaces.Add(ClassName(cp, d.ReadU2()));
 
             int nf = d.ReadU2();
+            var staticSlotVals = new List<object>();
             for (int k = 0; k < nf; k++)
             {
                 int acc = d.ReadU2();
@@ -166,14 +170,18 @@ namespace MicroEmu.Interp
                 if ((acc & 0x0008) != 0)
                 {
                     object val = cv ?? DefaultValue(fdesc);
+                    string tkey = Vm.FieldKey(fname, fdesc);
                     c.Statics[fname] = val;
-                    c.TypedStatics[Vm.FieldKey(fname, fdesc)] = val;
+                    c.TypedStatics[tkey] = val;
+                    c.StaticSlotMap[tkey] = staticSlotVals.Count;
+                    staticSlotVals.Add(val);
                 }
                 else
                 {
                     c.InstFields.Add(new string[] { fname, fdesc });
                 }
             }
+            if (staticSlotVals.Count > 0) c.StaticSlots = staticSlotVals.ToArray();
 
             int nm = d.ReadU2();
             for (int k = 0; k < nm; k++)

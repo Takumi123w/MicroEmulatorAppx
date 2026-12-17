@@ -518,11 +518,12 @@ namespace MicroEmu.Interp
             return GetStatic(owner, name, null);
         }
 
-        internal bool ResolveStaticField(string owner, string name, string desc, out JClass decl, out string key, out bool isTyped, out bool fullyInit)
+        internal bool ResolveStaticField(string owner, string name, string desc, out JClass decl, out string key, out bool isTyped, out int slotIndex, out bool fullyInit)
         {
             decl = null;
             key = null;
             isTyped = false;
+            slotIndex = -1;
             fullyInit = false;
             var c = Classes.Get(owner);
             if (c == null) return false;
@@ -533,6 +534,14 @@ namespace MicroEmu.Interp
             if (desc != null)
             {
                 string tk = FieldKey(name, desc);
+                int idx;
+                if (decl.StaticSlots != null && decl.StaticSlotMap.TryGetValue(tk, out idx))
+                {
+                    key = tk;
+                    isTyped = true;
+                    slotIndex = idx;
+                    return true;
+                }
                 object unused;
                 if (decl.TypedStatics.TryGetValue(tk, out unused))
                 {
@@ -555,8 +564,19 @@ namespace MicroEmu.Interp
             if (decl == null) throw new MissingFieldException(owner + "." + name);
             if (desc != null)
             {
+                string tk = FieldKey(name, desc);
+                int idx;
+                if (decl.StaticSlots != null && decl.StaticSlotMap.TryGetValue(tk, out idx))
+                    return System.Threading.Volatile.Read(ref decl.StaticSlots[idx]);
                 object v;
-                if (decl.TypedStatics.TryGetValue(FieldKey(name, desc), out v)) return v;
+                if (decl.TypedStatics.TryGetValue(tk, out v)) return v;
+            }
+            if (decl.StaticSlots != null)
+            {
+                string sk = FindKey(decl.StaticSlotMap, name);
+                int idx;
+                if (sk != null && decl.StaticSlotMap.TryGetValue(sk, out idx))
+                    return System.Threading.Volatile.Read(ref decl.StaticSlots[idx]);
             }
             return decl.Statics[name];
         }
@@ -573,7 +593,14 @@ namespace MicroEmu.Interp
             EnsureInit(c);
             var decl = StaticOwner(c, name, desc);
             if (decl == null) throw new MissingFieldException(owner + "." + name);
-            if (desc != null) decl.TypedStatics[FieldKey(name, desc)] = v;
+            if (desc != null)
+            {
+                string tk = FieldKey(name, desc);
+                int idx;
+                if (decl.StaticSlots != null && decl.StaticSlotMap.TryGetValue(tk, out idx))
+                    System.Threading.Volatile.Write(ref decl.StaticSlots[idx], v);
+                decl.TypedStatics[tk] = v;
+            }
             decl.Statics[name] = v;
         }
 
