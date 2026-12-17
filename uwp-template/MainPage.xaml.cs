@@ -102,6 +102,7 @@ namespace LumiaApp
         public MainPage()
         {
             this.InitializeComponent();
+            Connector.UiThreadId = System.Environment.CurrentManagedThreadId;
             _mediaSink = new UwpMediaSink(Dispatcher, AudioHostGrid);
             MicroEmu.Media.Manager.Sink = _mediaSink;
             MicroEmu.Media.CameraBridge.Sink = new UwpCameraSink(Dispatcher, CameraHostGrid, ScreenImage);
@@ -152,7 +153,7 @@ namespace LumiaApp
                 return true;
             };
             Connector.FileRootDir = Path.Combine(ApplicationData.Current.LocalFolder.Path, "files");
-            Connector.EnsureDefaultRoot();
+            Connector.OffUi(() => Connector.EnsureDefaultRoot());
             RestoreStorageRootsAsync();
             LoadRecentJars();
             RefreshRecentJarsUi();

@@ -1003,7 +1003,17 @@ namespace MicroEmu.Interp
             }
         }
 
+        // Runs the file-system registry call off the UI thread (see Connector.OffUi).
         private static bool FileSystemRegistryCall(string name, string desc, object[] a, out object result)
+        {
+            object r = null;
+            bool ok = false;
+            Connector.OffUi(() => { ok = FileSystemRegistryCallCore(name, desc, a, out r); });
+            result = r;
+            return ok;
+        }
+
+        private static bool FileSystemRegistryCallCore(string name, string desc, object[] a, out object result)
         {
             result = null;
             switch (name + desc)
@@ -1556,7 +1566,18 @@ namespace MicroEmu.Interp
             }
         }
 
+        // File connections touch the file system, so they run off the UI thread (see Connector.OffUi).
         private static bool ConnectionCall(IConnection conn, string name, string desc, object[] a, out object result)
+        {
+            if (!(conn is JFileConnection)) return ConnectionCallCore(conn, name, desc, a, out result);
+            object r = null;
+            bool ok = false;
+            Connector.OffUi(() => { ok = ConnectionCallCore(conn, name, desc, a, out r); });
+            result = r;
+            return ok;
+        }
+
+        private static bool ConnectionCallCore(IConnection conn, string name, string desc, object[] a, out object result)
         {
             result = null;
             var fc = conn as JFileConnection;

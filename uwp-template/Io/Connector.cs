@@ -448,6 +448,21 @@ namespace MicroEmu.Io
         // Optional resolver for file:// or local storage paths.
         public static Func<string, int, IConnection> CustomOpener;
 
+        // Managed id of the UI thread. The MIDlet runs on it, but WinRT file APIs (System.IO on UWP)
+        // refuse synchronous calls there, so file work is moved to a background thread.
+        public static int UiThreadId = -1;
+
+        public static T OffUi<T>(Func<T> work)
+        {
+            if (UiThreadId < 0 || System.Environment.CurrentManagedThreadId != UiThreadId) return work();
+            return System.Threading.Tasks.Task.Run(work).GetAwaiter().GetResult();
+        }
+
+        public static void OffUi(Action work)
+        {
+            OffUi<bool>(() => { work(); return true; });
+        }
+
         // Root directory for JSR-75 file:// connections (wired to LocalFolder\files on UWP).
         public static string FileRootDir;
 
@@ -566,7 +581,7 @@ namespace MicroEmu.Io
 
             if (name.StartsWith("file://", StringComparison.OrdinalIgnoreCase))
             {
-                return new JFileConnection(name, mode);
+                return OffUi<IConnection>(() => new JFileConnection(name, mode));
             }
 
             if (name.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
