@@ -44,11 +44,16 @@ namespace MicroEmu.Interp
         }
     }
 
-    // java.lang.ThreadLocal: MicroEmulator keeps per-thread MIDlet contexts here. A single active
-    // MIDlet per session means one shared slot is enough for now.
+    // java.lang.ThreadLocal: real per-thread storage so dual-core threads never overwrite
+    // each other's values.
     public sealed class JThreadLocal
     {
-        public object Value;
+        private readonly System.Threading.ThreadLocal<object> _value = new System.Threading.ThreadLocal<object>();
+        public object Value
+        {
+            get { return _value.Value; }
+            set { _value.Value = value; }
+        }
     }
 
     public static class JavaCollections

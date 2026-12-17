@@ -39,26 +39,34 @@ namespace MicroEmu.Interp
 
         private static readonly Dictionary<string, int>[] Maps = new Dictionary<string, int>[3];
 
-        // One-entry memo per family. Constant-pool strings are interned per class,
-        // so a given call site keeps passing the very same string objects; this hits
-        // almost always and avoids even the dictionary lookup. A race between
-        // threads only causes an occasional extra resolution, never a wrong answer.
-        private static readonly string[] LastName = new string[3];
-        private static readonly string[] LastDesc = new string[3];
-        private static readonly int[] LastOp = new int[3];
+        // Per-thread one-entry memo per family. Constant-pool strings are interned per class,
+        // so a given call site keeps passing the very same string objects; [ThreadStatic]
+        // avoids both cross-core cache-line bouncing and torn (name, desc, op) reads.
+        [System.ThreadStatic] private static string[] _lastName;
+        [System.ThreadStatic] private static string[] _lastDesc;
+        [System.ThreadStatic] private static int[] _lastOp;
 
         public static int Resolve(int family, string name, string desc)
         {
             if (name == null || desc == null || family < 0 || family >= Maps.Length)
                 return (int)HostOp.Unknown;
-            if (ReferenceEquals(name, LastName[family]) && ReferenceEquals(desc, LastDesc[family]))
-                return LastOp[family];
+            var ln = _lastName;
+            var ld = _lastDesc;
+            var lo = _lastOp;
+            if (ln == null)
+            {
+                _lastName = ln = new string[3];
+                _lastDesc = ld = new string[3];
+                _lastOp = lo = new int[3];
+            }
+            if (ReferenceEquals(name, ln[family]) && ReferenceEquals(desc, ld[family]))
+                return lo[family];
             string key = name + "\0" + desc;
             int op;
             if (!Maps[family].TryGetValue(key, out op)) op = (int)HostOp.Unknown;
-            LastName[family] = name;
-            LastDesc[family] = desc;
-            LastOp[family] = op;
+            ln[family] = name;
+            ld[family] = desc;
+            lo[family] = op;
             return op;
         }
 

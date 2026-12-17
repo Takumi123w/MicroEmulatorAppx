@@ -61,6 +61,7 @@ jar(b + '/fixtures/interp/hello.jar', [b + '/classes/Hello.class', b + '/classes
 jar(b + '/fixtures/interp/prog.jar', glob.glob(b + '/classes/Prog*.class'))
 jar(b + '/fixtures/interp/library.jar', [b + '/classes/LibraryProg.class'])
 jar(b + '/fixtures/interp/unbox.jar', [b + '/classes/Unbox.class'])
+jar(b + '/fixtures/interp/dualcore.jar', glob.glob(b + '/classes/DualCoreTest*.class'))
 jar(b + '/fixtures/midlet/game/demo.jar', glob.glob(b + '/game/Demo*.class') + glob.glob(b + '/game/Scene*.class'),
     'Manifest-Version: 1.0\r\nMIDlet-Name: Demo\r\nMIDlet-1: Demo,,Demo\r\nMIDlet-Version: 1.0\r\n')
 jar(b + '/fixtures/midlet/game/game.jar', glob.glob(b + '/game/GameDemo*.class'))
@@ -86,6 +87,14 @@ if [ -f "$BUILD/java/fixtures/interp/hello.jar" ]; then
   run_test "$BUILD/java/fixtures/interp" 'interp/DiffTest.cs'
   run_test "$BUILD/java/fixtures/interp" 'interp/LibraryTest.cs'
   run_test "$BUILD/java/fixtures/interp" 'interp/UnboxTest.cs'
+  if compile_test 'interp/DualCoreTest.cs'; then
+    out=$(cd "$BUILD/java/fixtures/interp" && "$DOTNET_BIN" exec --runtimeconfig "$BUILD/test.runtimeconfig.json" "$BUILD/DualCoreTest.dll" dualcore.jar 2>&1)
+    echo "--- DualCoreTest ---"
+    echo "$out"
+    if echo "$out" | grep -q '^FAIL' || echo "$out" | grep -qi 'Unhandled exception'; then
+      echo "FAILED: DualCoreTest"; fail=$((fail+1))
+    fi
+  fi
   # Differential checks: the C# interpreter must print exactly what java prints.
   java -cp "$BUILD/java/classes" Prog > "$BUILD/expected.txt" 2>/dev/null
   (cd "$BUILD/java/fixtures/interp" && "$DOTNET_BIN" exec --runtimeconfig "$BUILD/test.runtimeconfig.json" "$BUILD/DiffTest.dll") > "$BUILD/actual.txt" 2>/dev/null
