@@ -107,8 +107,9 @@ namespace LumiaApp
             MicroEmu.Media.Manager.Sink = _mediaSink;
             MicroEmu.Media.CameraBridge.Sink = new UwpCameraSink(Dispatcher, CameraHostGrid, ScreenImage, active =>
             {
-                if (BtnSwitchCamera != null)
-                    BtnSwitchCamera.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+                if (BtnSwitchCamera == null) return;
+                BtnSwitchCamera.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+                if (!active) BtnSwitchCamera.Content = "Cam: Back";
             });
             MicroEmu.Media.MicBridge.Sink = new UwpMicSink();
             Vm.LogSink = msg => AppendLog(msg, false);

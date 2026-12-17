@@ -91,6 +91,7 @@ namespace LumiaApp
                     {
                         _switching = false;
                         active = _capture != null;
+                        if (!active) _front = false;
                     }
                     NotifyActive(active);
                 }
@@ -182,7 +183,11 @@ namespace LumiaApp
                 _capture = null;
                 _preview = null;
                 _previewing = false;
-                if (!switching) _activeCam = null;
+                if (!switching)
+                {
+                    _activeCam = null;
+                    _front = false;
+                }
             }
             if (mc == null)
             {
