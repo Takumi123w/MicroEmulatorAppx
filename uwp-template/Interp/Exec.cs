@@ -25,6 +25,15 @@ namespace MicroEmu.Interp
         private const int OP_LOAD_LOAD_IMUL = 269;
         private const int OP_LOAD_IFZ_BASE = 270;       // 270..275: eq, ne, lt, ge, gt, le
         private const int OP_LOAD_ICONST_IF_BASE = 280; // 280..285: eq, ne, lt, ge, gt, le
+        private const int OP_LOAD_ICONST_ISHL = 286;
+        private const int OP_LOAD_ICONST_ISHR = 287;
+        private const int OP_LOAD_ICONST_IUSHR = 288;
+        private const int OP_LOAD_ICONST_IAND = 289;
+        private const int OP_LOAD_LOAD_IALOAD = 290;
+        private const int OP_LOAD_LOAD_BALOAD = 291;
+        private const int OP_LOAD_LOAD_SALOAD = 292;
+        private const int OP_LOAD_LOAD_AALOAD = 293;
+        private const int OP_LOAD_LOAD_IF_BASE = 294;   // 294..299: eq, ne, lt, ge, gt, le
 
         private struct DecodedInsn
         {
@@ -292,6 +301,67 @@ namespace MicroEmu.Interp
                                 {
                                     int a = Slots.Int(l[insn.Arg1]);
                                     if (CmpI(op - OP_LOAD_ICONST_IF_BASE, a, insn.Arg2))
+                                    {
+                                        if (vm.Stopped) throw new VmStoppedException();
+                                        ip = insn.Target;
+                                    }
+                                    else ip++;
+                                    continue;
+                                }
+                                case OP_LOAD_ICONST_ISHL:
+                                    s[sp++] = Slots.MakeInt(Slots.Int(l[insn.Arg1]) << (insn.Arg2 & 31));
+                                    ip++;
+                                    continue;
+                                case OP_LOAD_ICONST_ISHR:
+                                    s[sp++] = Slots.MakeInt(Slots.Int(l[insn.Arg1]) >> (insn.Arg2 & 31));
+                                    ip++;
+                                    continue;
+                                case OP_LOAD_ICONST_IUSHR:
+                                    s[sp++] = Slots.MakeInt((int)((uint)Slots.Int(l[insn.Arg1]) >> (insn.Arg2 & 31)));
+                                    ip++;
+                                    continue;
+                                case OP_LOAD_ICONST_IAND:
+                                    s[sp++] = Slots.MakeInt(Slots.Int(l[insn.Arg1]) & insn.Arg2);
+                                    ip++;
+                                    continue;
+                                case OP_LOAD_LOAD_IALOAD:
+                                {
+                                    var arr = (int[])Slots.Obj(l[insn.Arg1]);
+                                    s[sp++] = Slots.MakeInt(arr[Slots.Int(l[insn.Arg2])]);
+                                    ip++;
+                                    continue;
+                                }
+                                case OP_LOAD_LOAD_BALOAD:
+                                {
+                                    var arr = (byte[])Slots.Obj(l[insn.Arg1]);
+                                    s[sp++] = Slots.MakeInt((int)(sbyte)arr[Slots.Int(l[insn.Arg2])]);
+                                    ip++;
+                                    continue;
+                                }
+                                case OP_LOAD_LOAD_SALOAD:
+                                {
+                                    var arr = (short[])Slots.Obj(l[insn.Arg1]);
+                                    s[sp++] = Slots.MakeInt((int)arr[Slots.Int(l[insn.Arg2])]);
+                                    ip++;
+                                    continue;
+                                }
+                                case OP_LOAD_LOAD_AALOAD:
+                                {
+                                    var arr = (object[])Slots.Obj(l[insn.Arg1]);
+                                    s[sp++] = Slots.MakeObj(arr[Slots.Int(l[insn.Arg2])]);
+                                    ip++;
+                                    continue;
+                                }
+                                case OP_LOAD_LOAD_IF_BASE:
+                                case OP_LOAD_LOAD_IF_BASE + 1:
+                                case OP_LOAD_LOAD_IF_BASE + 2:
+                                case OP_LOAD_LOAD_IF_BASE + 3:
+                                case OP_LOAD_LOAD_IF_BASE + 4:
+                                case OP_LOAD_LOAD_IF_BASE + 5:
+                                {
+                                    int a = Slots.Int(l[insn.Arg1]);
+                                    int b = Slots.Int(l[insn.Arg2]);
+                                    if (CmpI(op - OP_LOAD_LOAD_IF_BASE, a, b))
                                     {
                                         if (vm.Stopped) throw new VmStoppedException();
                                         ip = insn.Target;
@@ -1078,7 +1148,11 @@ namespace MicroEmu.Interp
                         int op3 = c[nextPc2] & 0xff;
                         int binOp = op3 == 96 ? OP_LOAD_ICONST_IADD :
                                     op3 == 100 ? OP_LOAD_ICONST_ISUB :
-                                    op3 == 104 ? OP_LOAD_ICONST_IMUL : 0;
+                                    op3 == 104 ? OP_LOAD_ICONST_IMUL :
+                                    op3 == 120 ? OP_LOAD_ICONST_ISHL :
+                                    op3 == 122 ? OP_LOAD_ICONST_ISHR :
+                                    op3 == 124 ? OP_LOAD_ICONST_IUSHR :
+                                    op3 == 126 ? OP_LOAD_ICONST_IAND : 0;
                         if (binOp != 0)
                         {
                             list.Add(new DecodedInsn { Op = binOp, BytePc = pc, Arg1 = loadIdx, Arg2 = c2 });
@@ -1105,11 +1179,28 @@ namespace MicroEmu.Interp
                         int op3 = c[nextPc2] & 0xff;
                         int binOp = op3 == 96 ? OP_LOAD_LOAD_IADD :
                                     op3 == 100 ? OP_LOAD_LOAD_ISUB :
-                                    op3 == 104 ? OP_LOAD_LOAD_IMUL : 0;
+                                    op3 == 104 ? OP_LOAD_LOAD_IMUL :
+                                    op3 == 46 ? OP_LOAD_LOAD_IALOAD :
+                                    op3 == 51 ? OP_LOAD_LOAD_BALOAD :
+                                    op3 == 53 ? OP_LOAD_LOAD_SALOAD :
+                                    op3 == 50 ? OP_LOAD_LOAD_AALOAD : 0;
                         if (binOp != 0)
                         {
                             list.Add(new DecodedInsn { Op = binOp, BytePc = pc, Arg1 = loadIdx, Arg2 = loadIdx2 });
                             pc = nextPc2 + 1;
+                            continue;
+                        }
+                        if (op3 >= 159 && op3 <= 164)
+                        {
+                            list.Add(new DecodedInsn
+                            {
+                                Op = OP_LOAD_LOAD_IF_BASE + (op3 - 159),
+                                BytePc = pc,
+                                Arg1 = loadIdx,
+                                Arg2 = loadIdx2,
+                                Target = nextPc2 + S16(c, nextPc2 + 1)
+                            });
+                            pc = nextPc2 + 3;
                             continue;
                         }
                     }
@@ -1208,7 +1299,8 @@ namespace MicroEmu.Interp
                 if ((op >= 153 && op <= 168) || op == 198 || op == 199 || op == 200 || op == 201
                     || op == OP_IINC_GOTO
                     || (op >= OP_LOAD_IFZ_BASE && op <= OP_LOAD_IFZ_BASE + 5)
-                    || (op >= OP_LOAD_ICONST_IF_BASE && op <= OP_LOAD_ICONST_IF_BASE + 5))
+                    || (op >= OP_LOAD_ICONST_IF_BASE && op <= OP_LOAD_ICONST_IF_BASE + 5)
+                    || (op >= OP_LOAD_LOAD_IF_BASE && op <= OP_LOAD_LOAD_IF_BASE + 5))
                 {
                     arr[i].Target = pcToInsn[arr[i].Target];
                 }
