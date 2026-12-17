@@ -566,6 +566,9 @@ namespace LumiaApp
             _midletStopped = true;
             if (_tickTimer != null && _tickTimer.IsEnabled) _tickTimer.Stop();
             if (_mediaSink != null) _mediaSink.StopAll();
+            // A running camera preview is not part of the media sink, so close it here too.
+            if (MicroEmu.Media.CameraVideoControl.HasOpenCamera)
+                Task.Run(() => MicroEmu.Media.CameraVideoControl.CloseOpenByHost());
             Vm.StopCurrent();
             Vm.Current = null;
             Vm.MonitorDepth = 0;
@@ -620,13 +623,6 @@ namespace LumiaApp
             {
                 JarSettingsOverlay.Visibility = Visibility.Collapsed;
                 e.Handled = true;
-                return;
-            }
-            // Back with the camera preview running closes the camera and stays in the game.
-            if (MicroEmu.Media.CameraVideoControl.HasOpenCamera)
-            {
-                e.Handled = true;
-                Task.Run(() => MicroEmu.Media.CameraVideoControl.CloseOpenByHost());
                 return;
             }
             if (EmulatorPanel != null && EmulatorPanel.Visibility == Visibility.Visible)
