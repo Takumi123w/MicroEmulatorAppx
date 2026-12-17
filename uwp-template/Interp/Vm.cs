@@ -648,11 +648,11 @@ namespace MicroEmu.Interp
         // Interpreted threads (Thread.start) and the UI thread share one VM. Only the holder of this lock
         // runs interpreted code. It is released by Thread.sleep and handed over now and then between calls,
         // so a game loop cannot starve the screen. A thread inside a synchronized block does not yield.
-        // Dual-core / multi-core execution toggle. When true (default), interpreted threads
-        // run in parallel across CPU cores using per-class init locks, ConcurrentDictionary
-        // class caches/statics, and real per-object Java monitors (Monitors.cs) instead of
-        // serializing all bytecode through the single-core GIL.
-        public static volatile bool MultiCore = true;
+        // Dual-core execution is always on. Interpreted threads run in parallel across CPU cores
+        // using per-class init locks, ConcurrentDictionary class caches/statics, and real per-object
+        // Java monitors (Monitors.cs). The single-core GIL path is no longer selectable (const, not
+        // a runtime toggle), so nothing can switch back to serializing bytecode.
+        public const bool MultiCore = true;
 
         private static readonly System.Threading.SemaphoreSlim Gil = new System.Threading.SemaphoreSlim(1, 1);
         private static int _gilWaiting;
