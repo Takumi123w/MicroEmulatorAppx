@@ -829,12 +829,6 @@ namespace LumiaApp
                     IconFile = IconFileName(stored),
                     Version = info != null ? (info.Version ?? "") : ""
                 });
-                while (_recentJars.Count > 20)
-                {
-                    var removed = _recentJars[_recentJars.Count - 1];
-                    _recentJars.RemoveAt(_recentJars.Count - 1);
-                    CleanupUnusedRecentFiles(dir, removed.StoredFile);
-                }
                 SaveRecentJars();
                 RefreshRecentJarsUi();
             }
