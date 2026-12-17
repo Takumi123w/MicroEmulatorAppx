@@ -1557,6 +1557,7 @@ namespace MicroEmu.Interp
 
     public sealed class M3gGraphics3D : JM3GObject
     {
+        public readonly object SyncRoot = new object();
         public JGraphics BoundTarget;
         public object RawTarget;
         public int ViewportX, ViewportY, ViewportW, ViewportH;
@@ -1931,100 +1932,103 @@ namespace MicroEmu.Interp
 
         private static object Graphics3DCall(M3gGraphics3D g3d, string name, string desc, object[] args)
         {
-            switch (name)
+            lock (g3d.SyncRoot)
             {
-                case "bindTarget":
-                    if (args != null && args.Length > 0)
+                switch (name)
+                {
+                    case "bindTarget":
+                        if (args != null && args.Length > 0)
+                        {
+                            g3d.RawTarget = args[0];
+                            g3d.BoundTarget = args[0] as JGraphics;
+                            if (System.Threading.Interlocked.CompareExchange(ref _loggedBindTarget, 1, 0) == 0)
+                                Vm.Log("[M3G] bindTarget: type=" + (args[0] != null ? args[0].GetType().Name : "null") + " ok=" + (g3d.BoundTarget != null));
+                        }
+                        return null;
+                    case "releaseTarget":
+                        g3d.BoundTarget = null;
+                        g3d.RawTarget = null;
+                        return null;
+                    case "getTarget": return g3d.RawTarget;
+                    case "setViewport":
+                        g3d.ViewportX = Vm.AsInt(args[0]);
+                        g3d.ViewportY = Vm.AsInt(args[1]);
+                        g3d.ViewportW = Vm.AsInt(args[2]);
+                        g3d.ViewportH = Vm.AsInt(args[3]);
+                        g3d.HasViewport = true;
+                        if (System.Threading.Interlocked.CompareExchange(ref _loggedSetViewport, 1, 0) == 0)
+                            Vm.Log("[M3G] setViewport: " + g3d.ViewportX + "," + g3d.ViewportY + "," + g3d.ViewportW + "x" + g3d.ViewportH);
+                        return null;
+                    case "getViewportX": return g3d.HasViewport ? g3d.ViewportX : 0;
+                    case "getViewportY": return g3d.HasViewport ? g3d.ViewportY : 0;
+                    case "getViewportWidth": return g3d.HasViewport ? g3d.ViewportW : Displayable.ScreenWidth;
+                    case "getViewportHeight": return g3d.HasViewport ? g3d.ViewportH : Displayable.ScreenHeight;
+                    case "setDepthRange":
+                        g3d.DepthNear = Vm.AsFloat(args[0]);
+                        g3d.DepthFar = Vm.AsFloat(args[1]);
+                        if (System.Threading.Interlocked.CompareExchange(ref _loggedDepthRange, 1, 0) == 0)
+                            Vm.Log("[M3G] setDepthRange: " + g3d.DepthNear + ".." + g3d.DepthFar);
+                        return null;
+                    case "getDepthRangeNear": return g3d.DepthNear;
+                    case "getDepthRangeFar": return g3d.DepthFar;
+                    case "isDepthBufferEnabled": return 1;
+                    case "getHints": return 0;
+                    case "setCamera":
+                        g3d.ActiveCamera = Unwrap(args[0]) as M3gCamera;
+                        if (Unwrap(args[1]) is M3gTransform) g3d.ActiveCameraTransform.Set((M3gTransform)Unwrap(args[1]));
+                        else g3d.ActiveCameraTransform.SetIdentity();
+                        return null;
+                    case "getCamera":
+                        if (args != null && args.Length > 0 && Unwrap(args[0]) is M3gTransform)
+                            ((M3gTransform)Unwrap(args[0])).Set(g3d.ActiveCameraTransform);
+                        return g3d.ActiveCamera;
+                    case "resetLights":
+                        g3d.Lights.Clear(); g3d.LightTransforms.Clear();
+                        return null;
+                    case "addLight":
                     {
-                        g3d.RawTarget = args[0];
-                        g3d.BoundTarget = args[0] as JGraphics;
-                        if (System.Threading.Interlocked.CompareExchange(ref _loggedBindTarget, 1, 0) == 0)
-                            Vm.Log("[M3G] bindTarget: type=" + (args[0] != null ? args[0].GetType().Name : "null") + " ok=" + (g3d.BoundTarget != null));
+                        int idx = g3d.Lights.Count;
+                        g3d.Lights.Add(Unwrap(args[0]) as M3gLight);
+                        g3d.LightTransforms.Add(Unwrap(args[1]) is M3gTransform ? new M3gTransform((M3gTransform)Unwrap(args[1])) : new M3gTransform());
+                        return idx;
                     }
-                    return null;
-                case "releaseTarget":
-                    g3d.BoundTarget = null;
-                    g3d.RawTarget = null;
-                    return null;
-                case "getTarget": return g3d.RawTarget;
-                case "setViewport":
-                    g3d.ViewportX = Vm.AsInt(args[0]);
-                    g3d.ViewportY = Vm.AsInt(args[1]);
-                    g3d.ViewportW = Vm.AsInt(args[2]);
-                    g3d.ViewportH = Vm.AsInt(args[3]);
-                    g3d.HasViewport = true;
-                    if (System.Threading.Interlocked.CompareExchange(ref _loggedSetViewport, 1, 0) == 0)
-                        Vm.Log("[M3G] setViewport: " + g3d.ViewportX + "," + g3d.ViewportY + "," + g3d.ViewportW + "x" + g3d.ViewportH);
-                    return null;
-                case "getViewportX": return g3d.HasViewport ? g3d.ViewportX : 0;
-                case "getViewportY": return g3d.HasViewport ? g3d.ViewportY : 0;
-                case "getViewportWidth": return g3d.HasViewport ? g3d.ViewportW : Displayable.ScreenWidth;
-                case "getViewportHeight": return g3d.HasViewport ? g3d.ViewportH : Displayable.ScreenHeight;
-                case "setDepthRange":
-                    g3d.DepthNear = Vm.AsFloat(args[0]);
-                    g3d.DepthFar = Vm.AsFloat(args[1]);
-                    if (System.Threading.Interlocked.CompareExchange(ref _loggedDepthRange, 1, 0) == 0)
-                        Vm.Log("[M3G] setDepthRange: " + g3d.DepthNear + ".." + g3d.DepthFar);
-                    return null;
-                case "getDepthRangeNear": return g3d.DepthNear;
-                case "getDepthRangeFar": return g3d.DepthFar;
-                case "isDepthBufferEnabled": return 1;
-                case "getHints": return 0;
-                case "setCamera":
-                    g3d.ActiveCamera = Unwrap(args[0]) as M3gCamera;
-                    if (Unwrap(args[1]) is M3gTransform) g3d.ActiveCameraTransform.Set((M3gTransform)Unwrap(args[1]));
-                    else g3d.ActiveCameraTransform.SetIdentity();
-                    return null;
-                case "getCamera":
-                    if (args != null && args.Length > 0 && Unwrap(args[0]) is M3gTransform)
-                        ((M3gTransform)Unwrap(args[0])).Set(g3d.ActiveCameraTransform);
-                    return g3d.ActiveCamera;
-                case "resetLights":
-                    g3d.Lights.Clear(); g3d.LightTransforms.Clear();
-                    return null;
-                case "addLight":
-                {
-                    int idx = g3d.Lights.Count;
-                    g3d.Lights.Add(Unwrap(args[0]) as M3gLight);
-                    g3d.LightTransforms.Add(Unwrap(args[1]) is M3gTransform ? new M3gTransform((M3gTransform)Unwrap(args[1])) : new M3gTransform());
-                    return idx;
-                }
-                case "setLight":
-                {
-                    int idx = Vm.AsInt(args[0]);
-                    if (idx >= 0 && idx < g3d.Lights.Count)
+                    case "setLight":
                     {
-                        g3d.Lights[idx] = Unwrap(args[1]) as M3gLight;
-                        g3d.LightTransforms[idx] = Unwrap(args[2]) is M3gTransform ? new M3gTransform((M3gTransform)Unwrap(args[2])) : new M3gTransform();
+                        int idx = Vm.AsInt(args[0]);
+                        if (idx >= 0 && idx < g3d.Lights.Count)
+                        {
+                            g3d.Lights[idx] = Unwrap(args[1]) as M3gLight;
+                            g3d.LightTransforms[idx] = Unwrap(args[2]) is M3gTransform ? new M3gTransform((M3gTransform)Unwrap(args[2])) : new M3gTransform();
+                        }
+                        return null;
                     }
-                    return null;
+                    case "getLightCount": return g3d.Lights.Count;
+                    case "getLight":
+                    {
+                        int idx = Vm.AsInt(args[0]);
+                        if (idx < 0 || idx >= g3d.Lights.Count) return null;
+                        if (args.Length > 1 && Unwrap(args[1]) is M3gTransform) ((M3gTransform)Unwrap(args[1])).Set(g3d.LightTransforms[idx]);
+                        return g3d.Lights[idx];
+                    }
+                    case "clear":
+                        M3gRasterizer.Clear(g3d, args != null && args.Length > 0 ? Unwrap(args[0]) as M3gBackground : null);
+                        return null;
+                    case "render":
+                        if (desc == "(Ljavax/microedition/m3g/World;)V")
+                            M3gRasterizer.RenderWorld(g3d, Unwrap(args[0]) as M3gWorld);
+                        else if (desc == "(Ljavax/microedition/m3g/Node;Ljavax/microedition/m3g/Transform;)V")
+                            M3gRasterizer.RenderNode(g3d, Unwrap(args[0]) as M3gNode, Unwrap(args[1]) as M3gTransform);
+                        else if (desc == "(Ljavax/microedition/m3g/VertexBuffer;Ljavax/microedition/m3g/IndexBuffer;Ljavax/microedition/m3g/Appearance;Ljavax/microedition/m3g/Transform;)V")
+                            M3gRasterizer.RenderMesh(g3d, Unwrap(args[0]) as M3gVertexBuffer, Unwrap(args[1]) as M3gIndexBuffer, Unwrap(args[2]) as M3gAppearance, Unwrap(args[3]) as M3gTransform, -1);
+                        else if (desc == "(Ljavax/microedition/m3g/VertexBuffer;Ljavax/microedition/m3g/IndexBuffer;Ljavax/microedition/m3g/Appearance;Ljavax/microedition/m3g/Transform;I)V")
+                            M3gRasterizer.RenderMesh(g3d, Unwrap(args[0]) as M3gVertexBuffer, Unwrap(args[1]) as M3gIndexBuffer, Unwrap(args[2]) as M3gAppearance, Unwrap(args[3]) as M3gTransform, Vm.AsInt(args[4]));
+                        else
+                            LogUnhandled("Graphics3D", name, desc);
+                        return null;
                 }
-                case "getLightCount": return g3d.Lights.Count;
-                case "getLight":
-                {
-                    int idx = Vm.AsInt(args[0]);
-                    if (idx < 0 || idx >= g3d.Lights.Count) return null;
-                    if (args.Length > 1 && Unwrap(args[1]) is M3gTransform) ((M3gTransform)Unwrap(args[1])).Set(g3d.LightTransforms[idx]);
-                    return g3d.Lights[idx];
-                }
-                case "clear":
-                    M3gRasterizer.Clear(g3d, args != null && args.Length > 0 ? Unwrap(args[0]) as M3gBackground : null);
-                    return null;
-                case "render":
-                    if (desc == "(Ljavax/microedition/m3g/World;)V")
-                        M3gRasterizer.RenderWorld(g3d, Unwrap(args[0]) as M3gWorld);
-                    else if (desc == "(Ljavax/microedition/m3g/Node;Ljavax/microedition/m3g/Transform;)V")
-                        M3gRasterizer.RenderNode(g3d, Unwrap(args[0]) as M3gNode, Unwrap(args[1]) as M3gTransform);
-                    else if (desc == "(Ljavax/microedition/m3g/VertexBuffer;Ljavax/microedition/m3g/IndexBuffer;Ljavax/microedition/m3g/Appearance;Ljavax/microedition/m3g/Transform;)V")
-                        M3gRasterizer.RenderMesh(g3d, Unwrap(args[0]) as M3gVertexBuffer, Unwrap(args[1]) as M3gIndexBuffer, Unwrap(args[2]) as M3gAppearance, Unwrap(args[3]) as M3gTransform, -1);
-                    else if (desc == "(Ljavax/microedition/m3g/VertexBuffer;Ljavax/microedition/m3g/IndexBuffer;Ljavax/microedition/m3g/Appearance;Ljavax/microedition/m3g/Transform;I)V")
-                        M3gRasterizer.RenderMesh(g3d, Unwrap(args[0]) as M3gVertexBuffer, Unwrap(args[1]) as M3gIndexBuffer, Unwrap(args[2]) as M3gAppearance, Unwrap(args[3]) as M3gTransform, Vm.AsInt(args[4]));
-                    else
-                        LogUnhandled("Graphics3D", name, desc);
-                    return null;
+                LogUnhandled("Graphics3D", name, desc);
+                return DefaultReturn(desc);
             }
-            LogUnhandled("Graphics3D", name, desc);
-            return DefaultReturn(desc);
         }
 
         private static object TransformCall(M3gTransform t, string name, string desc, object[] args)

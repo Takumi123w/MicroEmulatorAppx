@@ -215,6 +215,11 @@ namespace MicroEmu.Interp
             else rendering = "idle";
             var cam = g3d.ActiveCamera;
             var cm = g3d.ActiveCameraTransform.M;
+            int lightCount;
+            lock (g3d.SyncRoot)
+            {
+                lightCount = g3d.Lights.Count;
+            }
             string camStr = cam != null
                 ? (CamTypeName(cam.ProjectionType) + " fov=" + cam.Fovy.ToString("0.#") + " n=" + cam.Near.ToString("0.###") + " f=" + cam.Far.ToString("0.#") + " pos=(" + cm[3].ToString("0.#") + "," + cm[7].ToString("0.#") + "," + cm[11].ToString("0.#") + ")")
                 : "null";
@@ -222,7 +227,7 @@ namespace MicroEmu.Interp
                    " w=" + worlds + " n=" + nodes + " m=" + meshes + " it=" + items + " sp=" + sprites + " clr=" + clears +
                    " tris=" + tris + " drawn=" + drawn + " clip=" + clipped + " cull=" + culled + " skip=" + skipped +
                    " triArea=" + triArea + " area=" + areaStr + " ms=" + totalMs + "/" + avgMs +
-                   " lights=" + g3d.Lights.Count + " vp=" + vx + "," + vy + "," + vw + "x" + vh + " cam=" + camStr);
+                   " lights=" + lightCount + " vp=" + vx + "," + vy + "," + vw + "x" + vh + " cam=" + camStr);
             Vm.Log("[Gameplay 3D Rej] w=" + rejW + " near=" + rejNear + " far=" + rejFar + " xy=" + rejXY +
                    " area=" + rejArea + " back=" + rejBack + " front=" + rejFront + " bounds=" + rejBounds +
                    " px=" + pxWritten + "/" + pxTested + " bary=" + pxBary + " zRng=" + pxZRange + " zFail=" + pxZFail +
@@ -282,45 +287,48 @@ namespace MicroEmu.Interp
 
         public static void Clear(M3gGraphics3D g3d, M3gBackground bg)
         {
-            if (g3d.BoundTarget == null || g3d.BoundTarget.G == null) return;
-            Graphics g = g3d.BoundTarget.G;
-            int vx, vy, vw, vh;
-            GetViewport(g3d, g, out vx, out vy, out vw, out vh);
-            if (vw == 0 || vh == 0) return;
-            Interlocked.Increment(ref _dbgClears);
-            Volatile.Write(ref _dbgLastVx, vx);
-            Volatile.Write(ref _dbgLastVy, vy);
-            Volatile.Write(ref _dbgLastVw, vw);
-            Volatile.Write(ref _dbgLastVh, vh);
-
-            EnsureZBuffer(g3d, g.BufferWidth, g.BufferHeight);
-            if (bg == null || bg.DepthClearEnable)
+            lock (g3d.SyncRoot)
             {
-                int x0 = Math.Max(0, vx), y0 = Math.Max(0, vy);
-                int x1 = Math.Min(g.BufferWidth, vx + vw), y1 = Math.Min(g.BufferHeight, vy + vh);
-                for (int y = y0; y < y1; y++)
+                if (g3d.BoundTarget == null || g3d.BoundTarget.G == null) return;
+                Graphics g = g3d.BoundTarget.G;
+                int vx, vy, vw, vh;
+                GetViewport(g3d, g, out vx, out vy, out vw, out vh);
+                if (vw == 0 || vh == 0) return;
+                Interlocked.Increment(ref _dbgClears);
+                Volatile.Write(ref _dbgLastVx, vx);
+                Volatile.Write(ref _dbgLastVy, vy);
+                Volatile.Write(ref _dbgLastVw, vw);
+                Volatile.Write(ref _dbgLastVh, vh);
+
+                EnsureZBuffer(g3d, g.BufferWidth, g.BufferHeight);
+                if (bg == null || bg.DepthClearEnable)
                 {
-                    int row = y * g.BufferWidth;
-                    for (int x = x0; x < x1; x++) g3d.ZBuffer[row + x] = float.PositiveInfinity;
+                    int x0 = Math.Max(0, vx), y0 = Math.Max(0, vy);
+                    int x1 = Math.Min(g.BufferWidth, vx + vw), y1 = Math.Min(g.BufferHeight, vy + vh);
+                    for (int y = y0; y < y1; y++)
+                    {
+                        int row = y * g.BufferWidth;
+                        for (int x = x0; x < x1; x++) g3d.ZBuffer[row + x] = float.PositiveInfinity;
+                    }
                 }
-            }
 
-            if (bg == null || bg.ColorClearEnable)
-            {
-                int rgb = bg != null ? (bg.Color & 0x00FFFFFF) : 0;
-                int argb = unchecked((int)0xFF000000) | rgb;
-                int x0 = Math.Max(0, vx), y0 = Math.Max(0, vy);
-                int x1 = Math.Min(g.BufferWidth, vx + vw), y1 = Math.Min(g.BufferHeight, vy + vh);
-                for (int y = y0; y < y1; y++)
+                if (bg == null || bg.ColorClearEnable)
                 {
-                    int row = y * g.BufferWidth;
-                    for (int x = x0; x < x1; x++) g.BufferPixels[row + x] = argb;
+                    int rgb = bg != null ? (bg.Color & 0x00FFFFFF) : 0;
+                    int argb = unchecked((int)0xFF000000) | rgb;
+                    int x0 = Math.Max(0, vx), y0 = Math.Max(0, vy);
+                    int x1 = Math.Min(g.BufferWidth, vx + vw), y1 = Math.Min(g.BufferHeight, vy + vh);
+                    for (int y = y0; y < y1; y++)
+                    {
+                        int row = y * g.BufferWidth;
+                        for (int x = x0; x < x1; x++) g.BufferPixels[row + x] = argb;
+                    }
                 }
-            }
 
-            if (bg != null && bg.Image != null && bg.Image.Pixels != null)
-            {
-                DrawBackgroundImage(g, bg, vx, vy, vw, vh);
+                if (bg != null && bg.Image != null && bg.Image.Pixels != null)
+                {
+                    DrawBackgroundImage(g, bg, vx, vy, vw, vh);
+                }
             }
         }
 
@@ -352,111 +360,117 @@ namespace MicroEmu.Interp
 
         public static void RenderWorld(M3gGraphics3D g3d, M3gWorld world)
         {
-            if (world == null) { Interlocked.Increment(ref _dbgSkipped); Log3DStats(g3d); return; }
-            if (g3d.BoundTarget == null || g3d.BoundTarget.G == null)
+            lock (g3d.SyncRoot)
             {
-                Interlocked.Increment(ref _dbgSkipped);
-                WarnOnce(ref _warnNoTarget, "RenderWorld called with no bound target");
+                if (world == null) { Interlocked.Increment(ref _dbgSkipped); Log3DStats(g3d); return; }
+                if (g3d.BoundTarget == null || g3d.BoundTarget.G == null)
+                {
+                    Interlocked.Increment(ref _dbgSkipped);
+                    WarnOnce(ref _warnNoTarget, "RenderWorld called with no bound target");
+                    Log3DStats(g3d);
+                    return;
+                }
+                long t0 = DateTime.UtcNow.Ticks;
+                Clear(g3d, world.Background);
+                if (world.ActiveCamera == null)
+                {
+                    Interlocked.Increment(ref _dbgSkipped);
+                    WarnOnce(ref _warnNoCamera, "RenderWorld called with world.ActiveCamera == null");
+                    Log3DStats(g3d);
+                    return;
+                }
+
+                var camToWorld = new M3gTransform();
+                if (!world.ActiveCamera.GetTransformTo(world, camToWorld))
+                    camToWorld.SetIdentity();
+
+                g3d.ActiveCamera = world.ActiveCamera;
+                g3d.ActiveCameraTransform.Set(camToWorld);
+                int camScope = world.ActiveCamera.Scope;
+                g3d.Lights.Clear();
+                g3d.LightTransforms.Clear();
+                var identity = new M3gTransform();
+                for (int i = 0; i < world.Children.Count; i++)
+                    CollectLights(world.Children[i], identity, g3d, camScope);
+
+                var items = new List<DrawItem>();
+                var sprites = new List<KeyValuePair<M3gSprite3D, M3gTransform>>();
+                for (int i = 0; i < world.Children.Count; i++)
+                    CollectDrawItems(world.Children[i], identity, items, sprites, world.AlphaFactor, camScope);
+                Interlocked.Increment(ref _dbgWorldCalls);
+                Interlocked.Add(ref _dbgDrawItems, items.Count);
+                Interlocked.Add(ref _dbgSprites, sprites.Count);
+                RenderCollected(g3d, items, sprites);
+                Interlocked.Add(ref _dbgRenderTicks, DateTime.UtcNow.Ticks - t0);
                 Log3DStats(g3d);
-                return;
             }
-            long t0 = DateTime.UtcNow.Ticks;
-            Clear(g3d, world.Background);
-            if (world.ActiveCamera == null)
-            {
-                Interlocked.Increment(ref _dbgSkipped);
-                WarnOnce(ref _warnNoCamera, "RenderWorld called with world.ActiveCamera == null");
-                Log3DStats(g3d);
-                return;
-            }
-
-            var camToWorld = new M3gTransform();
-            if (!world.ActiveCamera.GetTransformTo(world, camToWorld))
-                camToWorld.SetIdentity();
-
-            g3d.ActiveCamera = world.ActiveCamera;
-            g3d.ActiveCameraTransform.Set(camToWorld);
-            int camScope = world.ActiveCamera.Scope;
-            g3d.Lights.Clear();
-            g3d.LightTransforms.Clear();
-            var identity = new M3gTransform();
-            for (int i = 0; i < world.Children.Count; i++)
-                CollectLights(world.Children[i], identity, g3d, camScope);
-
-            var items = new List<DrawItem>();
-            var sprites = new List<KeyValuePair<M3gSprite3D, M3gTransform>>();
-            for (int i = 0; i < world.Children.Count; i++)
-                CollectDrawItems(world.Children[i], identity, items, sprites, world.AlphaFactor, camScope);
-            Interlocked.Increment(ref _dbgWorldCalls);
-            Interlocked.Add(ref _dbgDrawItems, items.Count);
-            Interlocked.Add(ref _dbgSprites, sprites.Count);
-            RenderCollected(g3d, items, sprites);
-            Interlocked.Add(ref _dbgRenderTicks, DateTime.UtcNow.Ticks - t0);
-            Log3DStats(g3d);
         }
 
         public static void RenderNode(M3gGraphics3D g3d, M3gNode node, M3gTransform transform)
         {
-            if (node == null || !node.RenderingEnabled) { Interlocked.Increment(ref _dbgSkipped); return; }
-            if (g3d.BoundTarget == null || g3d.BoundTarget.G == null)
+            lock (g3d.SyncRoot)
             {
-                Interlocked.Increment(ref _dbgSkipped);
-                WarnOnce(ref _warnNoTarget, "RenderNode called with no bound target");
-                Log3DStats(g3d);
-                return;
-            }
-            if (g3d.ActiveCamera == null)
-            {
-                Interlocked.Increment(ref _dbgSkipped);
-                WarnOnce(ref _warnNoCamera, "RenderNode called with ActiveCamera == null");
-                Log3DStats(g3d);
-                return;
-            }
-            long t0 = DateTime.UtcNow.Ticks;
-            Interlocked.Increment(ref _dbgNodeCalls);
-            int camScope = g3d.ActiveCamera.Scope;
-            var rootT = transform != null ? new M3gTransform(transform) : new M3gTransform();
-            var items = new List<DrawItem>();
-            var sprites = new List<KeyValuePair<M3gSprite3D, M3gTransform>>();
-            // JSR-184: Graphics3D.render(Node, Transform) ignores node's own Transformable transform.
-            float alpha = node.AlphaFactor;
-            var mesh = node as M3gMesh;
-            if (mesh != null && mesh.Vertices != null && (mesh.Scope & camScope) != 0)
-            {
-                for (int i = 0; i < mesh.Submeshes.Length; i++)
+                if (node == null || !node.RenderingEnabled) { Interlocked.Increment(ref _dbgSkipped); return; }
+                if (g3d.BoundTarget == null || g3d.BoundTarget.G == null)
                 {
-                    var ib = mesh.Submeshes[i];
-                    var app = i < mesh.Appearances.Length ? mesh.Appearances[i] : null;
-                    if (ib == null || app == null) continue;
-                    bool transp = app.CompositingMode != null && app.CompositingMode.Blending != M3g.COMP_REPLACE;
-                    items.Add(new DrawItem
-                    {
-                        Mesh = mesh,
-                        Vb = mesh.Vertices,
-                        Ib = ib,
-                        App = app,
-                        Model = rootT,
-                        AlphaFactor = alpha,
-                        Layer = app.Layer,
-                        Transparent = transp,
-                        Scope = mesh.Scope
-                    });
+                    Interlocked.Increment(ref _dbgSkipped);
+                    WarnOnce(ref _warnNoTarget, "RenderNode called with no bound target");
+                    Log3DStats(g3d);
+                    return;
                 }
+                if (g3d.ActiveCamera == null)
+                {
+                    Interlocked.Increment(ref _dbgSkipped);
+                    WarnOnce(ref _warnNoCamera, "RenderNode called with ActiveCamera == null");
+                    Log3DStats(g3d);
+                    return;
+                }
+                long t0 = DateTime.UtcNow.Ticks;
+                Interlocked.Increment(ref _dbgNodeCalls);
+                int camScope = g3d.ActiveCamera.Scope;
+                var rootT = transform != null ? new M3gTransform(transform) : new M3gTransform();
+                var items = new List<DrawItem>();
+                var sprites = new List<KeyValuePair<M3gSprite3D, M3gTransform>>();
+                // JSR-184: Graphics3D.render(Node, Transform) ignores node's own Transformable transform.
+                float alpha = node.AlphaFactor;
+                var mesh = node as M3gMesh;
+                if (mesh != null && mesh.Vertices != null && (mesh.Scope & camScope) != 0)
+                {
+                    for (int i = 0; i < mesh.Submeshes.Length; i++)
+                    {
+                        var ib = mesh.Submeshes[i];
+                        var app = i < mesh.Appearances.Length ? mesh.Appearances[i] : null;
+                        if (ib == null || app == null) continue;
+                        bool transp = app.CompositingMode != null && app.CompositingMode.Blending != M3g.COMP_REPLACE;
+                        items.Add(new DrawItem
+                        {
+                            Mesh = mesh,
+                            Vb = mesh.Vertices,
+                            Ib = ib,
+                            App = app,
+                            Model = rootT,
+                            AlphaFactor = alpha,
+                            Layer = app.Layer,
+                            Transparent = transp,
+                            Scope = mesh.Scope
+                        });
+                    }
+                }
+                var spr = node as M3gSprite3D;
+                if (spr != null && spr.Image != null && (spr.Scope & camScope) != 0)
+                    sprites.Add(new KeyValuePair<M3gSprite3D, M3gTransform>(spr, rootT));
+                var grp = node as M3gGroup;
+                if (grp != null)
+                {
+                    for (int i = 0; i < grp.Children.Count; i++)
+                        CollectDrawItems(grp.Children[i], rootT, items, sprites, alpha, camScope);
+                }
+                Interlocked.Add(ref _dbgDrawItems, items.Count);
+                Interlocked.Add(ref _dbgSprites, sprites.Count);
+                RenderCollected(g3d, items, sprites);
+                Interlocked.Add(ref _dbgRenderTicks, DateTime.UtcNow.Ticks - t0);
+                Log3DStats(g3d);
             }
-            var spr = node as M3gSprite3D;
-            if (spr != null && spr.Image != null && (spr.Scope & camScope) != 0)
-                sprites.Add(new KeyValuePair<M3gSprite3D, M3gTransform>(spr, rootT));
-            var grp = node as M3gGroup;
-            if (grp != null)
-            {
-                for (int i = 0; i < grp.Children.Count; i++)
-                    CollectDrawItems(grp.Children[i], rootT, items, sprites, alpha, camScope);
-            }
-            Interlocked.Add(ref _dbgDrawItems, items.Count);
-            Interlocked.Add(ref _dbgSprites, sprites.Count);
-            RenderCollected(g3d, items, sprites);
-            Interlocked.Add(ref _dbgRenderTicks, DateTime.UtcNow.Ticks - t0);
-            Log3DStats(g3d);
         }
 
         private static void CollectLights(M3gNode node, M3gTransform parentT, M3gGraphics3D g3d, int camScope)
@@ -549,37 +563,40 @@ namespace MicroEmu.Interp
 
         public static void RenderMesh(M3gGraphics3D g3d, M3gVertexBuffer vb, M3gIndexBuffer ib, M3gAppearance app, M3gTransform model, int scope)
         {
-            if (g3d.BoundTarget == null || g3d.BoundTarget.G == null)
+            lock (g3d.SyncRoot)
             {
-                Interlocked.Increment(ref _dbgSkipped);
-                WarnOnce(ref _warnNoTarget, "RenderMesh called with no bound target");
+                if (g3d.BoundTarget == null || g3d.BoundTarget.G == null)
+                {
+                    Interlocked.Increment(ref _dbgSkipped);
+                    WarnOnce(ref _warnNoTarget, "RenderMesh called with no bound target");
+                    Log3DStats(g3d);
+                    return;
+                }
+                if (g3d.ActiveCamera == null)
+                {
+                    Interlocked.Increment(ref _dbgSkipped);
+                    WarnOnce(ref _warnNoCamera, "RenderMesh called with ActiveCamera == null");
+                    Log3DStats(g3d);
+                    return;
+                }
+                if (vb == null || ib == null || app == null)
+                {
+                    Interlocked.Increment(ref _dbgSkipped);
+                    Log3DStats(g3d);
+                    return;
+                }
+                if ((scope & g3d.ActiveCamera.Scope) == 0)
+                {
+                    Interlocked.Increment(ref _dbgSkipped);
+                    Log3DStats(g3d);
+                    return;
+                }
+                long t0 = DateTime.UtcNow.Ticks;
+                Interlocked.Increment(ref _dbgMeshCalls);
+                RenderMeshInternal(g3d, null, vb, ib, app, model ?? new M3gTransform(), 1f, scope);
+                Interlocked.Add(ref _dbgRenderTicks, DateTime.UtcNow.Ticks - t0);
                 Log3DStats(g3d);
-                return;
             }
-            if (g3d.ActiveCamera == null)
-            {
-                Interlocked.Increment(ref _dbgSkipped);
-                WarnOnce(ref _warnNoCamera, "RenderMesh called with ActiveCamera == null");
-                Log3DStats(g3d);
-                return;
-            }
-            if (vb == null || ib == null || app == null)
-            {
-                Interlocked.Increment(ref _dbgSkipped);
-                Log3DStats(g3d);
-                return;
-            }
-            if ((scope & g3d.ActiveCamera.Scope) == 0)
-            {
-                Interlocked.Increment(ref _dbgSkipped);
-                Log3DStats(g3d);
-                return;
-            }
-            long t0 = DateTime.UtcNow.Ticks;
-            Interlocked.Increment(ref _dbgMeshCalls);
-            RenderMeshInternal(g3d, null, vb, ib, app, model ?? new M3gTransform(), 1f, scope);
-            Interlocked.Add(ref _dbgRenderTicks, DateTime.UtcNow.Ticks - t0);
-            Log3DStats(g3d);
         }
 
         private static void RenderMeshInternal(M3gGraphics3D g3d, M3gMesh srcMesh, M3gVertexBuffer vb, M3gIndexBuffer ib, M3gAppearance app, M3gTransform model, float alphaFactor, int scope)
