@@ -638,9 +638,9 @@ namespace MicroEmu.Interp
                         int[] rgb = (int[])a[0];
                         int offset = (int)a[1], scan = (int)a[2];
                         int x = (int)a[3], y = (int)a[4], w = (int)a[5], h = (int)a[6];
+                        // Row-wise block copy: games read whole frames with this, so avoid a per-pixel loop.
                         for (int row = 0; row < h; row++)
-                            for (int col = 0; col < w; col++)
-                                rgb[offset + row * scan + col] = image.Pixels[(y + row) * image.Width + (x + col)];
+                            Array.Copy(image.Pixels, (y + row) * image.Width + x, rgb, offset + row * scan, w);
                         return null;
                     }
                 }
