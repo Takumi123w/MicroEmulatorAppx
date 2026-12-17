@@ -1204,7 +1204,7 @@ namespace MicroEmu.Interp
 
         public M3gTriangleStripArray(int firstIndex, int[] stripLengths) : base("javax/microedition/m3g/TriangleStripArray")
         {
-            StripLengths = stripLengths ?? new int[0];
+            StripLengths = stripLengths != null ? (int[])stripLengths.Clone() : new int[0];
             int total = 0;
             for (int i = 0; i < StripLengths.Length; i++) total += StripLengths[i];
             Indices = new int[total];
@@ -1213,8 +1213,8 @@ namespace MicroEmu.Interp
 
         public M3gTriangleStripArray(int[] indices, int[] stripLengths) : base("javax/microedition/m3g/TriangleStripArray")
         {
-            Indices = indices ?? new int[0];
-            StripLengths = stripLengths ?? new int[0];
+            Indices = indices != null ? (int[])indices.Clone() : new int[0];
+            StripLengths = stripLengths != null ? (int[])stripLengths.Clone() : new int[0];
         }
     }
 
