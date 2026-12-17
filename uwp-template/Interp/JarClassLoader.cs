@@ -94,10 +94,23 @@ namespace MicroEmu.Interp
         public static Func<Stream> RuntimeProvider;
 
         // Image.createImage(String) and Class.getResourceAsStream(String) resolve resources through this delegate.
+        // Key for loose resource matching: lower case, without spaces, '_' or '-'.
+        private static string LooseResourceKey(string name)
+        {
+            var sb = new System.Text.StringBuilder(name.Length);
+            foreach (char c in name)
+            {
+                if (c == ' ' || c == '_' || c == '-') continue;
+                sb.Append(char.ToLowerInvariant(c));
+            }
+            return sb.ToString();
+        }
+
         public static Func<string, byte[]> ResourceLoader(byte[] jarData)
         {
             Dictionary<string, byte[]> exact = null;
             Dictionary<string, byte[]> icase = null;
+            Dictionary<string, byte[]> loose = null;
             object sync = new object();
             return name =>
             {
@@ -110,6 +123,7 @@ namespace MicroEmu.Interp
                         {
                             var map = new Dictionary<string, byte[]>(StringComparer.Ordinal);
                             var imap = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+                            var lmap = new Dictionary<string, byte[]>(StringComparer.Ordinal);
                             using (var ms = new MemoryStream(jarData))
                             using (var zip = new ZipArchive(ms, ZipArchiveMode.Read, false))
                             {
@@ -124,10 +138,13 @@ namespace MicroEmu.Interp
                                         byte[] bytes = outMs.ToArray();
                                         map[key] = bytes;
                                         if (!imap.ContainsKey(key)) imap[key] = bytes;
+                                        string lk = LooseResourceKey(key);
+                                        if (!lmap.ContainsKey(lk)) lmap[lk] = bytes;
                                     }
                                 }
                             }
                             icase = imap;
+                            loose = lmap;
                             exact = map;
                         }
                     }
@@ -137,6 +154,9 @@ namespace MicroEmu.Interp
                 byte[] data;
                 if (exact.TryGetValue(entryName, out data)) return data;
                 if (icase.TryGetValue(entryName, out data)) return data;
+                // Apps often build names from display text ("view post.png") while the jar uses
+                // "view_post.png" or "viewpost.png"; match ignoring case, spaces, '_' and '-'.
+                if (loose.TryGetValue(LooseResourceKey(entryName), out data)) return data;
                 return null;
             };
         }
