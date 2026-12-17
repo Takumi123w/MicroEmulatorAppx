@@ -1557,7 +1557,6 @@ namespace MicroEmu.Interp
 
     public sealed class M3gGraphics3D : JM3GObject
     {
-        public readonly object Sync = new object();
         public JGraphics BoundTarget;
         public object RawTarget;
         public int ViewportX, ViewportY, ViewportW, ViewportH;
@@ -1914,14 +1913,6 @@ namespace MicroEmu.Interp
         }
 
         private static object Graphics3DCall(M3gGraphics3D g3d, string name, string desc, object[] args)
-        {
-            lock (g3d.Sync)
-            {
-                return Graphics3DCallLocked(g3d, name, desc, args);
-            }
-        }
-
-        private static object Graphics3DCallLocked(M3gGraphics3D g3d, string name, string desc, object[] args)
         {
             switch (name)
             {
