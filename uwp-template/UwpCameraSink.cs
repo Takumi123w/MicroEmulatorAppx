@@ -23,9 +23,10 @@ namespace LumiaApp
     {
         private static readonly TimeSpan WaitLimit = TimeSpan.FromSeconds(15);
 
-        // The sensor is mounted sideways, so frames and stills come out rotated 90 degrees counter-clockwise.
-        // Turn the preview clockwise by this many degrees, and rotate stills clockwise (see RotateJpegClockwiseAsync).
+        // The back sensor is mounted sideways, so frames and stills come out rotated 90 degrees counter-clockwise.
+        // Turn the back preview clockwise by 90 degrees and the front camera by 180 degrees relative to it (270 degrees).
         private const double PreviewRotationDegrees = 90;
+        private const double FrontPreviewRotationDegrees = 270;
 
         private readonly CoreDispatcher _dispatcher;
         private readonly Grid _overlay;
@@ -149,7 +150,12 @@ namespace LumiaApp
         public byte[] Snapshot(CameraVideoControl cam, string options)
         {
             MediaCapture mc;
-            lock (_gate) mc = _capture;
+            bool front;
+            lock (_gate)
+            {
+                mc = _capture;
+                front = _front;
+            }
             if (mc == null) throw new CameraException("camera is not started");
 
             using (var stream = new InMemoryRandomAccessStream())
@@ -157,7 +163,7 @@ namespace LumiaApp
                 Wait(mc.CapturePhotoToStreamAsync(ImageEncodingProperties.CreateJpeg(), stream).AsTask(), "capture");
                 stream.Seek(0);
                 // Task.Run keeps the awaits off the UI thread, which is where the MIDlet is running.
-                return WaitResult(Task.Run(() => RotateJpegClockwiseAsync(stream)), "rotate photo");
+                return WaitResult(Task.Run(() => RotateJpegClockwiseAsync(stream, front ? BitmapRotation.Clockwise270Degrees : BitmapRotation.Clockwise90Degrees)), "rotate photo");
             }
         }
 
@@ -216,7 +222,12 @@ namespace LumiaApp
         private void ApplyLayout(CameraVideoControl cam)
         {
             CaptureElement preview;
-            lock (_gate) preview = _preview;
+            bool front;
+            lock (_gate)
+            {
+                preview = _preview;
+                front = _front;
+            }
             if (preview == null) return;
 
             Wait(OnUi(() =>
@@ -246,7 +257,7 @@ namespace LumiaApp
                 preview.Height = boxW;
                 preview.Margin = new Thickness(centreX - boxH / 2, centreY - boxW / 2, 0, 0);
                 preview.RenderTransformOrigin = new Point(0.5, 0.5);
-                preview.RenderTransform = new RotateTransform { Angle = PreviewRotationDegrees };
+                preview.RenderTransform = new RotateTransform { Angle = front ? FrontPreviewRotationDegrees : PreviewRotationDegrees };
                 preview.Visibility = cam.Visible ? Visibility.Visible : Visibility.Collapsed;
             }), "camera layout");
         }
@@ -282,11 +293,11 @@ namespace LumiaApp
             return task.Result;
         }
 
-        // Rotates a JPEG 90 degrees clockwise and returns the new JPEG bytes.
-        private static async Task<byte[]> RotateJpegClockwiseAsync(IRandomAccessStream source)
+        // Rotates a JPEG clockwise by the requested quarter-turn and returns the new JPEG bytes.
+        private static async Task<byte[]> RotateJpegClockwiseAsync(IRandomAccessStream source, BitmapRotation rotation)
         {
             BitmapDecoder decoder = await BitmapDecoder.CreateAsync(source).AsTask().ConfigureAwait(false);
-            var transform = new BitmapTransform { Rotation = BitmapRotation.Clockwise90Degrees };
+            var transform = new BitmapTransform { Rotation = rotation };
             PixelDataProvider pixels = await decoder.GetPixelDataAsync(
                 BitmapPixelFormat.Bgra8,
                 BitmapAlphaMode.Premultiplied,
