@@ -829,7 +829,7 @@ namespace MicroEmu.Interp
 
         private const float ClipWEps = 1e-3f;
 
-        private static int ClipPolyPlane(Vert[] src, int count, Vert[] dst, bool wPlane)
+        private static int ClipPolyPlane(Vert[] src, int count, Vert[] dst, int plane)
         {
             if (count == 0) return 0;
             int outCount = 0;
@@ -839,8 +839,17 @@ namespace MicroEmu.Interp
                 if (j == count) j = 0;
                 Vert a = src[i];
                 Vert b = src[j];
-                float d0 = wPlane ? (a.Cw - ClipWEps) : (a.Cz + a.Cw);
-                float d1 = wPlane ? (b.Cw - ClipWEps) : (b.Cz + b.Cw);
+                float d0, d1;
+                switch (plane)
+                {
+                    case 0: d0 = a.Cw - ClipWEps; d1 = b.Cw - ClipWEps; break; // w >= ClipWEps
+                    case 1: d0 = a.Cz + a.Cw;     d1 = b.Cz + b.Cw;     break; // near:   z >= -w
+                    case 2: d0 = a.Cw - a.Cz;     d1 = b.Cw - b.Cz;     break; // far:    z <=  w
+                    case 3: d0 = a.Cx + a.Cw;     d1 = b.Cx + b.Cw;     break; // left:   x >= -w
+                    case 4: d0 = a.Cw - a.Cx;     d1 = b.Cw - b.Cx;     break; // right:  x <=  w
+                    case 5: d0 = a.Cy + a.Cw;     d1 = b.Cy + b.Cw;     break; // bottom: y >= -w
+                    default: d0 = a.Cw - a.Cy;    d1 = b.Cw - b.Cy;     break; // top:    y <=  w
+                }
                 bool in0 = d0 >= 0f;
                 bool in1 = d1 >= 0f;
                 if (in0) dst[outCount++] = a;
@@ -856,19 +865,34 @@ namespace MicroEmu.Interp
             return outCount;
         }
 
+        private static int OutCode(Vert v)
+        {
+            int c = 0;
+            if (v.Cw < ClipWEps) c |= 1;
+            if (v.Cz + v.Cw < 0f) c |= 2;
+            if (v.Cw - v.Cz < 0f) c |= 4;
+            if (v.Cx + v.Cw < 0f) c |= 8;
+            if (v.Cw - v.Cx < 0f) c |= 16;
+            if (v.Cy + v.Cw < 0f) c |= 32;
+            if (v.Cw - v.Cy < 0f) c |= 64;
+            return c;
+        }
+
         private static void ClipAndDrawTriangle(M3gGraphics3D g3d, Graphics g, int vx, int vy, int vw, int vh,
             M3gAppearance app, Vert v0, Vert v1, Vert v2,
             ref int drawn, ref int culled, ref long pxTested, ref long pxWritten, ref long triArea,
             ref int bMinX, ref int bMinY, ref int bMaxX, ref int bMaxY)
         {
-            bool w0 = v0.Cw >= ClipWEps, w1 = v1.Cw >= ClipWEps, w2 = v2.Cw >= ClipWEps;
-            bool n0 = v0.Cz + v0.Cw >= 0f, n1 = v1.Cz + v1.Cw >= 0f, n2 = v2.Cz + v2.Cw >= 0f;
+            int c0 = OutCode(v0);
+            int c1 = OutCode(v1);
+            int c2 = OutCode(v2);
 
-            // Fast trivial reject: all behind w plane or all outside near plane
-            if ((!w0 && !w1 && !w2) || (!n0 && !n1 && !n2)) { culled++; return; }
+            // Fast trivial reject: all vertices outside the same frustum plane
+            if ((c0 & c1 & c2) != 0) { culled++; return; }
 
-            // Fast trivial accept: all inside both planes
-            if (w0 && w1 && w2 && n0 && n1 && n2)
+            int anyOut = c0 | c1 | c2;
+            // Fast trivial accept: all vertices inside all 6 frustum planes + w plane
+            if (anyOut == 0)
             {
                 DrawScreenTriangle(g3d, g, vx, vy, vw, vh, app, v0, v1, v2,
                     ref drawn, ref culled, ref pxTested, ref pxWritten, ref triArea,
@@ -876,23 +900,22 @@ namespace MicroEmu.Interp
                 return;
             }
 
-            // Two-stage exact Sutherland-Hodgman clip: first Cw >= ClipWEps, then Cz + Cw >= 0
-            Vert[] bufA = _clipIn ?? (_clipIn = new Vert[8]);
-            Vert[] bufB = _clipOut ?? (_clipOut = new Vert[8]);
+            // Full homogeneous Sutherland-Hodgman frustum clip (at most 3+7 = 10 vertices)
+            Vert[] bufA = _clipIn ?? (_clipIn = new Vert[16]);
+            Vert[] bufB = _clipOut ?? (_clipOut = new Vert[16]);
             bufA[0] = v0; bufA[1] = v1; bufA[2] = v2;
             int count = 3;
-            if (!w0 || !w1 || !w2)
+            for (int p = 0; p < 7; p++)
             {
-                count = ClipPolyPlane(bufA, count, bufB, true);
+                if ((anyOut & (1 << p)) == 0) continue;
+                count = ClipPolyPlane(bufA, count, bufB, p);
                 if (count < 3) { culled++; return; }
                 var tmp = bufA; bufA = bufB; bufB = tmp;
             }
-            count = ClipPolyPlane(bufA, count, bufB, false);
-            if (count < 3) { culled++; return; }
 
             for (int i = 1; i + 1 < count; i++)
             {
-                DrawScreenTriangle(g3d, g, vx, vy, vw, vh, app, bufB[0], bufB[i], bufB[i + 1],
+                DrawScreenTriangle(g3d, g, vx, vy, vw, vh, app, bufA[0], bufA[i], bufA[i + 1],
                     ref drawn, ref culled, ref pxTested, ref pxWritten, ref triArea,
                     ref bMinX, ref bMinY, ref bMaxX, ref bMaxY);
             }
