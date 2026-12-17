@@ -448,6 +448,7 @@ namespace LumiaApp
 
             StorageApplicationPermissions.FutureAccessList.AddOrReplace(token, folder);
             Connector.SetRootPath(root, folder.Path);
+            RefreshRootLabels();
         }
 
         private async void BtnSetRootE_Click(object sender, RoutedEventArgs e)
@@ -458,6 +459,26 @@ namespace LumiaApp
         private async void BtnSetRootF_Click(object sender, RoutedEventArgs e)
         {
             await PickRootAsync(RootTokenF, Connector.ManualRootF);
+        }
+
+        // Gear button (start page and emulator toolbar): shows the emulator settings overlay.
+        private void BtnEmulatorSettings_Click(object sender, RoutedEventArgs e)
+        {
+            RefreshRootLabels();
+            if (EmulatorSettingsOverlay != null) EmulatorSettingsOverlay.Visibility = Visibility.Visible;
+        }
+
+        private void BtnCloseEmulatorSettings_Click(object sender, RoutedEventArgs e)
+        {
+            if (EmulatorSettingsOverlay != null) EmulatorSettingsOverlay.Visibility = Visibility.Collapsed;
+        }
+
+        private void RefreshRootLabels()
+        {
+            if (TxtRootE != null)
+                TxtRootE.Text = Connector.ManualRootEPath ?? "Not set (app storage)";
+            if (TxtRootF != null)
+                TxtRootF.Text = Connector.ManualRootFPath ?? "Not set (app storage)";
         }
 
         private async void BtnOpenJar_Click(object sender, RoutedEventArgs e)
@@ -585,6 +606,12 @@ namespace LumiaApp
             {
                 LogOverlay.Visibility = Visibility.Collapsed;
                 _logOverlayOpen = false;
+                e.Handled = true;
+                return;
+            }
+            if (EmulatorSettingsOverlay != null && EmulatorSettingsOverlay.Visibility == Visibility.Visible)
+            {
+                EmulatorSettingsOverlay.Visibility = Visibility.Collapsed;
                 e.Handled = true;
                 return;
             }
@@ -1358,6 +1385,7 @@ namespace LumiaApp
             if (_midletStopped) return;
             if (LogOverlay != null && LogOverlay.Visibility == Visibility.Visible) return;
             if (JarSettingsOverlay != null && JarSettingsOverlay.Visibility == Visibility.Visible) return;
+            if (EmulatorSettingsOverlay != null && EmulatorSettingsOverlay.Visibility == Visibility.Visible) return;
             if (EmulatorPanel == null || EmulatorPanel.Visibility != Visibility.Visible) return;
             if (_activeTextInput != null && HandleActiveTextKey(e.Key))
             {
@@ -1715,6 +1743,7 @@ namespace LumiaApp
         {
             if (LogOverlay != null && LogOverlay.Visibility == Visibility.Visible) return;
             if (JarSettingsOverlay != null && JarSettingsOverlay.Visibility == Visibility.Visible) return;
+            if (EmulatorSettingsOverlay != null && EmulatorSettingsOverlay.Visibility == Visibility.Visible) return;
             if (EmulatorPanel == null || EmulatorPanel.Visibility != Visibility.Visible) return;
             if (_activeTextInput != null) return;
             int code = MapKey(e.Key);

@@ -14,18 +14,13 @@
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
                     <Button x:Name="BtnOpenJar" Grid.Column="0" Content="Open .jar" HorizontalAlignment="Stretch" Click="BtnOpenJar_Click"/>
                     <Button x:Name="BtnViewLogStart" Grid.Column="1" Content="Log" Margin="8,0,0,0" Click="BtnViewLog_Click"/>
-                </Grid>
-                <Grid Margin="0,0,0,14">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="*"/>
-                    </Grid.ColumnDefinitions>
-                    <!-- Choose the real folder that the J2ME file roots E: and F: point to (e.g. Downloads). -->
-                    <Button x:Name="BtnSetRootE" Grid.Column="0" Content="Set E: folder" HorizontalAlignment="Stretch" Margin="0,0,4,0" Click="BtnSetRootE_Click"/>
-                    <Button x:Name="BtnSetRootF" Grid.Column="1" Content="Set F: folder" HorizontalAlignment="Stretch" Margin="4,0,0,0" Click="BtnSetRootF_Click"/>
+                    <Button x:Name="BtnEmulatorSettings" Grid.Column="2" Margin="8,0,0,0" ToolTipService.ToolTip="Emulator settings" Click="BtnEmulatorSettings_Click">
+                        <FontIcon Glyph="&#xE713;" FontFamily="Segoe MDL2 Assets"/>
+                    </Button>
                 </Grid>
                 <TextBlock Text="Recent JARs" FontSize="16" FontWeight="SemiBold" Foreground="#CCCCCC" Margin="0,0,0,8"/>
                 <TextBlock x:Name="TxtNoRecent" Text="No recent jars." Foreground="#888888" Margin="0,0,0,8"/>
@@ -45,11 +40,15 @@
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
                 <Button x:Name="BtnBackToStart" Grid.Column="0" Content="Back" MinWidth="0" Padding="10,6" Click="BtnBackToStart_Click"/>
                 <TextBlock x:Name="TxtEmulatorTitle" Grid.Column="1" Text="MicroEmulator" FontSize="16" FontWeight="Bold" Foreground="#FFFFFF" VerticalAlignment="Center" Margin="8,0,8,0" TextTrimming="CharacterEllipsis"/>
                 <CheckBox x:Name="ChkKeypad" Grid.Column="2" Content="Pad" IsChecked="True" MinWidth="0" Margin="0,0,6,0" VerticalAlignment="Center"/>
                 <Button x:Name="BtnViewLog" Grid.Column="3" Content="Log" MinWidth="0" Padding="10,6" Click="BtnViewLog_Click"/>
+                <Button x:Name="BtnEmulatorSettingsEmu" Grid.Column="4" MinWidth="0" Padding="10,6" Margin="6,0,0,0" ToolTipService.ToolTip="Emulator settings" Click="BtnEmulatorSettings_Click">
+                    <FontIcon Glyph="&#xE713;" FontFamily="Segoe MDL2 Assets" FontSize="14"/>
+                </Button>
             </Grid>
             <Border Grid.Row="1" Background="#000000" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
                 <Grid>
@@ -88,6 +87,32 @@
             </Grid>
             <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
                 <TextBox x:Name="TxtFullLog" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" FontFamily="Consolas" FontSize="12" Foreground="#DDDDDD" Background="#1A1A1A" BorderThickness="0"/>
+            </ScrollViewer>
+        </Grid>
+        <Grid x:Name="EmulatorSettingsOverlay" Visibility="Collapsed" Background="#F0111111" Padding="12">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+            <Grid Grid.Row="0" Margin="0,0,0,12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0" Text="Emulator Settings" FontSize="20" FontWeight="Bold" Foreground="#FFFFFF" VerticalAlignment="Center"/>
+                <Button Grid.Column="1" Content="Close" Click="BtnCloseEmulatorSettings_Click"/>
+            </Grid>
+            <ScrollViewer Grid.Row="1">
+                <StackPanel>
+                    <TextBlock Text="File storage" FontSize="16" FontWeight="SemiBold" Foreground="#CCCCCC" Margin="0,0,0,8"/>
+                    <TextBlock Text="C: is the app's internal storage and is always available. E: and F: are folders you choose (for example Downloads). Until you choose one, they use the app's own storage." TextWrapping="Wrap" Foreground="#888888" FontSize="12" Margin="0,0,0,12"/>
+                    <TextBlock Text="E:" FontWeight="SemiBold" Foreground="#FFFFFF"/>
+                    <TextBlock x:Name="TxtRootE" Foreground="#AAAAAA" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,6"/>
+                    <Button x:Name="BtnSetRootE" Content="Set E: folder" HorizontalAlignment="Stretch" Margin="0,0,0,14" Click="BtnSetRootE_Click"/>
+                    <TextBlock Text="F:" FontWeight="SemiBold" Foreground="#FFFFFF"/>
+                    <TextBlock x:Name="TxtRootF" Foreground="#AAAAAA" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,6"/>
+                    <Button x:Name="BtnSetRootF" Content="Set F: folder" HorizontalAlignment="Stretch" Click="BtnSetRootF_Click"/>
+                </StackPanel>
             </ScrollViewer>
         </Grid>
         <Grid x:Name="JarSettingsOverlay" Visibility="Collapsed" Background="#F0111111" Padding="12">
