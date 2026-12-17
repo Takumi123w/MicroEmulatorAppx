@@ -129,12 +129,46 @@ namespace MicroEmu.Interp
             return false;
         }
 
-        protected override void KeyPressed(int keyCode) { Call("keyPressed", "(I)V", keyCode); }
-        protected override void KeyReleased(int keyCode) { Call("keyReleased", "(I)V", keyCode); }
-        protected override void KeyRepeated(int keyCode) { Call("keyRepeated", "(I)V", keyCode); }
-        protected override void PointerPressed(int x, int y) { Call("pointerPressed", "(II)V", x, y); }
-        protected override void PointerReleased(int x, int y) { Call("pointerReleased", "(II)V", x, y); }
-        protected override void PointerDragged(int x, int y) { Call("pointerDragged", "(II)V", x, y); }
+        private bool _loggedInputRace;
+
+        private void CallInput(string name, string desc, params object[] args)
+        {
+            try
+            {
+                Call(name, desc, args);
+            }
+            catch (JavaThrow jt)
+            {
+                // Under dual-core execution, input arriving from the UI thread while the game
+                // thread is mid-transition (e.g. unloading/loading HUD bitmaps or resizing a
+                // Vector) can hit a transient NullPointerException or ArrayIndexOutOfBoundsException.
+                // Drop that single input event instead of killing the MIDlet.
+                if (IsTransientUiRace(jt))
+                {
+                    if (!_loggedInputRace)
+                    {
+                        _loggedInputRace = true;
+                        Vm.Log("[DualCore] Ignored transient " + name + " race: " + jt.Message);
+                    }
+                    return;
+                }
+                throw;
+            }
+        }
+
+        private static bool IsTransientUiRace(JavaThrow jt)
+        {
+            if (jt == null || jt.Message == null) return false;
+            return jt.Message.IndexOf("NullPointerException", StringComparison.Ordinal) >= 0 ||
+                   jt.Message.IndexOf("ArrayIndexOutOfBoundsException", StringComparison.Ordinal) >= 0;
+        }
+
+        protected override void KeyPressed(int keyCode) { CallInput("keyPressed", "(I)V", keyCode); }
+        protected override void KeyReleased(int keyCode) { CallInput("keyReleased", "(I)V", keyCode); }
+        protected override void KeyRepeated(int keyCode) { CallInput("keyRepeated", "(I)V", keyCode); }
+        protected override void PointerPressed(int x, int y) { CallInput("pointerPressed", "(II)V", x, y); }
+        protected override void PointerReleased(int x, int y) { CallInput("pointerReleased", "(II)V", x, y); }
+        protected override void PointerDragged(int x, int y) { CallInput("pointerDragged", "(II)V", x, y); }
     }
 
     public static class Javax

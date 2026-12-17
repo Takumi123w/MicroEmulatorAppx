@@ -1720,8 +1720,6 @@ namespace MicroEmu.Interp
 
         public static object New(string className, string desc = null, object[] args = null)
         {
-            // Diagnostics: game-side readers (e.g. Tank's bj) build scene objects through here.
-            Libraries.LogLine("[M3G] new " + className + (desc ?? "") + " args=" + (args == null ? 0 : args.Length));
             switch (className)
             {
                 case "javax/microedition/m3g/Graphics3D": return _graphics3D;
