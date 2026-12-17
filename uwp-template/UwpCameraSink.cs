@@ -88,9 +88,10 @@ namespace LumiaApp
                     var mc = new MediaCapture();
                     var settings = new MediaCaptureInitializationSettings
                     {
-                        StreamingCaptureMode = StreamingCaptureMode.Video,
-                        VideoDeviceId = FindCameraId(_front)
+                        StreamingCaptureMode = StreamingCaptureMode.Video
                     };
+                    // The back camera is the default and is opened exactly as before. Only the front camera needs a lookup.
+                    if (_front) settings.VideoDeviceId = FindFrontCameraId();
                     Wait(mc.InitializeAsync(settings).AsTask(), "camera init");
                     _capture = mc;
                 }
@@ -289,27 +290,24 @@ namespace LumiaApp
             }
         }
 
-        // Id of the front or back camera. Null means the default camera (used when the wanted one is not found).
-        private static string FindCameraId(bool front)
+        // Id of the front camera. Throws CameraException when there is none, so the app gets a MediaException
+        // instead of silently using the back camera.
+        private static string FindFrontCameraId()
         {
-            var want = front ? Windows.Devices.Enumeration.Panel.Front : Windows.Devices.Enumeration.Panel.Back;
-            try
+            var all = WaitResult(
+                Windows.Devices.Enumeration.DeviceInformation.FindAllAsync(
+                    Windows.Devices.Enumeration.DeviceClass.VideoCapture).AsTask(),
+                "camera list");
+            if (all != null)
             {
-                var all = WaitResult(
-                    Windows.Devices.Enumeration.DeviceInformation.FindAllAsync(
-                        Windows.Devices.Enumeration.DeviceClass.VideoCapture).AsTask(),
-                    "camera list");
                 foreach (var d in all)
                 {
-                    if (d.EnclosureLocation != null && d.EnclosureLocation.Panel == want) return d.Id;
+                    if (d.EnclosureLocation != null &&
+                        d.EnclosureLocation.Panel == Windows.Devices.Enumeration.Panel.Front)
+                        return d.Id;
                 }
-                Vm.Log("[Camera] no " + (front ? "front" : "back") + " camera found; using the default camera");
             }
-            catch (CameraException ex)
-            {
-                Vm.Log("[Camera] " + ex.Message);
-            }
-            return null;
+            throw new CameraException("no front camera on this device");
         }
 
         // Blocks the interpreter thread until a WinRT operation finishes, and turns failures into CameraException.
