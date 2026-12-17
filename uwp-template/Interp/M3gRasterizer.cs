@@ -1,6 +1,7 @@
 // Software 3D rasterizer for JSR-184 (Graphics3D).
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using MicroEmu.Lcdui;
 
@@ -544,15 +545,12 @@ namespace MicroEmu.Interp
 
         private static void RenderCollected(M3gGraphics3D g3d, List<DrawItem> items, List<KeyValuePair<M3gSprite3D, M3gTransform>> sprites)
         {
-            items.Sort((a, b) =>
+            // Stable order: List.Sort is unstable, so meshes with equal keys could swap
+            // draw order from frame to frame and flip which coplanar layer wins the depth test.
+            var ordered = items.OrderBy(x => x.Layer).ThenBy(x => x.Transparent).ToList();
+            for (int i = 0; i < ordered.Count; i++)
             {
-                int c = a.Layer.CompareTo(b.Layer);
-                if (c != 0) return c;
-                return a.Transparent.CompareTo(b.Transparent);
-            });
-            for (int i = 0; i < items.Count; i++)
-            {
-                var it = items[i];
+                var it = ordered[i];
                 RenderMeshInternal(g3d, it.Mesh, it.Vb, it.Ib, it.App, it.Model, it.AlphaFactor, it.Scope);
             }
             for (int i = 0; i < sprites.Count; i++)
@@ -1304,7 +1302,8 @@ namespace MicroEmu.Interp
                     float z = w0 * sz0 + w1 * sz1 + w2 * sz2 + depthOffset;
                     if (z < -1e-4f || z > 1f + 1e-4f) { st.PxZRange++; continue; }
                     int idx = row + x;
-                    if (depthTest && z >= g3d.ZBuffer[idx]) { st.PxZFail++; continue; }
+                    // JSR-184 depth test is LESS_EQUAL: equal depth passes.
+                    if (depthTest && z > g3d.ZBuffer[idx]) { st.PxZFail++; continue; }
 
                     float cr = w0 * v0.R + w1 * v1.R + w2 * v2.R;
                     float cg = w0 * v0.G + w1 * v1.G + w2 * v2.G;
@@ -1456,7 +1455,7 @@ namespace MicroEmu.Interp
                     int dx = x0 + x;
                     if (dx < vx || dx >= vx + vw || dx < 0 || dx >= g.BufferWidth) continue;
                     int idx = dy * g.BufferWidth + dx;
-                    if (depthTest && cz >= g3d.ZBuffer[idx]) continue;
+                    if (depthTest && cz > g3d.ZBuffer[idx]) continue;
                     int rx = x * srcW / Math.Max(1, sw);
                     if (cropW < 0) rx = srcW - 1 - rx;
                     int sx = (spr.CropX + rx) % spr.Image.Width;
