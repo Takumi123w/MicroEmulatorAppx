@@ -1046,12 +1046,25 @@ namespace LumiaApp
             LaunchRecentEntry(item);
         }
 
-        private void RecentJarRemove_Click(object sender, RoutedEventArgs e)
+        private async void RecentJarRemove_Click(object sender, RoutedEventArgs e)
         {
             var btn = sender as Button;
             var item = btn != null ? btn.Tag as RecentJarEntry : null;
             if (item == null) return;
-            _recentJars.Remove(item);
+
+            // Ask before removing so an accidental tap on the X does not drop the jar from the list.
+            var confirm = new ContentDialog
+            {
+                Title = "Remove JAR?",
+                Content = "Remove \"" + (item.DisplayName ?? item.FileName) + "\" from the recent list?",
+                PrimaryButtonText = "Remove",
+                CloseButtonText = "Cancel",
+                DefaultButton = ContentDialogButton.Close
+            };
+            ContentDialogResult result = await confirm.ShowAsync();
+            if (result != ContentDialogResult.Primary) return;
+
+            if (!_recentJars.Remove(item)) return;
             CleanupUnusedRecentFiles(RecentJarsDir(), item.StoredFile);
             SaveRecentJars();
             RefreshRecentJarsUi();
