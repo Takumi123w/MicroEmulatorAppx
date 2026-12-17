@@ -767,21 +767,66 @@ namespace MicroEmu.Interp
         // Interpreted threads (Thread.start) and the UI thread share one VM. Only the holder of this lock
         // runs interpreted code. It is released by Thread.sleep and handed over now and then between calls,
         // so a game loop cannot starve the screen. A thread inside a synchronized block does not yield.
-        // Dual-core execution is always on. Interpreted threads run truly in parallel across
-        // CPU cores using per-class JVM §5.5 init barriers, ConcurrentDictionary class caches,
-        // statics, and object fields, atomic field memos, thread-safe inline caches, and real
-        // per-object Java monitors (Monitors.cs) for both monitorenter/monitorexit and
-        // synchronized methods. There is no single-core GIL path.
-        public const bool MultiCore = true;
+        // Dual core (MultiCore, default on, set per app before launch): interpreted threads run in
+        // parallel across CPU cores using per-class JVM §5.5 init barriers, ConcurrentDictionary
+        // class caches, statics and object fields, thread-safe inline caches, real per-object Java
+        // monitors (Monitors.cs), and the M3G/Graphics frame lock. When it is off, the GIL below
+        // serializes interpreted code again, as before dual core. Do not change it while a MIDlet runs.
+        public static bool MultiCore = true;
 
+        private static readonly System.Threading.SemaphoreSlim Gil = new System.Threading.SemaphoreSlim(1, 1);
+        private static int _gilWaiting;
+        private static int _yieldCounter;
+        [ThreadStatic] private static int _gilDepth;
         [ThreadStatic] internal static int MonitorDepth;
 
-        internal static bool GilHeldByThisThread { get { return true; } }
+        internal static bool GilHeldByThisThread { get { return MultiCore || _gilDepth > 0; } }
 
-        internal static void EnterGil() { }
-        internal static void ExitGil() { }
-        internal static bool TryEnterGil(int timeoutMs) { return true; }
-        internal static void YieldIfWaiting() { }
+        internal static void EnterGil()
+        {
+            if (MultiCore) return;
+            if (_gilDepth++ == 0) WaitGil();
+        }
+
+        internal static void ExitGil()
+        {
+            if (MultiCore) return;
+            if (--_gilDepth == 0) Gil.Release();
+        }
+
+        private static void WaitGil()
+        {
+            System.Threading.Interlocked.Increment(ref _gilWaiting);
+            try { Gil.Wait(); }
+            finally { System.Threading.Interlocked.Decrement(ref _gilWaiting); }
+        }
+
+        internal static bool TryEnterGil(int timeoutMs)
+        {
+            if (MultiCore) return true;
+            if (_gilDepth++ > 0) return true;
+            System.Threading.Interlocked.Increment(ref _gilWaiting);
+            bool acquired = false;
+            try { acquired = Gil.Wait(timeoutMs); }
+            finally { System.Threading.Interlocked.Decrement(ref _gilWaiting); }
+            if (!acquired) _gilDepth--;
+            return acquired;
+        }
+
+        // Hands the lock to a thread that is waiting for it (only used when MultiCore is off).
+        private static void YieldGil()
+        {
+            Gil.Release();
+            System.Threading.Tasks.Task.Run(() => { }).Wait();
+            WaitGil();
+        }
+
+        internal static void YieldIfWaiting()
+        {
+            if (MultiCore || SuppressYield || _gilDepth <= 0 || MonitorDepth != 0) return;
+            if (System.Threading.Volatile.Read(ref _gilWaiting) == 0) return;
+            YieldGil();
+        }
 
         // Java Thread.yield() / Canvas.serviceRepaints(): give up the CPU slice cleanly without
         // allocating a Task per call (tight busy-wait loops like Gameloft's run() call this heavily).
@@ -793,12 +838,27 @@ namespace MicroEmu.Interp
             _yieldSpin.SpinOnce();
         }
 
-        internal static void ReleaseGilWhileBlocked() { }
-        internal static void ReacquireGilAfterBlocking() { }
+        // Gives the lock up while blocked (sleep), if this thread holds it. No-op under dual core.
+        internal static void ReleaseGilWhileBlocked()
+        {
+            if (_gilDepth > 0) Gil.Release();
+        }
+
+        internal static void ReacquireGilAfterBlocking()
+        {
+            if (_gilDepth > 0) WaitGil();
+        }
 
         [ThreadStatic] internal static bool SuppressYield;
 
-        private static void MaybeYield() { }
+        // Called on method entry: hands the lock to a waiting thread every so often (GIL mode only).
+        private static void MaybeYield()
+        {
+            if (SuppressYield || _gilDepth <= 0 || MonitorDepth != 0) return;
+            if (System.Threading.Volatile.Read(ref _gilWaiting) == 0) return;
+            if ((++_yieldCounter & 255) != 0) return;
+            YieldGil();
+        }
 
         // Level-placement diagnostics. Only on while the game's level loader (dp.a) is running,
         // so the log shows exactly which objects are placed and with what scale.

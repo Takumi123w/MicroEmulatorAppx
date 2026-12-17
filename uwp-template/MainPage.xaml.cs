@@ -57,6 +57,8 @@ namespace LumiaApp
             public int Height = 320;
             public double Scale = 1.0;
             public string Keypad = "keep";
+            // Dual core: interpreted threads run in parallel. Off restores the single-thread GIL.
+            public bool DualCore = true;
         }
 
         private RecentJarEntry _settingsEntry;
@@ -1125,6 +1127,7 @@ namespace LumiaApp
                     else if (k == "height" && int.TryParse(v, out iv) && iv >= 96 && iv <= 1920) s.Height = iv;
                     else if (k == "scale" && double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out dv) && dv >= 0.5 && dv <= 4.0) s.Scale = dv;
                     else if (k == "keypad") s.Keypad = v;
+                    else if (k == "dualcore") s.DualCore = !string.Equals(v, "false", StringComparison.OrdinalIgnoreCase);
                 }
             }
             catch { }
@@ -1142,7 +1145,8 @@ namespace LumiaApp
                     "width=" + s.Width,
                     "height=" + s.Height,
                     "scale=" + s.Scale.ToString(CultureInfo.InvariantCulture),
-                    "keypad=" + (s.Keypad ?? "keep")
+                    "keypad=" + (s.Keypad ?? "keep"),
+                    "dualcore=" + (s.DualCore ? "true" : "false")
                 });
             }
             catch { }
@@ -1150,6 +1154,8 @@ namespace LumiaApp
 
         private void ApplyLaunchSettings(JarLaunchSettings s)
         {
+            // Read once per launch, before any interpreted thread starts.
+            Vm.MultiCore = s.DualCore;
             MicroEmu.Lcdui.Displayable.ScreenWidth = s.Width;
             MicroEmu.Lcdui.Displayable.ScreenHeight = s.Height;
             if (ScreenImage != null)
@@ -1245,6 +1251,7 @@ namespace LumiaApp
             }
             SelectComboByTag(CmbSettingsScale, s.Scale.ToString(CultureInfo.InvariantCulture));
             SelectComboByTag(CmbSettingsKeypad, s.Keypad ?? "keep");
+            if (ChkSettingsDualCore != null) ChkSettingsDualCore.IsChecked = s.DualCore;
 
             if (JarSettingsOverlay != null) JarSettingsOverlay.Visibility = Visibility.Visible;
         }
@@ -1298,6 +1305,8 @@ namespace LumiaApp
 
             var keypadItem = CmbSettingsKeypad != null ? CmbSettingsKeypad.SelectedItem as ComboBoxItem : null;
             if (keypadItem != null && keypadItem.Tag is string) s.Keypad = (string)keypadItem.Tag;
+
+            s.DualCore = ChkSettingsDualCore == null || ChkSettingsDualCore.IsChecked == true;
             return s;
         }
 
