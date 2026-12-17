@@ -13,7 +13,26 @@ namespace MicroEmu.Interp
         private static int _dbgMeshCalls;
         private static int _dbgDrawItems;
         private static int _dbgSprites;
+        private static int _dbgTris;
+        private static int _dbgDrawn;
+        private static int _dbgCulled;
+        private static int _dbgTexItems;
+        private static int _dbgUntexItems;
+        private static int _dbgSkipped;
+        private static long _dbgRenderTicks;
         private static long _dbgLastLogTicks;
+
+        private static int _warnNoTarget;
+        private static int _warnNoCamera;
+        private static int _warnEmptyVp;
+        private static int _warnNoPos;
+        private static int _warnNoIdx;
+
+        private static void WarnOnce(ref int flag, string msg)
+        {
+            if (Interlocked.CompareExchange(ref flag, 1, 0) == 0)
+                Vm.Log("[M3G] warn: " + msg);
+        }
 
         private static void Log3DStats(M3gGraphics3D g3d)
         {
@@ -27,7 +46,16 @@ namespace MicroEmu.Interp
             int meshes = Interlocked.Exchange(ref _dbgMeshCalls, 0);
             int items = Interlocked.Exchange(ref _dbgDrawItems, 0);
             int sprites = Interlocked.Exchange(ref _dbgSprites, 0);
-            if (worlds == 0 && nodes == 0 && meshes == 0) return;
+            int tris = Interlocked.Exchange(ref _dbgTris, 0);
+            int drawn = Interlocked.Exchange(ref _dbgDrawn, 0);
+            int culled = Interlocked.Exchange(ref _dbgCulled, 0);
+            int tex = Interlocked.Exchange(ref _dbgTexItems, 0);
+            int untex = Interlocked.Exchange(ref _dbgUntexItems, 0);
+            int skipped = Interlocked.Exchange(ref _dbgSkipped, 0);
+            long ticks = Interlocked.Exchange(ref _dbgRenderTicks, 0);
+            int calls = worlds + nodes + meshes;
+            if (calls == 0 && skipped == 0) return;
+            int renderMs = calls > 0 ? (int)(ticks / TimeSpan.TicksPerMillisecond / calls) : 0;
             int vw = g3d.HasViewport ? g3d.ViewportW : g3d.ZWidth;
             int vh = g3d.HasViewport ? g3d.ViewportH : g3d.ZHeight;
             Vm.Log("[Gameplay 3D] worlds=" + worlds +
@@ -35,6 +63,13 @@ namespace MicroEmu.Interp
                    " meshes=" + meshes +
                    " items=" + items +
                    " sprites=" + sprites +
+                   " tris=" + tris +
+                   " drawn=" + drawn +
+                   " culled=" + culled +
+                   " tex=" + tex +
+                   " untex=" + untex +
+                   " skipped=" + skipped +
+                   " renderMs=" + renderMs +
                    " lights=" + g3d.Lights.Count +
                    " vp=" + vw + "x" + vh);
         }
@@ -145,9 +180,23 @@ namespace MicroEmu.Interp
 
         public static void RenderWorld(M3gGraphics3D g3d, M3gWorld world)
         {
-            if (world == null || g3d.BoundTarget == null || g3d.BoundTarget.G == null) return;
+            if (world == null) { Interlocked.Increment(ref _dbgSkipped); Log3DStats(g3d); return; }
+            if (g3d.BoundTarget == null || g3d.BoundTarget.G == null)
+            {
+                Interlocked.Increment(ref _dbgSkipped);
+                WarnOnce(ref _warnNoTarget, "RenderWorld called with no bound target");
+                Log3DStats(g3d);
+                return;
+            }
+            long t0 = DateTime.UtcNow.Ticks;
             Clear(g3d, world.Background);
-            if (world.ActiveCamera == null) return;
+            if (world.ActiveCamera == null)
+            {
+                Interlocked.Increment(ref _dbgSkipped);
+                WarnOnce(ref _warnNoCamera, "RenderWorld called with world.ActiveCamera == null");
+                Log3DStats(g3d);
+                return;
+            }
 
             var camToWorld = new M3gTransform();
             if (!world.ActiveCamera.GetTransformTo(world, camToWorld))
@@ -170,13 +219,28 @@ namespace MicroEmu.Interp
             Interlocked.Add(ref _dbgDrawItems, items.Count);
             Interlocked.Add(ref _dbgSprites, sprites.Count);
             RenderCollected(g3d, items, sprites);
+            Interlocked.Add(ref _dbgRenderTicks, DateTime.UtcNow.Ticks - t0);
             Log3DStats(g3d);
         }
 
         public static void RenderNode(M3gGraphics3D g3d, M3gNode node, M3gTransform transform)
         {
-            if (node == null || !node.RenderingEnabled || g3d.BoundTarget == null || g3d.BoundTarget.G == null) return;
-            if (g3d.ActiveCamera == null) return;
+            if (node == null || !node.RenderingEnabled) { Interlocked.Increment(ref _dbgSkipped); return; }
+            if (g3d.BoundTarget == null || g3d.BoundTarget.G == null)
+            {
+                Interlocked.Increment(ref _dbgSkipped);
+                WarnOnce(ref _warnNoTarget, "RenderNode called with no bound target");
+                Log3DStats(g3d);
+                return;
+            }
+            if (g3d.ActiveCamera == null)
+            {
+                Interlocked.Increment(ref _dbgSkipped);
+                WarnOnce(ref _warnNoCamera, "RenderNode called with ActiveCamera == null");
+                Log3DStats(g3d);
+                return;
+            }
+            long t0 = DateTime.UtcNow.Ticks;
             Interlocked.Increment(ref _dbgNodeCalls);
             int camScope = g3d.ActiveCamera.Scope;
             var rootT = transform != null ? new M3gTransform(transform) : new M3gTransform();
@@ -216,7 +280,11 @@ namespace MicroEmu.Interp
                 for (int i = 0; i < grp.Children.Count; i++)
                     CollectDrawItems(grp.Children[i], rootT, items, sprites, alpha, camScope);
             }
+            Interlocked.Add(ref _dbgDrawItems, items.Count);
+            Interlocked.Add(ref _dbgSprites, sprites.Count);
             RenderCollected(g3d, items, sprites);
+            Interlocked.Add(ref _dbgRenderTicks, DateTime.UtcNow.Ticks - t0);
+            Log3DStats(g3d);
         }
 
         private static void CollectLights(M3gNode node, M3gTransform parentT, M3gGraphics3D g3d, int camScope)
@@ -309,12 +377,37 @@ namespace MicroEmu.Interp
 
         public static void RenderMesh(M3gGraphics3D g3d, M3gVertexBuffer vb, M3gIndexBuffer ib, M3gAppearance app, M3gTransform model, int scope)
         {
+            if (g3d.BoundTarget == null || g3d.BoundTarget.G == null)
+            {
+                Interlocked.Increment(ref _dbgSkipped);
+                WarnOnce(ref _warnNoTarget, "RenderMesh called with no bound target");
+                Log3DStats(g3d);
+                return;
+            }
+            if (g3d.ActiveCamera == null)
+            {
+                Interlocked.Increment(ref _dbgSkipped);
+                WarnOnce(ref _warnNoCamera, "RenderMesh called with ActiveCamera == null");
+                Log3DStats(g3d);
+                return;
+            }
+            if (vb == null || ib == null || app == null)
+            {
+                Interlocked.Increment(ref _dbgSkipped);
+                Log3DStats(g3d);
+                return;
+            }
+            if ((scope & g3d.ActiveCamera.Scope) == 0)
+            {
+                Interlocked.Increment(ref _dbgSkipped);
+                Log3DStats(g3d);
+                return;
+            }
+            long t0 = DateTime.UtcNow.Ticks;
             Interlocked.Increment(ref _dbgMeshCalls);
-            Log3DStats(g3d);
-            if (g3d.BoundTarget == null || g3d.BoundTarget.G == null || g3d.ActiveCamera == null) return;
-            if (vb == null || ib == null || app == null) return;
-            if ((scope & g3d.ActiveCamera.Scope) == 0) return;
             RenderMeshInternal(g3d, null, vb, ib, app, model ?? new M3gTransform(), 1f, scope);
+            Interlocked.Add(ref _dbgRenderTicks, DateTime.UtcNow.Ticks - t0);
+            Log3DStats(g3d);
         }
 
         private static void RenderMeshInternal(M3gGraphics3D g3d, M3gMesh srcMesh, M3gVertexBuffer vb, M3gIndexBuffer ib, M3gAppearance app, M3gTransform model, float alphaFactor, int scope)
@@ -322,7 +415,18 @@ namespace MicroEmu.Interp
             Graphics g = g3d.BoundTarget.G;
             int vx, vy, vw, vh;
             GetViewport(g3d, g, out vx, out vy, out vw, out vh);
-            if (vw <= 0 || vh <= 0 || vb.Positions == null) return;
+            if (vw <= 0 || vh <= 0)
+            {
+                Interlocked.Increment(ref _dbgSkipped);
+                WarnOnce(ref _warnEmptyVp, "RenderMeshInternal skipped due to empty viewport " + vw + "x" + vh);
+                return;
+            }
+            if (vb.Positions == null)
+            {
+                Interlocked.Increment(ref _dbgSkipped);
+                WarnOnce(ref _warnNoPos, "RenderMeshInternal skipped due to missing Positions");
+                return;
+            }
             EnsureZBuffer(g3d, g.BufferWidth, g.BufferHeight);
 
             var view = new M3gTransform(g3d.ActiveCameraTransform);
@@ -480,8 +584,19 @@ namespace MicroEmu.Interp
 
             int[] indices = ib.Indices;
             int[] strips = ib.StripLengths;
-            if (indices == null || strips == null) return;
+            if (indices == null || strips == null)
+            {
+                Interlocked.Increment(ref _dbgSkipped);
+                WarnOnce(ref _warnNoIdx, "RenderMeshInternal skipped due to missing Indices/StripLengths");
+                return;
+            }
 
+            if (tex != null && tex.Image != null && tex.Image.Pixels != null)
+                Interlocked.Increment(ref _dbgTexItems);
+            else
+                Interlocked.Increment(ref _dbgUntexItems);
+
+            int localTris = 0, localDrawn = 0, localCulled = 0;
             int offset = 0;
             for (int s = 0; s < strips.Length; s++)
             {
@@ -494,10 +609,14 @@ namespace MicroEmu.Interp
                     if ((k & 1) != 0) { int tmp = i1; i1 = i2; i2 = tmp; }
                     if (i0 < 0 || i0 >= vCount || i1 < 0 || i1 >= vCount || i2 < 0 || i2 >= vCount) continue;
                     if (i0 == i1 || i1 == i2 || i0 == i2) continue;
-                    ClipAndDrawTriangle(g3d, g, vx, vy, vw, vh, app, verts[i0], verts[i1], verts[i2]);
+                    localTris++;
+                    ClipAndDrawTriangle(g3d, g, vx, vy, vw, vh, app, verts[i0], verts[i1], verts[i2], ref localDrawn, ref localCulled);
                 }
                 offset += slen;
             }
+            if (localTris > 0) Interlocked.Add(ref _dbgTris, localTris);
+            if (localDrawn > 0) Interlocked.Add(ref _dbgDrawn, localDrawn);
+            if (localCulled > 0) Interlocked.Add(ref _dbgCulled, localCulled);
         }
 
         private static void ApplyLighting(M3gGraphics3D g3d, M3gMaterial mat, float[] viewM, float[] mv, M3gVertexArray normals, int vIdx,
@@ -630,17 +749,17 @@ namespace MicroEmu.Interp
         }
 
         private static void ClipAndDrawTriangle(M3gGraphics3D g3d, Graphics g, int vx, int vy, int vw, int vh,
-            M3gAppearance app, Vert v0, Vert v1, Vert v2)
+            M3gAppearance app, Vert v0, Vert v1, Vert v2, ref int drawn, ref int culled)
         {
             // Clip against near plane: Cz + Cw >= 0 (and Cw > 1e-5f)
             bool in0 = v0.Cz + v0.Cw >= 0f && v0.Cw > 1e-5f;
             bool in1 = v1.Cz + v1.Cw >= 0f && v1.Cw > 1e-5f;
             bool in2 = v2.Cz + v2.Cw >= 0f && v2.Cw > 1e-5f;
 
-            if (!in0 && !in1 && !in2) return;
+            if (!in0 && !in1 && !in2) { culled++; return; }
             if (in0 && in1 && in2)
             {
-                DrawScreenTriangle(g3d, g, vx, vy, vw, vh, app, v0, v1, v2);
+                DrawScreenTriangle(g3d, g, vx, vy, vw, vh, app, v0, v1, v2, ref drawn, ref culled);
                 return;
             }
 
@@ -661,8 +780,8 @@ namespace MicroEmu.Interp
                     poly[count++] = LerpVert(src[i], src[j], t);
                 }
             }
-            if (count >= 3) DrawScreenTriangle(g3d, g, vx, vy, vw, vh, app, poly[0], poly[1], poly[2]);
-            if (count == 4) DrawScreenTriangle(g3d, g, vx, vy, vw, vh, app, poly[0], poly[2], poly[3]);
+            if (count >= 3) DrawScreenTriangle(g3d, g, vx, vy, vw, vh, app, poly[0], poly[1], poly[2], ref drawn, ref culled);
+            if (count == 4) DrawScreenTriangle(g3d, g, vx, vy, vw, vh, app, poly[0], poly[2], poly[3], ref drawn, ref culled);
         }
 
         private static Vert LerpVert(Vert a, Vert b, float t)
@@ -686,7 +805,7 @@ namespace MicroEmu.Interp
         }
 
         private static void DrawScreenTriangle(M3gGraphics3D g3d, Graphics g, int vx, int vy, int vw, int vh,
-            M3gAppearance app, Vert v0, Vert v1, Vert v2)
+            M3gAppearance app, Vert v0, Vert v1, Vert v2, ref int drawn, ref int culled)
         {
             float iw0 = 1f / Math.Max(1e-5f, v0.Cw);
             float iw1 = 1f / Math.Max(1e-5f, v1.Cw);
@@ -705,21 +824,22 @@ namespace MicroEmu.Interp
             float sz2 = v2.Cz * iw2 * 0.5f + 0.5f;
 
             float area = (sx1 - sx0) * (sy2 - sy0) - (sy1 - sy0) * (sx2 - sx0);
-            if (Math.Abs(area) < 1e-4f) return;
+            if (Math.Abs(area) < 1e-4f) { culled++; return; }
 
             var pm = app.PolygonMode;
             int culling = pm != null ? pm.Culling : M3g.POLY_CULL_BACK;
             int winding = pm != null ? pm.Winding : M3g.POLY_WINDING_CCW;
             // In Y-down screen space, CCW in NDC has negative signed area.
             bool isFront = winding == M3g.POLY_WINDING_CCW ? (area < 0f) : (area > 0f);
-            if (culling == M3g.POLY_CULL_BACK && !isFront) return;
-            if (culling == M3g.POLY_CULL_FRONT && isFront) return;
+            if (culling == M3g.POLY_CULL_BACK && !isFront) { culled++; return; }
+            if (culling == M3g.POLY_CULL_FRONT && isFront) { culled++; return; }
 
             int minX = Math.Max(Math.Max(0, vx), (int)Math.Floor(Math.Min(sx0, Math.Min(sx1, sx2))));
             int maxX = Math.Min(Math.Min(g.BufferWidth - 1, vx + vw - 1), (int)Math.Ceiling(Math.Max(sx0, Math.Max(sx1, sx2))));
             int minY = Math.Max(Math.Max(0, vy), (int)Math.Floor(Math.Min(sy0, Math.Min(sy1, sy2))));
             int maxY = Math.Min(Math.Min(g.BufferHeight - 1, vy + vh - 1), (int)Math.Ceiling(Math.Max(sy0, Math.Max(sy1, sy2))));
-            if (minX > maxX || minY > maxY) return;
+            if (minX > maxX || minY > maxY) { culled++; return; }
+            drawn++;
 
             var cm = app.CompositingMode;
             bool depthTest = cm == null || cm.DepthTest;
