@@ -134,6 +134,8 @@
     <Compile Include="Media\Vorbis\Ogg\OggPacketReader.cs" />
     <Compile Include="Media\Vorbis\Ogg\OggPageFlags.cs" />
     <Compile Include="UwpMediaSink.cs" />
+    <Compile Include="UwpCameraSink.cs" />
+    <Compile Include="Media\CameraBridge.cs" />
     <Compile Include="Io\Connector.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
   </ItemGroup>

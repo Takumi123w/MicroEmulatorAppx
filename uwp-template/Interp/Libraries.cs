@@ -1312,6 +1312,8 @@ namespace MicroEmu.Interp
             if (rs != null) return RecordStoreCall(rs, name, desc, a, out result);
             var player = recv as Player;
             if (player != null) return PlayerCall(player, name, desc, a, out result);
+            var cam = recv as CameraVideoControl;
+            if (cam != null) return CameraControlCall(cam, name, desc, a, out result);
             var vc = recv as IVolumeControl;
             if (vc != null)
             {
@@ -1470,6 +1472,32 @@ namespace MicroEmu.Interp
                 case "size()I": result = h.Entries.Count; return true;
                 case "isEmpty()Z": result = Bool(h.Entries.Count == 0); return true;
                 case "clear()V": h.Entries.Clear(); return true;
+                default: return false;
+            }
+        }
+
+        // javax.microedition.media.control.VideoControl (JSR-135 camera). Geometry is in game-screen pixels.
+        private static bool CameraControlCall(CameraVideoControl cam, string name, string desc, object[] a, out object result)
+        {
+            result = null;
+            switch (name + desc)
+            {
+                case "initDisplayMode(ILjava/lang/Object;)Ljava/lang/Object;":
+                    // The preview is drawn over the game screen, so there is no separate container.
+                    result = null; return true;
+                case "setDisplayLocation(II)V": cam.SetLocation(I(a[0]), I(a[1])); return true;
+                case "setDisplaySize(II)V": cam.SetSize(I(a[0]), I(a[1])); return true;
+                case "setDisplayFullScreen(Z)V": cam.SetFullScreen(Z(a[0])); return true;
+                case "setVisible(Z)V": cam.SetVisible(Z(a[0])); return true;
+                case "isVisible()Z": result = Bool(cam.Visible); return true;
+                case "getDisplayX()I": result = cam.X; return true;
+                case "getDisplayY()I": result = cam.Y; return true;
+                case "getDisplayWidth()I": result = cam.Width; return true;
+                case "getDisplayHeight()I": result = cam.Height; return true;
+                case "getSourceWidth()I": result = cam.SourceWidth; return true;
+                case "getSourceHeight()I": result = cam.SourceHeight; return true;
+                case "getSnapshot(Ljava/lang/String;)[B":
+                    result = cam.Snapshot(a[0] as string); return true;
                 default: return false;
             }
         }

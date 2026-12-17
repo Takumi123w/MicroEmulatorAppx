@@ -1123,6 +1123,7 @@ namespace MicroEmu.Interp
             if (t is NotSupportedException) { LogOnce("[VM] Unsupported: ", t.Message); return new JThrowable("java/lang/UnsupportedOperationException", t.Message); }
             if (t is System.Threading.SynchronizationLockException) return new JThrowable("java/lang/IllegalMonitorStateException", t.Message);
             if (t is TypeLoadException) return new JThrowable("java/lang/ClassNotFoundException", t.Message);
+            if (t is MicroEmu.Media.CameraException) return new JThrowable("javax/microedition/media/MediaException", t.Message);
             if (t is System.IO.FileNotFoundException) return new JThrowable("java/io/FileNotFoundException", t.Message);
             if (t is System.IO.EndOfStreamException) return new JThrowable("java/io/EOFException", t.Message);
             if (t is System.IO.InvalidDataException) return new JThrowable("java/lang/IllegalArgumentException", t.Message);

@@ -116,6 +116,9 @@ namespace MicroEmu.Media
         public long MediaTimeMicros { get; private set; }
         public int LoopCount { get; private set; }
 
+        // Set for capture:// players. Their media is the camera, not a stream.
+        private CameraVideoControl _camera;
+
         internal Player(Stream stream, string locator, string contentType)
         {
             _stream = stream;
@@ -214,9 +217,22 @@ namespace MicroEmu.Media
             }
         }
 
+        internal Player(string locator, CameraVideoControl camera)
+            : this(null, locator, locator.IndexOf("image", StringComparison.OrdinalIgnoreCase) >= 0 ? "image/jpeg" : "video/mp4")
+        {
+            _camera = camera;
+        }
+
         public void Start()
         {
             if (State == CLOSED) throw new InvalidOperationException("Player is closed");
+            if (_camera != null)
+            {
+                _camera.Open();   // throws CameraException when there is no usable camera
+                State = STARTED;
+                RaiseEvent("started");
+                return;
+            }
             if (State < PREFETCHED) Prefetch();
             byte[] data = EnsureStreamData();
             State = STARTED;
@@ -236,6 +252,16 @@ namespace MicroEmu.Media
         public void Stop()
         {
             if (State == CLOSED) return;
+            if (_camera != null)
+            {
+                if (State == STARTED)
+                {
+                    _camera.Close();
+                    State = PREFETCHED;
+                    RaiseEvent("stopped");
+                }
+                return;
+            }
             if (State == STARTED)
             {
                 State = PREFETCHED;
@@ -251,6 +277,11 @@ namespace MicroEmu.Media
             if (State == CLOSED) return;
             Stop();
             State = CLOSED;
+            if (_camera != null)
+            {
+                _camera.Close();
+                return;
+            }
             var ps = Manager.Sink as IPlayerMediaSink;
             if (ps != null) ps.ClosePlayer(this);
             if (_stream != null)
@@ -282,11 +313,14 @@ namespace MicroEmu.Media
                 return _volume;
             if (controlType.IndexOf("ToneControl", StringComparison.OrdinalIgnoreCase) >= 0)
                 return _toneControl;
+            if (_camera != null && controlType.IndexOf("VideoControl", StringComparison.OrdinalIgnoreCase) >= 0)
+                return _camera;
             return null;
         }
 
         public IControl[] GetControls()
         {
+            if (_camera != null) return new IControl[] { _camera };
             return new IControl[] { _volume, _toneControl };
         }
     }
@@ -403,6 +437,8 @@ namespace MicroEmu.Media
         public static Player CreatePlayer(string locator)
         {
             if (string.IsNullOrEmpty(locator)) throw new ArgumentException("locator is required");
+            if (CameraBridge.IsCaptureLocator(locator))
+                return new Player(locator, new CameraVideoControl(CameraBridge.Sink));
             return new Player(null, locator, GuessContentType(locator));
         }
 
