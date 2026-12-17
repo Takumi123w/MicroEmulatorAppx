@@ -1011,7 +1011,11 @@ public class Graphics3D
 				final float dzdy = (dxB * dz20 - dxC * dz10) * invDet;
 
 				final float m = M3GMath.sqrt(dzdx * dzdx + dzdy * dzdy);
-				depthOffset = (depthFactor * m) + (depthUnits * 1e-7f);
+				// Depth offset units are in depth-buffer resolution steps (JSR-184), so
+				// convert them to this buffer's scale (32200 steps over the 16-bit range).
+				// The previous 1e-7 scale made the units term effectively zero, so
+				// coplanar layers such as the road and its overlays flickered.
+				depthOffset = (depthFactor * m) + (depthUnits * (32200.0f / 65536.0f));
 			}
 
 			// Let's precalculate uv derivatives for mipmapping. Skips having
