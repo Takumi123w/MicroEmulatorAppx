@@ -722,7 +722,8 @@ namespace MicroEmu.Interp
                 case "toString()Ljava/lang/String;": return host.ToString();
             }
             var g = host as JGraphics;
-            if (g != null) return GraphicsCall(g.G, name, desc, a);
+            // Draws write the shared back buffer, so they hold the frame lock (see FrameLock).
+            if (g != null) { lock (FrameLock.Sync) return GraphicsCall(g.G, name, desc, a); }
 
             var image = host as MicroEmu.Lcdui.Image;
             if (image != null)
@@ -1794,6 +1795,11 @@ namespace MicroEmu.Interp
         }
 
         public static object InvokeDirectGraphics(JDirectGraphics dg, string name, string desc, object[] args)
+        {
+            lock (FrameLock.Sync) return InvokeDirectGraphicsCore(dg, name, desc, args);
+        }
+
+        private static object InvokeDirectGraphicsCore(JDirectGraphics dg, string name, string desc, object[] args)
         {
             Graphics g = dg.G;
             switch (name + desc)

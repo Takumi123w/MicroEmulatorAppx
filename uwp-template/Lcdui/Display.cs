@@ -169,17 +169,22 @@ namespace MicroEmu.Lcdui
                 // A GameCanvas shows the last frame it flushed.
                 int[] front = gc.FrontBuffer.Pixels;
                 int rows = Math.Min(_current.Height, h - top);
-                if (top == 0 && rows == h)
+                // Copy under the frame lock so a flush or M3G render on the game thread cannot
+                // be captured half-written.
+                lock (FrameLock.Sync)
                 {
-                    // The front buffer fills the whole screen, so the white clear would
-                    // only be overwritten immediately. The decoration pass is a no-op here.
-                    Array.Copy(front, 0, Frame, 0, w * h);
-                }
-                else
-                {
-                    ClearFrameWhite(Frame.Length);
-                    for (int r = 0; r < rows; r++)
-                        Array.Copy(front, r * w, Frame, (top + r) * w, w);
+                    if (top == 0 && rows == h)
+                    {
+                        // The front buffer fills the whole screen, so the white clear would
+                        // only be overwritten immediately. The decoration pass is a no-op here.
+                        Array.Copy(front, 0, Frame, 0, w * h);
+                    }
+                    else
+                    {
+                        ClearFrameWhite(Frame.Length);
+                        for (int r = 0; r < rows; r++)
+                            Array.Copy(front, r * w, Frame, (top + r) * w, w);
+                    }
                 }
                 _paintedOnce = true;
             }

@@ -5,6 +5,15 @@ using System;
 
 namespace MicroEmu.Lcdui
 {
+    // Guards the shared back buffer and front buffer. With dual-core execution, the game thread
+    // draws (Graphics calls, M3G rendering) while the UI thread copies the front buffer to the
+    // screen, so every draw, flush copy and screen copy takes this lock. Never call Repaint or
+    // interpreted callbacks while holding it.
+    public static class FrameLock
+    {
+        public static readonly object Sync = new object();
+    }
+
     public abstract class GameCanvas : Canvas
     {
         // True when the screen shows the flushed back buffer; false lets a subclass paint normally.
@@ -49,8 +58,11 @@ namespace MicroEmu.Lcdui
         {
             int x0 = Math.Max(0, x), y0 = Math.Max(0, y);
             int x1 = Math.Min(ScreenWidth, x + width), y1 = Math.Min(ScreenHeight, y + height);
-            for (int row = y0; row < y1; row++)
-                Array.Copy(_buffer.Pixels, row * ScreenWidth + x0, _front.Pixels, row * ScreenWidth + x0, x1 - x0);
+            lock (FrameLock.Sync)
+            {
+                for (int row = y0; row < y1; row++)
+                    Array.Copy(_buffer.Pixels, row * ScreenWidth + x0, _front.Pixels, row * ScreenWidth + x0, x1 - x0);
+            }
             Repaint();
         }
 

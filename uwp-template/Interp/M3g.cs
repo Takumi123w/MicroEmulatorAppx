@@ -1557,7 +1557,8 @@ namespace MicroEmu.Interp
 
     public sealed class M3gGraphics3D : JM3GObject
     {
-        public readonly object SyncRoot = new object();
+        // Shares the frame lock: rendering writes the back buffer that Graphics draws and flushes use.
+        public readonly object SyncRoot = FrameLock.Sync;
         public JGraphics BoundTarget;
         public object RawTarget;
         public int ViewportX, ViewportY, ViewportW, ViewportH;
@@ -1721,6 +1722,14 @@ namespace MicroEmu.Interp
 
         public static object New(string className, string desc = null, object[] args = null)
         {
+            lock (FrameLock.Sync)
+            {
+                return NewCore(className, desc, args);
+            }
+        }
+
+        private static object NewCore(string className, string desc, object[] args)
+        {
             switch (className)
             {
                 case "javax/microedition/m3g/Graphics3D": return _graphics3D;
@@ -1864,7 +1873,18 @@ namespace MicroEmu.Interp
             return ht;
         }
 
+        // Dual-core: the game thread edits the scene graph while the UI thread or another interpreted
+        // thread may render it. Every M3G call runs under the one frame lock, so scene edits and
+        // rendering never overlap. Re-entrant on the same thread (Graphics3D calls lock SyncRoot too).
         public static object InvokeVirtual(Vm vm, JM3GObject recv, string name, string desc, object[] args)
+        {
+            lock (FrameLock.Sync)
+            {
+                return InvokeVirtualCore(vm, recv, name, desc, args);
+            }
+        }
+
+        private static object InvokeVirtualCore(Vm vm, JM3GObject recv, string name, string desc, object[] args)
         {
             if (recv == null) return DefaultReturn(desc);
             // java.lang.Object methods
