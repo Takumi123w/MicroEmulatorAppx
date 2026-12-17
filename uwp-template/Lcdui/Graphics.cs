@@ -359,23 +359,33 @@ namespace MicroEmu.Lcdui
             int y0 = Math.Max(_clipY, Math.Min(y1, Math.Min(y2, y3)));
             int xEnd = Math.Min(_clipX + _clipW - 1, Math.Max(x1, Math.Max(x2, x3)));
             int yEnd = Math.Min(_clipY + _clipH - 1, Math.Max(y1, Math.Max(y2, y3)));
+            if (x0 > xEnd || y0 > yEnd) return;
             int e12x = x2 - x1, e12y = y2 - y1;
             int e23x = x3 - x2, e23y = y3 - y2;
             int e31x = x1 - x3, e31y = y1 - y3;
+            int daDx = -2 * e12y, dbDx = -2 * e23y, dcDx = -2 * e31y;
+            int daDy = 2 * e12x, dbDy = 2 * e23x, dcDy = 2 * e31x;
+            int dx01 = 2 * (x0 - x1) + 1, dy01 = 2 * (y0 - y1) + 1;
+            int dx02 = 2 * (x0 - x2) + 1, dy02 = 2 * (y0 - y2) + 1;
+            int dx03 = 2 * (x0 - x3) + 1, dy03 = 2 * (y0 - y3) + 1;
+            int aRow = e12x * dy01 - e12y * dx01;
+            int bRow = e23x * dy02 - e23y * dx02;
+            int cRow = e31x * dy03 - e31y * dx03;
             for (int py = y0; py <= yEnd; py++)
             {
                 int row = py * _bufferWidth;
-                int dy1 = 2 * (py - y1) + 1;
-                int dy2 = 2 * (py - y2) + 1;
-                int dy3 = 2 * (py - y3) + 1;
+                int a = aRow, b = bRow, c = cRow;
                 for (int px = x0; px <= xEnd; px++)
                 {
-                    int a = e12x * dy1 - e12y * (2 * (px - x1) + 1);
-                    int b = e23x * dy2 - e23y * (2 * (px - x2) + 1);
-                    int c = e31x * dy3 - e31y * (2 * (px - x3) + 1);
                     if ((a >= 0 && b >= 0 && c >= 0) || (a <= 0 && b <= 0 && c <= 0))
                         _buffer[row + px] = _color;
+                    a += daDx;
+                    b += dbDx;
+                    c += dcDx;
                 }
+                aRow += daDy;
+                bRow += dbDy;
+                cRow += dcDy;
             }
         }
 
@@ -468,23 +478,28 @@ namespace MicroEmu.Lcdui
             int dxEnd = Math.Min(dw, clipRight - baseDestX);
             if (dxStart >= dxEnd || dyStart >= dyEnd) return;
 
+            // Hoist the transform mapping out of the per-pixel loop into linear index steps.
+            int sx0, sy0, stepX, stepY;
+            switch (transform)
+            {
+                case 1: sx0 = xs; sy0 = ys + h - 1; stepX = 1; stepY = -rotStride; break; // TRANS_MIRROR_ROT180
+                case 2: sx0 = xs + w - 1; sy0 = ys; stepX = -1; stepY = rotStride; break; // TRANS_MIRROR
+                case 3: sx0 = xs + w - 1; sy0 = ys + h - 1; stepX = -1; stepY = -rotStride; break; // TRANS_ROT180
+                case 4: sx0 = xs; sy0 = ys; stepX = rotStride; stepY = 1; break; // TRANS_MIRROR_ROT270
+                case 5: sx0 = xs; sy0 = ys + h - 1; stepX = -rotStride; stepY = 1; break; // TRANS_ROT90
+                case 6: sx0 = xs + w - 1; sy0 = ys; stepX = rotStride; stepY = -1; break; // TRANS_ROT270
+                default: sx0 = xs + w - 1; sy0 = ys + h - 1; stepX = -rotStride; stepY = -1; break; // TRANS_MIRROR_ROT90 (7)
+            }
+            int srcRowBase = sy0 * rotStride + sx0 + dyStart * stepY + dxStart * stepX;
+
             for (int dy = dyStart; dy < dyEnd; dy++)
             {
                 int dstRow = (baseDestY + dy) * _bufferWidth + baseDestX;
+                int srcIdx = srcRowBase;
                 for (int dx = dxStart; dx < dxEnd; dx++)
                 {
-                    int sx, sy;
-                    switch (transform)
-                    {
-                        case 1: sx = dx; sy = h - 1 - dy; break; // TRANS_MIRROR_ROT180
-                        case 2: sx = w - 1 - dx; sy = dy; break; // TRANS_MIRROR
-                        case 3: sx = w - 1 - dx; sy = h - 1 - dy; break; // TRANS_ROT180
-                        case 4: sx = dy; sy = dx; break; // TRANS_MIRROR_ROT270
-                        case 5: sx = dy; sy = h - 1 - dx; break; // TRANS_ROT90
-                        case 6: sx = w - 1 - dy; sy = dx; break; // TRANS_ROT270
-                        default: sx = w - 1 - dy; sy = h - 1 - dx; break; // TRANS_MIRROR_ROT90 (7)
-                    }
-                    int src = rotSrc[(ys + sy) * rotStride + xs + sx];
+                    int src = rotSrc[srcIdx];
+                    srcIdx += stepX;
                     int sa = (src >> 24) & 0xFF;
                     if (sa == 0) continue;
                     int idx = dstRow + dx;
@@ -493,6 +508,7 @@ namespace MicroEmu.Lcdui
                     if (sa == 255) _buffer[idx] = unchecked((int)0xFF000000) | (src & 0x00FFFFFF);
                     else Blend(src, idx);
                 }
+                srcRowBase += stepY;
             }
         }
 

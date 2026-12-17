@@ -27,7 +27,12 @@ namespace MicroEmu.Interp
         internal void SetField(string key, object v)
         {
             Fields[key] = v;
-            LastField = new FieldMemo(key, v);
+            var memo = LastField;
+            if (memo != null && ReferenceEquals(key, memo.Key))
+            {
+                if (!ReferenceEquals(memo.Value, v))
+                    LastField = new FieldMemo(key, v);
+            }
         }
     }
 
@@ -688,12 +693,14 @@ namespace MicroEmu.Interp
         internal static bool TryEnterGil(int timeoutMs) { return true; }
         internal static void YieldIfWaiting() { }
 
-        // Java Thread.yield() / Canvas.serviceRepaints(): give up the CPU slice cleanly so
-        // other threads (including UI repaint) are scheduled without a timer delay.
+        // Java Thread.yield() / Canvas.serviceRepaints(): give up the CPU slice cleanly without
+        // allocating a Task per call (tight busy-wait loops like Gameloft's run() call this heavily).
+        [ThreadStatic] private static System.Threading.SpinWait _yieldSpin;
+
         internal static void YieldThread()
         {
             if (SuppressYield || MonitorDepth != 0) return;
-            System.Threading.Tasks.Task.Run(() => { }).Wait();
+            _yieldSpin.SpinOnce();
         }
 
         internal static void ReleaseGilWhileBlocked() { }
