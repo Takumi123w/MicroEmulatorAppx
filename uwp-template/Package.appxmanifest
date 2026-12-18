@@ -8,7 +8,7 @@
     Name="TakuruKagami.MicroEmulator"
     Publisher="CN=TakuruKagami"
     Version="1.0.0.0" />
-  <mp:PhoneIdentity PhoneProductId="b2c3d4e5-f6a7-4890-bcde-2345678901bc" PhonePublisherId="00000000-0000-0000-0000-000000000000"/>
+  <mp:PhoneIdentity PhoneProductId="0c06970e-9635-4059-8d23-d49214e37275" PhonePublisherId="00000000-0000-0000-0000-000000000000"/>
   <Properties>
     <DisplayName>MicroEmulator</DisplayName>
     <PublisherDisplayName>TakuruKagami</PublisherDisplayName>
