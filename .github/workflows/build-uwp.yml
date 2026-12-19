@@ -58,20 +58,6 @@ jobs:
           $xml.Save($manifestPath)
           Write-Host "Manifest version set to $($xml.Package.Identity.Version)"
 
-      - name: Build native C++ JitBridge (ARM)
-        continue-on-error: true
-        shell: pwsh
-        run: |
-          msbuild uwp-template/JitBridge/JitBridge.vcxproj `
-            /p:Configuration=Release `
-            /p:Platform=ARM `
-            /p:WindowsTargetPlatformVersion=10.0.19041.0
-          if (Test-Path "uwp-template/JitBridge/bin/ARM/Release/JitBridge.dll") {
-            Write-Host "JitBridge.dll built successfully."
-          } else {
-            Write-Warning "JitBridge.dll not produced; falling back to managed RegisterIR."
-          }
-
       - name: Restore NuGet packages
         run: msbuild uwp-template/LumiaApp.csproj /t:Restore /p:Configuration=Release /p:Platform=ARM
 
