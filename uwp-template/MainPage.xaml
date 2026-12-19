@@ -180,5 +180,9 @@
             </ScrollViewer>
         </Grid>
         <Grid x:Name="AudioHostGrid" Width="0" Height="0" IsHitTestVisible="False"/>
+        <!-- Always-on JIT status overlay (diagnostic). Does not take input. -->
+        <Border VerticalAlignment="Top" HorizontalAlignment="Left" Background="#B0000000" Padding="6,3" Margin="4,4,0,0" IsHitTestVisible="False">
+            <TextBlock x:Name="TxtJitStatus" Text="JIT: starting..." Foreground="#FFFF66" FontFamily="Consolas" FontSize="11" TextWrapping="NoWrap"/>
+        </Border>
     </Grid>
 </Page>

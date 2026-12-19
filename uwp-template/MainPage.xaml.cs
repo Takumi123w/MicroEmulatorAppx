@@ -101,6 +101,27 @@ namespace LumiaApp
         private readonly List<InputEvent> _inputQueue = new List<InputEvent>();
         private bool _inputWorkerRunning;
 
+        private void UpdateJitStatusOverlay()
+        {
+            if (TxtJitStatus == null) return;
+            try
+            {
+                bool native = NativeThumb2Bridge.IsAvailable;
+                TxtJitStatus.Text =
+                    "JIT native: " + (native ? "ON" : "OFF") + "  [" + NativeThumb2Bridge.Status + "]\n" +
+                    "backend=" + Jit.ActiveBackend +
+                    "  compiled=" + Jit.CompiledCount +
+                    " thumb2=" + Jit.Thumb2CompiledCount +
+                    " regIR=" + Jit.RegCompiledCount +
+                    " expr=" + Jit.ExprCompiledCount +
+                    " failed=" + Jit.FailedCount;
+            }
+            catch (Exception ex)
+            {
+                TxtJitStatus.Text = "JIT status error: " + ex.GetType().Name + ": " + ex.Message;
+            }
+        }
+
         public MainPage()
         {
             this.InitializeComponent();
@@ -122,6 +143,12 @@ namespace LumiaApp
             this.Loaded += MainPage_Loaded;
             this.KeyDown += Page_KeyDown;
             this.KeyUp += Page_KeyUp;
+
+            // Always-on JIT status overlay: refreshed once a second.
+            var jitTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+            jitTimer.Tick += (s, e) => UpdateJitStatusOverlay();
+            jitTimer.Start();
+            UpdateJitStatusOverlay();
 
             // Build the keypad here, after InitializeComponent has assigned the named elements.
             // Do not wire the checkbox events in XAML: IsChecked="True" raises Checked while the

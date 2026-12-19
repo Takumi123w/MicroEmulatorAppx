@@ -97,6 +97,13 @@ namespace MicroEmu.Interp
         private static int _state = -1; // -1 unknown, 0 unavailable, 1 ready
         private static int _execMode = -1;
         private static IntPtr _helpersPtr;
+        private static string _status = "not checked yet";
+
+        // Human-readable result of the last availability check (for the on-screen JIT overlay).
+        public static string Status
+        {
+            get { return _status; }
+        }
 
         // Keep callback delegates rooted forever so GC cannot collect them.
         private static FnCtxIntInt _cbAload;
@@ -139,20 +146,29 @@ namespace MicroEmu.Interp
                     st = _state;
                     if (st >= 0) return st == 1;
                     bool ok = false;
+                    int selftest = int.MinValue;
                     try
                     {
                         int mode = jb_probe_exec_memory();
                         Volatile.Write(ref _execMode, mode);
-                        if (mode > 0 && jb_selftest_thumb2() == 42)
+                        if (mode > 0)
+                        {
+                            selftest = jb_selftest_thumb2();
+                        }
+                        if (mode > 0 && selftest == 42)
                         {
                             RegisterCallbacks();
                             _helpersPtr = jb_get_helpers();
                             ok = _helpersPtr != IntPtr.Zero;
                         }
+                        _status = "probe=" + mode + " selftest=" + (selftest == int.MinValue ? "skipped" : selftest.ToString())
+                                + " helpers=" + (ok ? "ok" : "null");
                     }
-                    catch (DllNotFoundException) { ok = false; }
-                    catch (BadImageFormatException) { ok = false; }
-                    catch (Exception) { ok = false; }
+                    catch (Exception ex)
+                    {
+                        ok = false;
+                        _status = "exception=" + ex.GetType().Name + ": " + ex.Message;
+                    }
                     Volatile.Write(ref _state, ok ? 1 : 0);
                     return ok;
                 }
