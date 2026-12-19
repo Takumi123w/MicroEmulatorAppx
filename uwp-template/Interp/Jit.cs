@@ -1,9 +1,14 @@
-// Tiered Expression-Tree JIT compiler for hot Java bytecode methods.
-// 100% UWP-safe (no System.Reflection.Emit, no unsafe code, C# 7.3 compatible).
-// Lowers type-consistent bytecode + Exec superinstructions into strongly-typed
-// CLR expression trees (eliminating Slot boxing, switch dispatch, and operand
-// stack array traffic). Falls back cleanly to Exec.Run for ineligible methods
-// or runtimes where Expression.Compile() is unsupported.
+// Tiered JIT compiler for MicroEmu.Interp.
+// Two UWP-safe backends (zero System.Reflection.Emit, zero unsafe, C# 7.3):
+//   1. RegisterIR (UWP / Windows 10 Mobile default):
+//      Compiles type-consistent Java bytecode + Exec superinstructions into a compact
+//      register-based instruction stream operating on unboxed thread-local int[]/long[]/
+//      float[]/double[]/object[] register files. Eliminates 32-byte Slot struct copying,
+//      .T tag checks, and operand stack (sp) traffic without falling back to the slow
+//      boxing System.Linq.Expressions.Interpreter on UWP.
+//   2. ExpressionTree (desktop CoreCLR default when native emit is available):
+//      Lowers the same verified IR to strongly-typed CLR Expression Trees compiled to
+//      native machine code via DynamicMethod.
 using System;
 using System.Collections.Generic;
 using System.Linq.Expressions;
@@ -12,24 +17,53 @@ using System.Threading;
 
 namespace MicroEmu.Interp
 {
+    public enum JitBackend
+    {
+        Auto = 0,
+        RegisterIR = 1,
+        ExpressionTree = 2
+    }
+
     public static class Jit
     {
-#if NETFX_CORE || WINDOWS_UWP
-        // On UWP (Windows 10 Mobile / AppContainer), System.Linq.Expressions.Compile()
-        // falls back to System.Linq.Expressions.Interpreter (a boxing object[] AST loop),
-        // which is slower than Exec.cs's zero-boxing superinstruction engine.
-        public static volatile bool Enabled = false;
-#else
         public static volatile bool Enabled = true;
-#endif
+        public static volatile JitBackend PreferredBackend = JitBackend.Auto;
         public static int Threshold = 64;
 
         private static int _compiledCount;
         private static int _failedCount;
+        private static int _regCompiledCount;
+        private static int _exprCompiledCount;
         private static int _nativeProbeState; // 0 = unknown, 1 = native emit supported, -1 = interpreted fallback
 
         public static int CompiledCount { get { return Volatile.Read(ref _compiledCount); } }
+        public static int RegCompiledCount { get { return Volatile.Read(ref _regCompiledCount); } }
+        public static int ExprCompiledCount { get { return Volatile.Read(ref _exprCompiledCount); } }
         public static int FailedCount { get { return Volatile.Read(ref _failedCount); } }
+
+        public static JitBackend ActiveBackend
+        {
+            get
+            {
+                var pref = PreferredBackend;
+                if (pref == JitBackend.RegisterIR) return JitBackend.RegisterIR;
+                if (pref == JitBackend.ExpressionTree)
+                    return IsNativeBackendAvailable() ? JitBackend.ExpressionTree : JitBackend.RegisterIR;
+#if NETFX_CORE || WINDOWS_UWP
+                return JitBackend.RegisterIR;
+#else
+                return IsNativeBackendAvailable() ? JitBackend.ExpressionTree : JitBackend.RegisterIR;
+#endif
+            }
+        }
+
+        public static void ResetStats()
+        {
+            Volatile.Write(ref _compiledCount, 0);
+            Volatile.Write(ref _regCompiledCount, 0);
+            Volatile.Write(ref _exprCompiledCount, 0);
+            Volatile.Write(ref _failedCount, 0);
+        }
 
         public static bool IsNativeBackendAvailable()
         {
@@ -55,12 +89,6 @@ namespace MicroEmu.Interp
             }
             Volatile.Write(ref _nativeProbeState, ok ? 1 : -1);
             return ok;
-        }
-
-        public static void ResetStats()
-        {
-            Volatile.Write(ref _compiledCount, 0);
-            Volatile.Write(ref _failedCount, 0);
         }
 
         private enum JType : byte
@@ -115,7 +143,7 @@ namespace MicroEmu.Interp
             return JType.Conflict;
         }
 
-        // Cached reflection MethodInfos for Expression.Call lowering.
+        // Cached reflection MethodInfos for ExpressionTree backend.
         private static readonly MethodInfo M_SlotInt = typeof(Slots).GetMethod("Int", new[] { typeof(Slot) });
         private static readonly MethodInfo M_SlotLong = typeof(Slots).GetMethod("Long", new[] { typeof(Slot) });
         private static readonly MethodInfo M_SlotFloat = typeof(Slots).GetMethod("Float", new[] { typeof(Slot) });
@@ -151,14 +179,6 @@ namespace MicroEmu.Interp
 
         internal static Func<Vm, Slot[], object> TryCompile(JMethod m)
         {
-            if (!IsNativeBackendAvailable())
-            {
-                Enabled = false;
-                Volatile.Write(ref m.JitState, -1);
-                return null;
-            }
-
-            // Claim compilation atomically so two threads don't compile the same method concurrently.
             if (Interlocked.CompareExchange(ref m.JitState, 1, 0) != 0)
                 return Volatile.Read(ref m.JitCompiled);
 
@@ -178,7 +198,6 @@ namespace MicroEmu.Interp
                     return null;
                 }
 
-                // Step 1: Identify branch targets and backward branch targets (for cooperative stop checks).
                 var isTarget = new bool[insns.Length];
                 var isBackTarget = new bool[insns.Length];
                 bool hasLoop;
@@ -188,8 +207,6 @@ namespace MicroEmu.Interp
                     Volatile.Write(ref m.JitState, -1);
                     return null;
                 }
-                // Only JIT methods that benefit on ARM32 CoreCLR: loops, or meaningful pure-compute leaves.
-                // Skip thin call wrappers where Expression.Compile() overhead and call bridging lose to Exec.CallDirect.
                 if (!hasLoop && (callCount > 0 || insns.Length < 8))
                 {
                     Volatile.Write(ref m.JitState, -1);
@@ -201,7 +218,6 @@ namespace MicroEmu.Interp
                     return null;
                 }
 
-                // Step 2: Abstract stack/local type inference across the CFG.
                 JType[][] stackIn;
                 JType[] localTypes;
                 bool[] reachable;
@@ -212,8 +228,19 @@ namespace MicroEmu.Interp
                     return null;
                 }
 
-                // Step 3: Build strongly-typed CLR Expression Tree.
-                var fn = BuildExpression(m, insns, stackIn, localTypes, reachable, isTarget, isBackTarget);
+                var backend = ActiveBackend;
+                Func<Vm, Slot[], object> fn;
+                if (backend == JitBackend.ExpressionTree)
+                {
+                    fn = BuildExpression(m, insns, stackIn, localTypes, reachable, isTarget, isBackTarget);
+                    if (fn != null) Interlocked.Increment(ref _exprCompiledCount);
+                }
+                else
+                {
+                    fn = BuildRegisterIr(m, insns, stackIn, localTypes, reachable, isTarget, isBackTarget);
+                    if (fn != null) Interlocked.Increment(ref _regCompiledCount);
+                }
+
                 if (fn == null)
                 {
                     Volatile.Write(ref m.JitState, -1);
@@ -227,8 +254,8 @@ namespace MicroEmu.Interp
             }
             catch (PlatformNotSupportedException)
             {
-                Enabled = false;
                 Volatile.Write(ref m.JitState, -1);
+                Interlocked.Increment(ref _failedCount);
                 return null;
             }
             catch (NotSupportedException)
@@ -261,7 +288,6 @@ namespace MicroEmu.Interp
             for (int i = 0; i < insns.Length; i++)
             {
                 int op = insns[i].Op;
-                // Bail out on unsupported rare opcodes up front.
                 switch (op)
                 {
                     case 93:  // dup2_x1
@@ -269,7 +295,7 @@ namespace MicroEmu.Interp
                     case 168: // jsr
                     case 169: // ret
                     case 186: // invokedynamic
-                    case 187: // new (may allocate Uninit placeholder for library classes)
+                    case 187: // new
                     case 191: // athrow
                     case 194: // monitorenter
                     case 195: // monitorexit
@@ -309,15 +335,15 @@ namespace MicroEmu.Interp
                     var mr = (Exec.MemberRef)insns[i].Obj;
                     if (mr != null)
                     {
-                        // Skip <init> invokespecial (could be targeting Uninit placeholder)
                         if (op == 183 && mr.Name == "<init>") return false;
-                        // Keep Graphics-heavy methods in Exec.Run so they hit zero-boxing TryInvokeGraphicsFast.
                         if (op == 182 && mr.Owner == "javax/microedition/lcdui/Graphics") return false;
                     }
                 }
             }
             return true;
         }
+
+        // ---------- Type inference (shared by both backends) ----------
 
         private static bool InferTypes(
             JMethod m,
@@ -331,7 +357,6 @@ namespace MicroEmu.Interp
             reachable = new bool[n];
             localTypes = new JType[Math.Max(1, m.MaxLocals)];
 
-            // Seed parameter local types from method descriptor.
             int li = 0;
             if (!m.IsStatic)
             {
@@ -410,8 +435,7 @@ namespace MicroEmu.Interp
                     case Exec.OP_ALOAD0_GETFIELD:
                     {
                         if (!ExpectLocalObj(localTypes, 0)) return false;
-                        var fr = (Exec.FieldRef)insn.Obj;
-                        stack.Add(TypeFromDesc(fr.Desc));
+                        stack.Add(TypeFromDesc(((Exec.FieldRef)insn.Obj).Desc));
                         break;
                     }
                     case Exec.OP_IINC_GOTO:
@@ -443,9 +467,7 @@ namespace MicroEmu.Interp
                         if (!ExpectLocalInt(localTypes, insn.Arg1) || !ExpectLocalInt(localTypes, insn.Arg2)) return false;
                         branchTarget = insn.Target;
                         break;
-                    case Exec.OP_ICONST:
-                        stack.Add(JType.Int);
-                        break;
+                    case Exec.OP_ICONST: stack.Add(JType.Int); break;
                     case Exec.OP_LOAD:
                     {
                         var lt = GetLocal(localTypes, insn.Arg1);
@@ -454,12 +476,9 @@ namespace MicroEmu.Interp
                         break;
                     }
                     case Exec.OP_STORE:
-                    {
                         if (stack.Count < 1) return false;
-                        var vt = Pop(stack);
-                        if (!AssignLocal(localTypes, insn.Arg1, vt)) return false;
+                        if (!AssignLocal(localTypes, insn.Arg1, Pop(stack))) return false;
                         break;
-                    }
                     case Exec.OP_LDC:
                     {
                         object v = insn.Obj;
@@ -470,12 +489,12 @@ namespace MicroEmu.Interp
                         else stack.Add(v == null ? JType.Null : JType.Obj);
                         break;
                     }
-                    case 0: break; // nop
+                    case 0: break;
                     case 1: stack.Add(JType.Null); break;
                     case 9: case 10: stack.Add(JType.Long); break;
                     case 11: case 12: case 13: stack.Add(JType.Float); break;
                     case 14: case 15: stack.Add(JType.Double); break;
-                    case 46: case 51: case 52: case 53: // iaload, baload, caload, saload
+                    case 46: case 51: case 52: case 53:
                         if (stack.Count < 2) return false; Pop(stack); Pop(stack); stack.Add(JType.Int); break;
                     case 47: if (stack.Count < 2) return false; Pop(stack); Pop(stack); stack.Add(JType.Long); break;
                     case 48: if (stack.Count < 2) return false; Pop(stack); Pop(stack); stack.Add(JType.Float); break;
@@ -483,25 +502,23 @@ namespace MicroEmu.Interp
                     case 50: if (stack.Count < 2) return false; Pop(stack); Pop(stack); stack.Add(JType.Obj); break;
                     case 79: case 80: case 81: case 82: case 83: case 84: case 85: case 86:
                         if (stack.Count < 3) return false; Pop(stack); Pop(stack); Pop(stack); break;
-                    case 87: // pop
-                        if (stack.Count < 1) return false; Pop(stack); break;
-                    case 88: // pop2
+                    case 87: if (stack.Count < 1) return false; Pop(stack); break;
+                    case 88:
                     {
                         if (stack.Count < 1) return false;
                         var v1 = Pop(stack);
                         if (!IsCat2(v1)) { if (stack.Count < 1) return false; Pop(stack); }
                         break;
                     }
-                    case 89: // dup
-                        if (stack.Count < 1) return false; stack.Add(stack[stack.Count - 1]); break;
-                    case 90: // dup_x1
+                    case 89: if (stack.Count < 1) return false; stack.Add(stack[stack.Count - 1]); break;
+                    case 90:
                     {
                         if (stack.Count < 2) return false;
                         var v1 = Pop(stack); var v2 = Pop(stack);
                         stack.Add(v1); stack.Add(v2); stack.Add(v1);
                         break;
                     }
-                    case 91: // dup_x2
+                    case 91:
                     {
                         if (stack.Count < 2) return false;
                         var v1 = Pop(stack); var v2 = Pop(stack);
@@ -509,7 +526,7 @@ namespace MicroEmu.Interp
                         else { if (stack.Count < 1) return false; var v3 = Pop(stack); stack.Add(v1); stack.Add(v3); stack.Add(v2); stack.Add(v1); }
                         break;
                     }
-                    case 92: // dup2
+                    case 92:
                     {
                         if (stack.Count < 1) return false;
                         var v1 = Pop(stack);
@@ -517,24 +534,24 @@ namespace MicroEmu.Interp
                         else { if (stack.Count < 1) return false; var v2 = Pop(stack); stack.Add(v2); stack.Add(v1); stack.Add(v2); stack.Add(v1); }
                         break;
                     }
-                    case 95: // swap
+                    case 95:
                     {
                         if (stack.Count < 2) return false;
                         var v1 = Pop(stack); var v2 = Pop(stack);
                         stack.Add(v1); stack.Add(v2);
                         break;
                     }
-                    case 96: case 100: case 104: case 108: case 112: // iadd..irem
-                    case 120: case 122: case 124: // ishl..iushr
-                    case 126: case 128: case 130: // iand..ixor
+                    case 96: case 100: case 104: case 108: case 112:
+                    case 120: case 122: case 124:
+                    case 126: case 128: case 130:
                         if (stack.Count < 2) return false; Pop(stack); Pop(stack); stack.Add(JType.Int); break;
-                    case 97: case 101: case 105: case 109: case 113: // ladd..lrem
-                    case 121: case 123: case 125: // lshl..lushr
-                    case 127: case 129: case 131: // land..lxor
+                    case 97: case 101: case 105: case 109: case 113:
+                    case 121: case 123: case 125:
+                    case 127: case 129: case 131:
                         if (stack.Count < 2) return false; Pop(stack); Pop(stack); stack.Add(JType.Long); break;
-                    case 98: case 102: case 106: case 110: case 114: // fadd..frem
+                    case 98: case 102: case 106: case 110: case 114:
                         if (stack.Count < 2) return false; Pop(stack); Pop(stack); stack.Add(JType.Float); break;
-                    case 99: case 103: case 107: case 111: case 115: // dadd..drem
+                    case 99: case 103: case 107: case 111: case 115:
                         if (stack.Count < 2) return false; Pop(stack); Pop(stack); stack.Add(JType.Double); break;
                     case 116: if (stack.Count < 1) return false; Pop(stack); stack.Add(JType.Int); break;
                     case 117: if (stack.Count < 1) return false; Pop(stack); stack.Add(JType.Long); break;
@@ -562,13 +579,13 @@ namespace MicroEmu.Interp
                         if (stack.Count < 1) return false; Pop(stack); fallsThrough = false; break;
                     case 177:
                         fallsThrough = false; break;
-                    case 178: // getstatic
+                    case 178:
                         stack.Add(TypeFromDesc(((Exec.FieldRef)insn.Obj).Desc)); break;
-                    case 179: // putstatic
+                    case 179:
                         if (stack.Count < 1) return false; Pop(stack); break;
-                    case 180: // getfield
+                    case 180:
                         if (stack.Count < 1) return false; Pop(stack); stack.Add(TypeFromDesc(((Exec.FieldRef)insn.Obj).Desc)); break;
-                    case 181: // putfield
+                    case 181:
                         if (stack.Count < 2) return false; Pop(stack); Pop(stack); break;
                     case 182: case 183: case 184: case 185:
                     {
@@ -578,19 +595,16 @@ namespace MicroEmu.Interp
                         for (int a = 0; a < nArgs; a++) Pop(stack);
                         if (op != 184) { if (stack.Count < 1) return false; Pop(stack); }
                         if (!mr.ReturnsVoid)
-                        {
-                            string ret = mr.Desc.Substring(mr.Desc.IndexOf(')') + 1);
-                            stack.Add(TypeFromDesc(ret));
-                        }
+                            stack.Add(TypeFromDesc(mr.Desc.Substring(mr.Desc.IndexOf(')') + 1)));
                         break;
                     }
-                    case 188: case 189: // newarray, anewarray
+                    case 188: case 189:
                         if (stack.Count < 1) return false; Pop(stack); stack.Add(JType.Obj); break;
-                    case 190: // arraylength
+                    case 190:
                         if (stack.Count < 1) return false; Pop(stack); stack.Add(JType.Int); break;
-                    case 192: // checkcast
+                    case 192:
                         if (stack.Count < 1) return false; Pop(stack); stack.Add(JType.Obj); break;
-                    case 193: // instanceof
+                    case 193:
                         if (stack.Count < 1) return false; Pop(stack); stack.Add(JType.Int); break;
                     default:
                         return false;
@@ -601,17 +615,12 @@ namespace MicroEmu.Interp
                     if (i + 1 >= n) return false;
                     if (!MergeSucc(i + 1, stack, stackIn, reachable, worklist)) return false;
                 }
-                if (branchTarget >= 0)
-                {
-                    if (!MergeSucc(branchTarget, stack, stackIn, reachable, worklist)) return false;
-                }
+                if (branchTarget >= 0 && !MergeSucc(branchTarget, stack, stackIn, reachable, worklist)) return false;
                 if (switchData != null)
                 {
                     if (!MergeSucc(switchData.DefaultTarget, stack, stackIn, reachable, worklist)) return false;
                     for (int k = 0; k < switchData.Targets.Length; k++)
-                    {
                         if (!MergeSucc(switchData.Targets[k], stack, stackIn, reachable, worklist)) return false;
-                    }
                 }
             }
 
@@ -663,19 +672,1112 @@ namespace MicroEmu.Interp
             return true;
         }
 
-        private static bool ExpectLocalInt(JType[] localTypes, int idx)
+        private static bool ExpectLocalInt(JType[] localTypes, int idx) { return GetLocal(localTypes, idx) == JType.Int; }
+        private static bool ExpectLocalObj(JType[] localTypes, int idx) { var t = GetLocal(localTypes, idx); return t == JType.Obj || t == JType.Null; }
+
+        // =====================================================================
+        // Backend 1: Typed Register-Based Compiled IR (UWP / ARM32 default)
+        // Zero Slot struct copying, zero .T tag checks, zero operand stack sp.
+        // =====================================================================
+
+        private const byte
+            R_NOP = 0,
+            R_MOV_I = 1, R_MOV_L = 2, R_MOV_F = 3, R_MOV_D = 4, R_MOV_O = 5,
+            R_CONST_I = 6, R_CONST_L = 7, R_CONST_F = 8, R_CONST_D = 9, R_CONST_O = 10,
+            R_IADD = 11, R_ISUB = 12, R_IMUL = 13, R_IDIV = 14, R_IREM = 15,
+            R_IAND = 16, R_IOR = 17, R_IXOR = 18, R_ISHL = 19, R_ISHR = 20, R_IUSHR = 21,
+            R_IADDC = 22, R_ISUBC = 23, R_IMULC = 24, R_IANDC = 25, R_ISHLC = 26, R_ISHRC = 27, R_IUSHRC = 28,
+            R_IINC = 29, R_IINC_GOTO = 30,
+            R_LADD = 31, R_LSUB = 32, R_LMUL = 33, R_LDIV = 34, R_LREM = 35,
+            R_LAND = 36, R_LOR = 37, R_LXOR = 38, R_LSHL = 39, R_LSHR = 40, R_LUSHR = 41,
+            R_FADD = 42, R_FSUB = 43, R_FMUL = 44, R_FDIV = 45, R_FREM = 46,
+            R_DADD = 47, R_DSUB = 48, R_DMUL = 49, R_DDIV = 50, R_DREM = 51,
+            R_INEG = 52, R_LNEG = 53, R_FNEG = 54, R_DNEG = 55,
+            R_I2L = 56, R_I2F = 57, R_I2D = 58, R_L2I = 59, R_L2F = 60, R_L2D = 61,
+            R_F2I = 62, R_F2L = 63, R_F2D = 64, R_D2I = 65, R_D2L = 66, R_D2F = 67,
+            R_I2B = 68, R_I2C = 69, R_I2S = 70,
+            R_LCMP = 71, R_FCMPL = 72, R_FCMPG = 73, R_DCMPL = 74, R_DCMPG = 75,
+            R_IALOAD = 76, R_LALOAD = 77, R_FALOAD = 78, R_DALOAD = 79, R_AALOAD = 80, R_BALOAD = 81, R_CALOAD = 82, R_SALOAD = 83,
+            R_IASTORE = 84, R_LASTORE = 85, R_FASTORE = 86, R_DASTORE = 87, R_AASTORE = 88, R_BASTORE = 89, R_CASTORE = 90, R_SASTORE = 91,
+            R_ARRAYLEN = 92, R_NEWARRAY = 93, R_ANEWARRAY = 94, R_CHECKCAST = 95, R_INSTANCEOF = 96,
+            R_GOTO = 97,
+            R_IFZ_BASE = 98,      // 98..103
+            R_IFICMP_BASE = 104,  // 104..109
+            R_IFICMPC_BASE = 110, // 110..115
+            R_IFACMPEQ = 116, R_IFACMPNE = 117, R_IFNULL = 118, R_IFNONNULL = 119,
+            R_TABLESWITCH = 120, R_LOOKUPSWITCH = 121,
+            R_RET_I = 122, R_RET_L = 123, R_RET_F = 124, R_RET_D = 125, R_RET_O = 126, R_RET_V = 127,
+            R_GETSTATIC = 128, R_PUTSTATIC = 129, R_GETFIELD = 130, R_PUTFIELD = 131,
+            R_INVOKE = 132,
+            R_CHKSTOP = 133;
+
+        private struct RegInsn
         {
-            var t = GetLocal(localTypes, idx);
-            return t == JType.Int;
+            public byte Op;
+            public byte Flags; // e.g. return/value type or invoke op offset
+            public short D;
+            public short A;
+            public short B;
+            public int Imm;
+            public int Imm2;
+            public object Obj;
         }
 
-        private static bool ExpectLocalObj(JType[] localTypes, int idx)
+        private sealed class RegInvokeInfo
         {
-            var t = GetLocal(localTypes, idx);
-            return t == JType.Obj || t == JType.Null;
+            public int ByteOp;
+            public Exec.MemberRef Mr;
+            public int RecvReg;
+            public int[] ArgRegs;
+            public JType[] ArgTypes;
+            public JType RetType;
         }
 
-        // ---------- Expression Tree Code Generator ----------
+        private sealed class RegSwitchInfo
+        {
+            public int Low;
+            public int DefaultTarget;
+            public int[] Keys;
+            public int[] Targets;
+        }
+
+        private sealed class RegMethod
+        {
+            public JMethod Method;
+            public RegInsn[] Code;
+            public int IntCount, LongCount, FloatCount, DoubleCount, ObjCount;
+            public int[] ParamLocalIdx;
+            public int[] ParamRegIdx;
+            public JType[] ParamTypes;
+            public long[] LongConsts;
+            public float[] FloatConsts;
+            public double[] DoubleConsts;
+        }
+
+        [ThreadStatic] private static Stack<int[]> _irPool;
+        [ThreadStatic] private static Stack<long[]> _lrPool;
+        [ThreadStatic] private static Stack<float[]> _frPool;
+        [ThreadStatic] private static Stack<double[]> _drPool;
+        [ThreadStatic] private static Stack<object[]> _orPool;
+
+        private static int[] RentI(int n)
+        {
+            if (n == 0) return null;
+            var p = _irPool;
+            if (p != null && p.Count > 0) { var a = p.Pop(); if (a.Length >= n) return a; }
+            return new int[Math.Max(8, n)];
+        }
+        private static void ReturnI(int[] a)
+        {
+            if (a == null) return;
+            var p = _irPool ?? (_irPool = new Stack<int[]>(16));
+            if (p.Count < 32) p.Push(a);
+        }
+        private static long[] RentL(int n)
+        {
+            if (n == 0) return null;
+            var p = _lrPool;
+            if (p != null && p.Count > 0) { var a = p.Pop(); if (a.Length >= n) return a; }
+            return new long[Math.Max(4, n)];
+        }
+        private static void ReturnL(long[] a)
+        {
+            if (a == null) return;
+            var p = _lrPool ?? (_lrPool = new Stack<long[]>(8));
+            if (p.Count < 16) p.Push(a);
+        }
+        private static float[] RentF(int n)
+        {
+            if (n == 0) return null;
+            var p = _frPool;
+            if (p != null && p.Count > 0) { var a = p.Pop(); if (a.Length >= n) return a; }
+            return new float[Math.Max(4, n)];
+        }
+        private static void ReturnF(float[] a)
+        {
+            if (a == null) return;
+            var p = _frPool ?? (_frPool = new Stack<float[]>(8));
+            if (p.Count < 16) p.Push(a);
+        }
+        private static double[] RentD(int n)
+        {
+            if (n == 0) return null;
+            var p = _drPool;
+            if (p != null && p.Count > 0) { var a = p.Pop(); if (a.Length >= n) return a; }
+            return new double[Math.Max(4, n)];
+        }
+        private static void ReturnD(double[] a)
+        {
+            if (a == null) return;
+            var p = _drPool ?? (_drPool = new Stack<double[]>(8));
+            if (p.Count < 16) p.Push(a);
+        }
+        private static object[] RentO(int n)
+        {
+            if (n == 0) return null;
+            var p = _orPool;
+            if (p != null && p.Count > 0) { var a = p.Pop(); if (a.Length >= n) return a; }
+            return new object[Math.Max(4, n)];
+        }
+        private static void ReturnO(object[] a, int clearLen)
+        {
+            if (a == null) return;
+            Array.Clear(a, 0, Math.Min(a.Length, clearLen));
+            var p = _orPool ?? (_orPool = new Stack<object[]>(16));
+            if (p.Count < 32) p.Push(a);
+        }
+
+        private sealed class RegAllocator
+        {
+            public int ICount, LCount, FCount, DCount, OCount;
+            private readonly Dictionary<int, int> _stackRegs = new Dictionary<int, int>();
+
+            public int AllocLocal(JType t)
+            {
+                switch (t)
+                {
+                    case JType.Int: return ICount++;
+                    case JType.Long: return LCount++;
+                    case JType.Float: return FCount++;
+                    case JType.Double: return DCount++;
+                    default: return OCount++;
+                }
+            }
+
+            public int StackReg(int depth, JType t)
+            {
+                if (t == JType.Null) t = JType.Obj;
+                int key = (depth << 4) | (byte)t;
+                int r;
+                if (!_stackRegs.TryGetValue(key, out r))
+                {
+                    r = AllocLocal(t);
+                    _stackRegs[key] = r;
+                }
+                return r;
+            }
+        }
+
+        private static Func<Vm, Slot[], object> BuildRegisterIr(
+            JMethod m,
+            Exec.DecodedInsn[] insns,
+            JType[][] stackIn,
+            JType[] localTypes,
+            bool[] reachable,
+            bool[] isTarget,
+            bool[] isBackTarget)
+        {
+            var alloc = new RegAllocator();
+            var localReg = new int[localTypes.Length];
+            for (int i = 0; i < localTypes.Length; i++)
+            {
+                var lt = localTypes[i];
+                if (lt == JType.None) { localReg[i] = -1; continue; }
+                if (lt == JType.Null) lt = JType.Obj;
+                localReg[i] = alloc.AllocLocal(lt);
+            }
+
+            // Collect parameter mapping for fast entry copy.
+            var pLocal = new List<int>();
+            var pReg = new List<int>();
+            var pType = new List<JType>();
+            int li = 0;
+            if (!m.IsStatic)
+            {
+                if (localReg[li] >= 0) { pLocal.Add(li); pReg.Add(localReg[li]); pType.Add(JType.Obj); }
+                li++;
+            }
+            if (m.Params != null)
+            {
+                for (int p = 0; p < m.Params.Length; p++)
+                {
+                    var pt = TypeFromDesc(m.Params[p]);
+                    if (localReg[li] >= 0) { pLocal.Add(li); pReg.Add(localReg[li]); pType.Add(pt); }
+                    li++;
+                    if (IsCat2(pt)) li++;
+                }
+            }
+
+            var lConsts = new List<long>();
+            var fConsts = new List<float>();
+            var dConsts = new List<double>();
+            var outCode = new List<RegInsn>(insns.Length + 8);
+            var insnMap = new int[insns.Length];
+            var branchFixups = new List<int>();
+            var switchFixups = new List<RegSwitchInfo>();
+            var stack = new List<JType>(Math.Max(8, m.MaxStack + 4));
+
+            for (int i = 0; i < insns.Length; i++)
+            {
+                insnMap[i] = outCode.Count;
+                if (!reachable[i]) continue;
+                if (isBackTarget[i]) outCode.Add(new RegInsn { Op = R_CHKSTOP });
+
+                stack.Clear();
+                var curIn = stackIn[i];
+                for (int k = 0; k < curIn.Length; k++) stack.Add(curIn[k]);
+
+                var insn = insns[i];
+                int op = insn.Op;
+
+                switch (op)
+                {
+                    case Exec.OP_ICONST_STORE:
+                        outCode.Add(new RegInsn { Op = R_CONST_I, D = (short)localReg[insn.Arg1], Imm = insn.Arg2 });
+                        break;
+                    case Exec.OP_LOAD_STORE:
+                    {
+                        var lt = localTypes[insn.Arg2];
+                        outCode.Add(new RegInsn { Op = MovOp(lt), D = (short)localReg[insn.Arg1], A = (short)localReg[insn.Arg2] });
+                        break;
+                    }
+                    case Exec.OP_LOAD_ICONST_IADD:
+                    case Exec.OP_LOAD_ICONST_ISUB:
+                    case Exec.OP_LOAD_ICONST_IMUL:
+                    case Exec.OP_LOAD_ICONST_ISHL:
+                    case Exec.OP_LOAD_ICONST_ISHR:
+                    case Exec.OP_LOAD_ICONST_IUSHR:
+                    case Exec.OP_LOAD_ICONST_IAND:
+                    {
+                        byte rop = op == Exec.OP_LOAD_ICONST_IADD ? R_IADDC :
+                                   op == Exec.OP_LOAD_ICONST_ISUB ? R_ISUBC :
+                                   op == Exec.OP_LOAD_ICONST_IMUL ? R_IMULC :
+                                   op == Exec.OP_LOAD_ICONST_ISHL ? R_ISHLC :
+                                   op == Exec.OP_LOAD_ICONST_ISHR ? R_ISHRC :
+                                   op == Exec.OP_LOAD_ICONST_IUSHR ? R_IUSHRC : R_IANDC;
+                        int d = alloc.StackReg(stack.Count, JType.Int);
+                        outCode.Add(new RegInsn { Op = rop, D = (short)d, A = (short)localReg[insn.Arg1], Imm = insn.Arg2 });
+                        break;
+                    }
+                    case Exec.OP_LOAD_LOAD_IADD:
+                    case Exec.OP_LOAD_LOAD_ISUB:
+                    case Exec.OP_LOAD_LOAD_IMUL:
+                    {
+                        byte rop = op == Exec.OP_LOAD_LOAD_IADD ? R_IADD : op == Exec.OP_LOAD_LOAD_ISUB ? R_ISUB : R_IMUL;
+                        int d = alloc.StackReg(stack.Count, JType.Int);
+                        outCode.Add(new RegInsn { Op = rop, D = (short)d, A = (short)localReg[insn.Arg1], B = (short)localReg[insn.Arg2] });
+                        break;
+                    }
+                    case Exec.OP_LOAD_LOAD_IALOAD:
+                    case Exec.OP_LOAD_LOAD_BALOAD:
+                    case Exec.OP_LOAD_LOAD_SALOAD:
+                    case Exec.OP_LOAD_LOAD_AALOAD:
+                    {
+                        byte rop = op == Exec.OP_LOAD_LOAD_IALOAD ? R_IALOAD :
+                                   op == Exec.OP_LOAD_LOAD_BALOAD ? R_BALOAD :
+                                   op == Exec.OP_LOAD_LOAD_SALOAD ? R_SALOAD : R_AALOAD;
+                        var dt = op == Exec.OP_LOAD_LOAD_AALOAD ? JType.Obj : JType.Int;
+                        int d = alloc.StackReg(stack.Count, dt);
+                        outCode.Add(new RegInsn { Op = rop, D = (short)d, A = (short)localReg[insn.Arg1], B = (short)localReg[insn.Arg2] });
+                        break;
+                    }
+                    case Exec.OP_ALOAD0_GETFIELD:
+                    {
+                        var fr = (Exec.FieldRef)insn.Obj;
+                        var ft = TypeFromDesc(fr.Desc);
+                        int d = alloc.StackReg(stack.Count, ft);
+                        outCode.Add(new RegInsn { Op = R_GETFIELD, Flags = (byte)ft, D = (short)d, A = (short)localReg[0], Obj = fr });
+                        break;
+                    }
+                    case Exec.OP_IINC_GOTO:
+                        branchFixups.Add(outCode.Count);
+                        outCode.Add(new RegInsn { Op = R_IINC_GOTO, D = (short)localReg[insn.Arg1], A = (short)insn.Arg2, Imm = insn.Target });
+                        break;
+                    case Exec.OP_LOAD_IFZ_BASE:
+                    case Exec.OP_LOAD_IFZ_BASE + 1:
+                    case Exec.OP_LOAD_IFZ_BASE + 2:
+                    case Exec.OP_LOAD_IFZ_BASE + 3:
+                    case Exec.OP_LOAD_IFZ_BASE + 4:
+                    case Exec.OP_LOAD_IFZ_BASE + 5:
+                        branchFixups.Add(outCode.Count);
+                        outCode.Add(new RegInsn { Op = (byte)(R_IFZ_BASE + (op - Exec.OP_LOAD_IFZ_BASE)), A = (short)localReg[insn.Arg1], Imm = insn.Target });
+                        break;
+                    case Exec.OP_LOAD_ICONST_IF_BASE:
+                    case Exec.OP_LOAD_ICONST_IF_BASE + 1:
+                    case Exec.OP_LOAD_ICONST_IF_BASE + 2:
+                    case Exec.OP_LOAD_ICONST_IF_BASE + 3:
+                    case Exec.OP_LOAD_ICONST_IF_BASE + 4:
+                    case Exec.OP_LOAD_ICONST_IF_BASE + 5:
+                        branchFixups.Add(outCode.Count);
+                        outCode.Add(new RegInsn { Op = (byte)(R_IFICMPC_BASE + (op - Exec.OP_LOAD_ICONST_IF_BASE)), A = (short)localReg[insn.Arg1], B = (short)0, Imm = insn.Target, Imm2 = insn.Arg2 });
+                        break;
+                    case Exec.OP_LOAD_LOAD_IF_BASE:
+                    case Exec.OP_LOAD_LOAD_IF_BASE + 1:
+                    case Exec.OP_LOAD_LOAD_IF_BASE + 2:
+                    case Exec.OP_LOAD_LOAD_IF_BASE + 3:
+                    case Exec.OP_LOAD_LOAD_IF_BASE + 4:
+                    case Exec.OP_LOAD_LOAD_IF_BASE + 5:
+                        branchFixups.Add(outCode.Count);
+                        outCode.Add(new RegInsn { Op = (byte)(R_IFICMP_BASE + (op - Exec.OP_LOAD_LOAD_IF_BASE)), A = (short)localReg[insn.Arg1], B = (short)localReg[insn.Arg2], Imm = insn.Target });
+                        break;
+                    case Exec.OP_ICONST:
+                        outCode.Add(new RegInsn { Op = R_CONST_I, D = (short)alloc.StackReg(stack.Count, JType.Int), Imm = insn.Arg1 });
+                        break;
+                    case Exec.OP_LOAD:
+                    {
+                        var lt = localTypes[insn.Arg1];
+                        int d = alloc.StackReg(stack.Count, lt);
+                        outCode.Add(new RegInsn { Op = MovOp(lt), D = (short)d, A = (short)localReg[insn.Arg1] });
+                        break;
+                    }
+                    case Exec.OP_STORE:
+                    {
+                        JType vt;
+                        int s = PopReg(alloc, stack, out vt);
+                        outCode.Add(new RegInsn { Op = MovOp(localTypes[insn.Arg1]), D = (short)localReg[insn.Arg1], A = (short)s });
+                        break;
+                    }
+                    case Exec.OP_LDC:
+                    {
+                        object v = insn.Obj;
+                        if (v is int)
+                            outCode.Add(new RegInsn { Op = R_CONST_I, D = (short)alloc.StackReg(stack.Count, JType.Int), Imm = (int)v });
+                        else if (v is long)
+                        {
+                            int ci = lConsts.Count; lConsts.Add((long)v);
+                            outCode.Add(new RegInsn { Op = R_CONST_L, D = (short)alloc.StackReg(stack.Count, JType.Long), Imm = ci });
+                        }
+                        else if (v is float)
+                        {
+                            int ci = fConsts.Count; fConsts.Add((float)v);
+                            outCode.Add(new RegInsn { Op = R_CONST_F, D = (short)alloc.StackReg(stack.Count, JType.Float), Imm = ci });
+                        }
+                        else if (v is double)
+                        {
+                            int ci = dConsts.Count; dConsts.Add((double)v);
+                            outCode.Add(new RegInsn { Op = R_CONST_D, D = (short)alloc.StackReg(stack.Count, JType.Double), Imm = ci });
+                        }
+                        else
+                            outCode.Add(new RegInsn { Op = R_CONST_O, D = (short)alloc.StackReg(stack.Count, JType.Obj), Obj = v });
+                        break;
+                    }
+                    case 0: break;
+                    case 1:
+                        outCode.Add(new RegInsn { Op = R_CONST_O, D = (short)alloc.StackReg(stack.Count, JType.Obj), Obj = null });
+                        break;
+                    case 9: case 10:
+                    {
+                        int ci = lConsts.Count; lConsts.Add((long)(op - 9));
+                        outCode.Add(new RegInsn { Op = R_CONST_L, D = (short)alloc.StackReg(stack.Count, JType.Long), Imm = ci });
+                        break;
+                    }
+                    case 11: case 12: case 13:
+                    {
+                        int ci = fConsts.Count; fConsts.Add((float)(op - 11));
+                        outCode.Add(new RegInsn { Op = R_CONST_F, D = (short)alloc.StackReg(stack.Count, JType.Float), Imm = ci });
+                        break;
+                    }
+                    case 14: case 15:
+                    {
+                        int ci = dConsts.Count; dConsts.Add((double)(op - 14));
+                        outCode.Add(new RegInsn { Op = R_CONST_D, D = (short)alloc.StackReg(stack.Count, JType.Double), Imm = ci });
+                        break;
+                    }
+                    case 46: case 47: case 48: case 49: case 50: case 51: case 52: case 53:
+                    {
+                        JType it, at;
+                        int idxR = PopReg(alloc, stack, out it);
+                        int arrR = PopReg(alloc, stack, out at);
+                        var dt = op == 47 ? JType.Long : op == 48 ? JType.Float : op == 49 ? JType.Double : op == 50 ? JType.Obj : JType.Int;
+                        byte rop = (byte)(R_IALOAD + (op - 46));
+                        outCode.Add(new RegInsn { Op = rop, D = (short)alloc.StackReg(stack.Count, dt), A = (short)arrR, B = (short)idxR });
+                        break;
+                    }
+                    case 79: case 80: case 81: case 82: case 83: case 84: case 85: case 86:
+                    {
+                        JType vt, it, at;
+                        int valR = PopReg(alloc, stack, out vt);
+                        int idxR = PopReg(alloc, stack, out it);
+                        int arrR = PopReg(alloc, stack, out at);
+                        byte rop = (byte)(R_IASTORE + (op - 79));
+                        outCode.Add(new RegInsn { Op = rop, D = (short)valR, A = (short)arrR, B = (short)idxR });
+                        break;
+                    }
+                    case 87: break;
+                    case 88: break;
+                    case 89:
+                    {
+                        var t1 = stack[stack.Count - 1];
+                        int s1 = alloc.StackReg(stack.Count - 1, t1);
+                        int d = alloc.StackReg(stack.Count, t1);
+                        outCode.Add(new RegInsn { Op = MovOp(t1), D = (short)d, A = (short)s1 });
+                        break;
+                    }
+                    case 90:
+                    case 91:
+                    case 92:
+                    case 95:
+                    {
+                        // Safe stack shuffle using fresh temp registers.
+                        JType t1, t2;
+                        int r1 = PopReg(alloc, stack, out t1);
+                        int tmp1 = alloc.AllocLocal(t1);
+                        outCode.Add(new RegInsn { Op = MovOp(t1), D = (short)tmp1, A = (short)r1 });
+                        if (op == 92 && IsCat2(t1))
+                        {
+                            int d1 = PushReg(alloc, stack, t1);
+                            int d2 = PushReg(alloc, stack, t1);
+                            outCode.Add(new RegInsn { Op = MovOp(t1), D = (short)d1, A = (short)tmp1 });
+                            outCode.Add(new RegInsn { Op = MovOp(t1), D = (short)d2, A = (short)tmp1 });
+                            break;
+                        }
+                        int r2 = PopReg(alloc, stack, out t2);
+                        int tmp2 = alloc.AllocLocal(t2);
+                        outCode.Add(new RegInsn { Op = MovOp(t2), D = (short)tmp2, A = (short)r2 });
+                        if (op == 90 || (op == 91 && IsCat2(t2)))
+                        {
+                            outCode.Add(new RegInsn { Op = MovOp(t1), D = (short)PushReg(alloc, stack, t1), A = (short)tmp1 });
+                            outCode.Add(new RegInsn { Op = MovOp(t2), D = (short)PushReg(alloc, stack, t2), A = (short)tmp2 });
+                            outCode.Add(new RegInsn { Op = MovOp(t1), D = (short)PushReg(alloc, stack, t1), A = (short)tmp1 });
+                        }
+                        else if (op == 91)
+                        {
+                            JType t3;
+                            int r3 = PopReg(alloc, stack, out t3);
+                            int tmp3 = alloc.AllocLocal(t3);
+                            outCode.Add(new RegInsn { Op = MovOp(t3), D = (short)tmp3, A = (short)r3 });
+                            outCode.Add(new RegInsn { Op = MovOp(t1), D = (short)PushReg(alloc, stack, t1), A = (short)tmp1 });
+                            outCode.Add(new RegInsn { Op = MovOp(t3), D = (short)PushReg(alloc, stack, t3), A = (short)tmp3 });
+                            outCode.Add(new RegInsn { Op = MovOp(t2), D = (short)PushReg(alloc, stack, t2), A = (short)tmp2 });
+                            outCode.Add(new RegInsn { Op = MovOp(t1), D = (short)PushReg(alloc, stack, t1), A = (short)tmp1 });
+                        }
+                        else if (op == 92)
+                        {
+                            outCode.Add(new RegInsn { Op = MovOp(t2), D = (short)PushReg(alloc, stack, t2), A = (short)tmp2 });
+                            outCode.Add(new RegInsn { Op = MovOp(t1), D = (short)PushReg(alloc, stack, t1), A = (short)tmp1 });
+                            outCode.Add(new RegInsn { Op = MovOp(t2), D = (short)PushReg(alloc, stack, t2), A = (short)tmp2 });
+                            outCode.Add(new RegInsn { Op = MovOp(t1), D = (short)PushReg(alloc, stack, t1), A = (short)tmp1 });
+                        }
+                        else // swap
+                        {
+                            outCode.Add(new RegInsn { Op = MovOp(t1), D = (short)PushReg(alloc, stack, t1), A = (short)tmp1 });
+                            outCode.Add(new RegInsn { Op = MovOp(t2), D = (short)PushReg(alloc, stack, t2), A = (short)tmp2 });
+                        }
+                        break;
+                    }
+                    case 96: case 100: case 104: case 108: case 112:
+                    case 120: case 122: case 124:
+                    case 126: case 128: case 130:
+                    {
+                        JType tb, ta;
+                        int b = PopReg(alloc, stack, out tb);
+                        int a = PopReg(alloc, stack, out ta);
+                        byte rop = op == 96 ? R_IADD : op == 100 ? R_ISUB : op == 104 ? R_IMUL : op == 108 ? R_IDIV : op == 112 ? R_IREM :
+                                   op == 120 ? R_ISHL : op == 122 ? R_ISHR : op == 124 ? R_IUSHR :
+                                   op == 126 ? R_IAND : op == 128 ? R_IOR : R_IXOR;
+                        outCode.Add(new RegInsn { Op = rop, D = (short)alloc.StackReg(stack.Count, JType.Int), A = (short)a, B = (short)b });
+                        break;
+                    }
+                    case 97: case 101: case 105: case 109: case 113:
+                    case 121: case 123: case 125:
+                    case 127: case 129: case 131:
+                    {
+                        JType tb, ta;
+                        int b = PopReg(alloc, stack, out tb);
+                        int a = PopReg(alloc, stack, out ta);
+                        byte rop = op == 97 ? R_LADD : op == 101 ? R_LSUB : op == 105 ? R_LMUL : op == 109 ? R_LDIV : op == 113 ? R_LREM :
+                                   op == 121 ? R_LSHL : op == 123 ? R_LSHR : op == 125 ? R_LUSHR :
+                                   op == 127 ? R_LAND : op == 129 ? R_LOR : R_LXOR;
+                        outCode.Add(new RegInsn { Op = rop, D = (short)alloc.StackReg(stack.Count, JType.Long), A = (short)a, B = (short)b });
+                        break;
+                    }
+                    case 98: case 102: case 106: case 110: case 114:
+                    {
+                        JType tb, ta;
+                        int b = PopReg(alloc, stack, out tb);
+                        int a = PopReg(alloc, stack, out ta);
+                        byte rop = op == 98 ? R_FADD : op == 102 ? R_FSUB : op == 106 ? R_FMUL : op == 110 ? R_FDIV : R_FREM;
+                        outCode.Add(new RegInsn { Op = rop, D = (short)alloc.StackReg(stack.Count, JType.Float), A = (short)a, B = (short)b });
+                        break;
+                    }
+                    case 99: case 103: case 107: case 111: case 115:
+                    {
+                        JType tb, ta;
+                        int b = PopReg(alloc, stack, out tb);
+                        int a = PopReg(alloc, stack, out ta);
+                        byte rop = op == 99 ? R_DADD : op == 103 ? R_DSUB : op == 107 ? R_DMUL : op == 111 ? R_DDIV : R_DREM;
+                        outCode.Add(new RegInsn { Op = rop, D = (short)alloc.StackReg(stack.Count, JType.Double), A = (short)a, B = (short)b });
+                        break;
+                    }
+                    case 116: case 117: case 118: case 119:
+                    {
+                        JType ta;
+                        int a = PopReg(alloc, stack, out ta);
+                        byte rop = (byte)(R_INEG + (op - 116));
+                        var dt = ArithType(op - 116);
+                        outCode.Add(new RegInsn { Op = rop, D = (short)alloc.StackReg(stack.Count, dt), A = (short)a });
+                        break;
+                    }
+                    case 132:
+                        outCode.Add(new RegInsn { Op = R_IINC, D = (short)localReg[insn.Arg1], Imm = insn.Arg2 });
+                        break;
+                    case 133: case 134: case 135: case 136: case 137: case 138: case 139: case 140:
+                    case 141: case 142: case 143: case 144: case 145: case 146: case 147:
+                    {
+                        JType ta;
+                        int a = PopReg(alloc, stack, out ta);
+                        byte rop = (byte)(R_I2L + (op - 133));
+                        JType dt = (op == 133 || op == 140 || op == 143) ? JType.Long :
+                                   (op == 134 || op == 137 || op == 144) ? JType.Float :
+                                   (op == 135 || op == 138 || op == 141) ? JType.Double : JType.Int;
+                        outCode.Add(new RegInsn { Op = rop, D = (short)alloc.StackReg(stack.Count, dt), A = (short)a });
+                        break;
+                    }
+                    case 148: case 149: case 150: case 151: case 152:
+                    {
+                        JType tb, ta;
+                        int b = PopReg(alloc, stack, out tb);
+                        int a = PopReg(alloc, stack, out ta);
+                        byte rop = (byte)(R_LCMP + (op - 148));
+                        outCode.Add(new RegInsn { Op = rop, D = (short)alloc.StackReg(stack.Count, JType.Int), A = (short)a, B = (short)b });
+                        break;
+                    }
+                    case 153: case 154: case 155: case 156: case 157: case 158:
+                    {
+                        JType ta;
+                        int a = PopReg(alloc, stack, out ta);
+                        branchFixups.Add(outCode.Count);
+                        outCode.Add(new RegInsn { Op = (byte)(R_IFZ_BASE + (op - 153)), A = (short)a, Imm = insn.Target });
+                        break;
+                    }
+                    case 159: case 160: case 161: case 162: case 163: case 164:
+                    {
+                        JType tb, ta;
+                        int b = PopReg(alloc, stack, out tb);
+                        int a = PopReg(alloc, stack, out ta);
+                        branchFixups.Add(outCode.Count);
+                        outCode.Add(new RegInsn { Op = (byte)(R_IFICMP_BASE + (op - 159)), A = (short)a, B = (short)b, Imm = insn.Target });
+                        break;
+                    }
+                    case 165: case 166:
+                    {
+                        JType tb, ta;
+                        int b = PopReg(alloc, stack, out tb);
+                        int a = PopReg(alloc, stack, out ta);
+                        branchFixups.Add(outCode.Count);
+                        outCode.Add(new RegInsn { Op = op == 165 ? R_IFACMPEQ : R_IFACMPNE, A = (short)a, B = (short)b, Imm = insn.Target });
+                        break;
+                    }
+                    case 167: case 200:
+                        branchFixups.Add(outCode.Count);
+                        outCode.Add(new RegInsn { Op = R_GOTO, Imm = insn.Target });
+                        break;
+                    case 170:
+                    {
+                        JType ta;
+                        int a = PopReg(alloc, stack, out ta);
+                        var sw = (Exec.SwitchData)insn.Obj;
+                        var rsi = new RegSwitchInfo { Low = sw.Low, DefaultTarget = sw.DefaultTarget, Targets = (int[])sw.Targets.Clone() };
+                        switchFixups.Add(rsi);
+                        outCode.Add(new RegInsn { Op = R_TABLESWITCH, A = (short)a, Obj = rsi });
+                        break;
+                    }
+                    case 171:
+                    {
+                        JType ta;
+                        int a = PopReg(alloc, stack, out ta);
+                        var sw = (Exec.SwitchData)insn.Obj;
+                        var rsi = new RegSwitchInfo { DefaultTarget = sw.DefaultTarget, Keys = (int[])sw.Keys.Clone(), Targets = (int[])sw.Targets.Clone() };
+                        switchFixups.Add(rsi);
+                        outCode.Add(new RegInsn { Op = R_LOOKUPSWITCH, A = (short)a, Obj = rsi });
+                        break;
+                    }
+                    case 198: case 199:
+                    {
+                        JType ta;
+                        int a = PopReg(alloc, stack, out ta);
+                        branchFixups.Add(outCode.Count);
+                        outCode.Add(new RegInsn { Op = op == 198 ? R_IFNULL : R_IFNONNULL, A = (short)a, Imm = insn.Target });
+                        break;
+                    }
+                    case 172: case 173: case 174: case 175: case 176:
+                    {
+                        JType rt;
+                        int r = PopReg(alloc, stack, out rt);
+                        byte rop = rt == JType.Int ? R_RET_I : rt == JType.Long ? R_RET_L : rt == JType.Float ? R_RET_F : rt == JType.Double ? R_RET_D : R_RET_O;
+                        outCode.Add(new RegInsn { Op = rop, A = (short)r });
+                        break;
+                    }
+                    case 177:
+                        outCode.Add(new RegInsn { Op = R_RET_V });
+                        break;
+                    case 178:
+                    {
+                        var fr = (Exec.FieldRef)insn.Obj;
+                        var ft = TypeFromDesc(fr.Desc);
+                        outCode.Add(new RegInsn { Op = R_GETSTATIC, Flags = (byte)ft, D = (short)alloc.StackReg(stack.Count, ft), Obj = fr });
+                        break;
+                    }
+                    case 179:
+                    {
+                        var fr = (Exec.FieldRef)insn.Obj;
+                        JType vt;
+                        int vr = PopReg(alloc, stack, out vt);
+                        outCode.Add(new RegInsn { Op = R_PUTSTATIC, Flags = (byte)vt, A = (short)vr, Obj = fr });
+                        break;
+                    }
+                    case 180:
+                    {
+                        var fr = (Exec.FieldRef)insn.Obj;
+                        var ft = TypeFromDesc(fr.Desc);
+                        JType rt;
+                        int rr = PopReg(alloc, stack, out rt);
+                        outCode.Add(new RegInsn { Op = R_GETFIELD, Flags = (byte)ft, D = (short)alloc.StackReg(stack.Count, ft), A = (short)rr, Obj = fr });
+                        break;
+                    }
+                    case 181:
+                    {
+                        var fr = (Exec.FieldRef)insn.Obj;
+                        JType vt, rt;
+                        int vr = PopReg(alloc, stack, out vt);
+                        int rr = PopReg(alloc, stack, out rt);
+                        outCode.Add(new RegInsn { Op = R_PUTFIELD, Flags = (byte)vt, A = (short)rr, B = (short)vr, Obj = fr });
+                        break;
+                    }
+                    case 182: case 183: case 184: case 185:
+                    {
+                        var mr = (Exec.MemberRef)insn.Obj;
+                        int nArgs = mr.Params.Length;
+                        var argRegs = new int[nArgs];
+                        var argTypes = new JType[nArgs];
+                        for (int a = nArgs - 1; a >= 0; a--)
+                            argRegs[a] = PopReg(alloc, stack, out argTypes[a]);
+                        int recvReg = -1;
+                        if (op != 184) { JType rt; recvReg = PopReg(alloc, stack, out rt); }
+                        var retType = mr.ReturnsVoid ? JType.None : TypeFromDesc(mr.Desc.Substring(mr.Desc.IndexOf(')') + 1));
+                        int destReg = mr.ReturnsVoid ? -1 : alloc.StackReg(stack.Count, retType);
+                        outCode.Add(new RegInsn
+                        {
+                            Op = R_INVOKE,
+                            D = (short)destReg,
+                            Obj = new RegInvokeInfo
+                            {
+                                ByteOp = op,
+                                Mr = mr,
+                                RecvReg = recvReg,
+                                ArgRegs = argRegs,
+                                ArgTypes = argTypes,
+                                RetType = retType
+                            }
+                        });
+                        break;
+                    }
+                    case 188:
+                    {
+                        JType nt;
+                        int nr = PopReg(alloc, stack, out nt);
+                        outCode.Add(new RegInsn { Op = R_NEWARRAY, D = (short)alloc.StackReg(stack.Count, JType.Obj), A = (short)nr, Imm = insn.Arg1 });
+                        break;
+                    }
+                    case 189:
+                    {
+                        JType nt;
+                        int nr = PopReg(alloc, stack, out nt);
+                        outCode.Add(new RegInsn { Op = R_ANEWARRAY, D = (short)alloc.StackReg(stack.Count, JType.Obj), A = (short)nr });
+                        break;
+                    }
+                    case 190:
+                    {
+                        JType at;
+                        int ar = PopReg(alloc, stack, out at);
+                        outCode.Add(new RegInsn { Op = R_ARRAYLEN, D = (short)alloc.StackReg(stack.Count, JType.Int), A = (short)ar });
+                        break;
+                    }
+                    case 192:
+                    {
+                        JType ot;
+                        int orr = PopReg(alloc, stack, out ot);
+                        outCode.Add(new RegInsn { Op = R_CHECKCAST, D = (short)alloc.StackReg(stack.Count, JType.Obj), A = (short)orr, Obj = ((Exec.ClassRef)insn.Obj).Name });
+                        break;
+                    }
+                    case 193:
+                    {
+                        JType ot;
+                        int orr = PopReg(alloc, stack, out ot);
+                        outCode.Add(new RegInsn { Op = R_INSTANCEOF, D = (short)alloc.StackReg(stack.Count, JType.Int), A = (short)orr, Obj = ((Exec.ClassRef)insn.Obj).Name });
+                        break;
+                    }
+                    default:
+                        return null;
+                }
+            }
+
+            // Patch branch targets from decoded insn index -> register insn index.
+            var codeArr = outCode.ToArray();
+            for (int k = 0; k < branchFixups.Count; k++)
+            {
+                int ci = branchFixups[k];
+                codeArr[ci].Imm = insnMap[codeArr[ci].Imm];
+            }
+            for (int k = 0; k < switchFixups.Count; k++)
+            {
+                var rsi = switchFixups[k];
+                rsi.DefaultTarget = insnMap[rsi.DefaultTarget];
+                for (int j = 0; j < rsi.Targets.Length; j++)
+                    rsi.Targets[j] = insnMap[rsi.Targets[j]];
+            }
+
+            var rm = new RegMethod
+            {
+                Method = m,
+                Code = codeArr,
+                IntCount = alloc.ICount,
+                LongCount = alloc.LCount,
+                FloatCount = alloc.FCount,
+                DoubleCount = alloc.DCount,
+                ObjCount = alloc.OCount,
+                ParamLocalIdx = pLocal.ToArray(),
+                ParamRegIdx = pReg.ToArray(),
+                ParamTypes = pType.ToArray(),
+                LongConsts = lConsts.Count > 0 ? lConsts.ToArray() : null,
+                FloatConsts = fConsts.Count > 0 ? fConsts.ToArray() : null,
+                DoubleConsts = dConsts.Count > 0 ? dConsts.ToArray() : null
+            };
+            return (vm, slots) => RunRegisterIr(rm, vm, slots);
+        }
+
+        private static byte MovOp(JType t)
+        {
+            switch (t)
+            {
+                case JType.Int: return R_MOV_I;
+                case JType.Long: return R_MOV_L;
+                case JType.Float: return R_MOV_F;
+                case JType.Double: return R_MOV_D;
+                default: return R_MOV_O;
+            }
+        }
+
+        private static int PopReg(RegAllocator alloc, List<JType> stack, out JType t)
+        {
+            int idx = stack.Count - 1;
+            t = stack[idx];
+            if (t == JType.Null) t = JType.Obj;
+            stack.RemoveAt(idx);
+            return alloc.StackReg(idx, t);
+        }
+
+        private static int PushReg(RegAllocator alloc, List<JType> stack, JType t)
+        {
+            if (t == JType.Null) t = JType.Obj;
+            int r = alloc.StackReg(stack.Count, t);
+            stack.Add(t);
+            return r;
+        }
+
+        private static object RunRegisterIr(RegMethod rm, Vm vm, Slot[] slots)
+        {
+            int[] ir = RentI(rm.IntCount);
+            long[] lr = RentL(rm.LongCount);
+            float[] fr = RentF(rm.FloatCount);
+            double[] dr = RentD(rm.DoubleCount);
+            object[] or = RentO(rm.ObjCount);
+            try
+            {
+                var pLoc = rm.ParamLocalIdx;
+                var pReg = rm.ParamRegIdx;
+                var pTyp = rm.ParamTypes;
+                for (int i = 0; i < pLoc.Length; i++)
+                {
+                    int li = pLoc[i];
+                    int ri = pReg[i];
+                    switch (pTyp[i])
+                    {
+                        case JType.Int: ir[ri] = Slots.Int(slots[li]); break;
+                        case JType.Long: lr[ri] = Slots.Long(slots[li]); break;
+                        case JType.Float: fr[ri] = Slots.Float(slots[li]); break;
+                        case JType.Double: dr[ri] = Slots.Double(slots[li]); break;
+                        default: or[ri] = Slots.Obj(slots[li]); break;
+                    }
+                }
+
+                var code = rm.Code;
+                int ip = 0;
+                while (true)
+                {
+                    var insn = code[ip];
+                    switch (insn.Op)
+                    {
+                        case R_CHKSTOP:
+                            if (vm.Stopped) throw new VmStoppedException();
+                            ip++; continue;
+                        case R_MOV_I: ir[insn.D] = ir[insn.A]; ip++; continue;
+                        case R_MOV_L: lr[insn.D] = lr[insn.A]; ip++; continue;
+                        case R_MOV_F: fr[insn.D] = fr[insn.A]; ip++; continue;
+                        case R_MOV_D: dr[insn.D] = dr[insn.A]; ip++; continue;
+                        case R_MOV_O: or[insn.D] = or[insn.A]; ip++; continue;
+                        case R_CONST_I: ir[insn.D] = insn.Imm; ip++; continue;
+                        case R_CONST_L: lr[insn.D] = rm.LongConsts[insn.Imm]; ip++; continue;
+                        case R_CONST_F: fr[insn.D] = rm.FloatConsts[insn.Imm]; ip++; continue;
+                        case R_CONST_D: dr[insn.D] = rm.DoubleConsts[insn.Imm]; ip++; continue;
+                        case R_CONST_O: or[insn.D] = insn.Obj; ip++; continue;
+
+                        case R_IADD: ir[insn.D] = unchecked(ir[insn.A] + ir[insn.B]); ip++; continue;
+                        case R_ISUB: ir[insn.D] = unchecked(ir[insn.A] - ir[insn.B]); ip++; continue;
+                        case R_IMUL: ir[insn.D] = unchecked(ir[insn.A] * ir[insn.B]); ip++; continue;
+                        case R_IDIV: ir[insn.D] = ir[insn.A] / ir[insn.B]; ip++; continue;
+                        case R_IREM: ir[insn.D] = ir[insn.A] % ir[insn.B]; ip++; continue;
+                        case R_IAND: ir[insn.D] = ir[insn.A] & ir[insn.B]; ip++; continue;
+                        case R_IOR: ir[insn.D] = ir[insn.A] | ir[insn.B]; ip++; continue;
+                        case R_IXOR: ir[insn.D] = ir[insn.A] ^ ir[insn.B]; ip++; continue;
+                        case R_ISHL: ir[insn.D] = ir[insn.A] << (ir[insn.B] & 31); ip++; continue;
+                        case R_ISHR: ir[insn.D] = ir[insn.A] >> (ir[insn.B] & 31); ip++; continue;
+                        case R_IUSHR: ir[insn.D] = (int)((uint)ir[insn.A] >> (ir[insn.B] & 31)); ip++; continue;
+
+                        case R_IADDC: ir[insn.D] = unchecked(ir[insn.A] + insn.Imm); ip++; continue;
+                        case R_ISUBC: ir[insn.D] = unchecked(ir[insn.A] - insn.Imm); ip++; continue;
+                        case R_IMULC: ir[insn.D] = unchecked(ir[insn.A] * insn.Imm); ip++; continue;
+                        case R_IANDC: ir[insn.D] = ir[insn.A] & insn.Imm; ip++; continue;
+                        case R_ISHLC: ir[insn.D] = ir[insn.A] << (insn.Imm & 31); ip++; continue;
+                        case R_ISHRC: ir[insn.D] = ir[insn.A] >> (insn.Imm & 31); ip++; continue;
+                        case R_IUSHRC: ir[insn.D] = (int)((uint)ir[insn.A] >> (insn.Imm & 31)); ip++; continue;
+                        case R_IINC: ir[insn.D] = unchecked(ir[insn.D] + insn.Imm); ip++; continue;
+                        case R_IINC_GOTO: ir[insn.D] = unchecked(ir[insn.D] + insn.A); ip = insn.Imm; continue;
+
+                        case R_LADD: lr[insn.D] = unchecked(lr[insn.A] + lr[insn.B]); ip++; continue;
+                        case R_LSUB: lr[insn.D] = unchecked(lr[insn.A] - lr[insn.B]); ip++; continue;
+                        case R_LMUL: lr[insn.D] = unchecked(lr[insn.A] * lr[insn.B]); ip++; continue;
+                        case R_LDIV: lr[insn.D] = lr[insn.A] / lr[insn.B]; ip++; continue;
+                        case R_LREM: lr[insn.D] = lr[insn.A] % lr[insn.B]; ip++; continue;
+                        case R_LAND: lr[insn.D] = lr[insn.A] & lr[insn.B]; ip++; continue;
+                        case R_LOR: lr[insn.D] = lr[insn.A] | lr[insn.B]; ip++; continue;
+                        case R_LXOR: lr[insn.D] = lr[insn.A] ^ lr[insn.B]; ip++; continue;
+                        case R_LSHL: lr[insn.D] = lr[insn.A] << (ir[insn.B] & 63); ip++; continue;
+                        case R_LSHR: lr[insn.D] = lr[insn.A] >> (ir[insn.B] & 63); ip++; continue;
+                        case R_LUSHR: lr[insn.D] = (long)((ulong)lr[insn.A] >> (ir[insn.B] & 63)); ip++; continue;
+
+                        case R_FADD: fr[insn.D] = fr[insn.A] + fr[insn.B]; ip++; continue;
+                        case R_FSUB: fr[insn.D] = fr[insn.A] - fr[insn.B]; ip++; continue;
+                        case R_FMUL: fr[insn.D] = fr[insn.A] * fr[insn.B]; ip++; continue;
+                        case R_FDIV: fr[insn.D] = fr[insn.A] / fr[insn.B]; ip++; continue;
+                        case R_FREM: fr[insn.D] = fr[insn.A] % fr[insn.B]; ip++; continue;
+
+                        case R_DADD: dr[insn.D] = dr[insn.A] + dr[insn.B]; ip++; continue;
+                        case R_DSUB: dr[insn.D] = dr[insn.A] - dr[insn.B]; ip++; continue;
+                        case R_DMUL: dr[insn.D] = dr[insn.A] * dr[insn.B]; ip++; continue;
+                        case R_DDIV: dr[insn.D] = dr[insn.A] / dr[insn.B]; ip++; continue;
+                        case R_DREM: dr[insn.D] = dr[insn.A] % dr[insn.B]; ip++; continue;
+
+                        case R_INEG: ir[insn.D] = unchecked(-ir[insn.A]); ip++; continue;
+                        case R_LNEG: lr[insn.D] = unchecked(-lr[insn.A]); ip++; continue;
+                        case R_FNEG: fr[insn.D] = -fr[insn.A]; ip++; continue;
+                        case R_DNEG: dr[insn.D] = -dr[insn.A]; ip++; continue;
+
+                        case R_I2L: lr[insn.D] = ir[insn.A]; ip++; continue;
+                        case R_I2F: fr[insn.D] = ir[insn.A]; ip++; continue;
+                        case R_I2D: dr[insn.D] = ir[insn.A]; ip++; continue;
+                        case R_L2I: ir[insn.D] = unchecked((int)lr[insn.A]); ip++; continue;
+                        case R_L2F: fr[insn.D] = lr[insn.A]; ip++; continue;
+                        case R_L2D: dr[insn.D] = lr[insn.A]; ip++; continue;
+                        case R_F2I: ir[insn.D] = Exec.JavaF2I(fr[insn.A]); ip++; continue;
+                        case R_F2L: lr[insn.D] = Exec.JavaF2L(fr[insn.A]); ip++; continue;
+                        case R_F2D: dr[insn.D] = fr[insn.A]; ip++; continue;
+                        case R_D2I: ir[insn.D] = Exec.JavaD2I(dr[insn.A]); ip++; continue;
+                        case R_D2L: lr[insn.D] = Exec.JavaD2L(dr[insn.A]); ip++; continue;
+                        case R_D2F: fr[insn.D] = (float)dr[insn.A]; ip++; continue;
+                        case R_I2B: ir[insn.D] = unchecked((sbyte)ir[insn.A]); ip++; continue;
+                        case R_I2C: ir[insn.D] = unchecked((char)ir[insn.A]); ip++; continue;
+                        case R_I2S: ir[insn.D] = unchecked((short)ir[insn.A]); ip++; continue;
+
+                        case R_LCMP: ir[insn.D] = Exec.CompareLongFromJit(lr[insn.A], lr[insn.B]); ip++; continue;
+                        case R_FCMPL: ir[insn.D] = Exec.CompareFloatFromJit(fr[insn.A], fr[insn.B], -1); ip++; continue;
+                        case R_FCMPG: ir[insn.D] = Exec.CompareFloatFromJit(fr[insn.A], fr[insn.B], 1); ip++; continue;
+                        case R_DCMPL: ir[insn.D] = Exec.CompareDoubleFromJit(dr[insn.A], dr[insn.B], -1); ip++; continue;
+                        case R_DCMPG: ir[insn.D] = Exec.CompareDoubleFromJit(dr[insn.A], dr[insn.B], 1); ip++; continue;
+
+                        case R_IALOAD: ir[insn.D] = ((int[])or[insn.A])[ir[insn.B]]; ip++; continue;
+                        case R_LALOAD: lr[insn.D] = ((long[])or[insn.A])[ir[insn.B]]; ip++; continue;
+                        case R_FALOAD: fr[insn.D] = ((float[])or[insn.A])[ir[insn.B]]; ip++; continue;
+                        case R_DALOAD: dr[insn.D] = ((double[])or[insn.A])[ir[insn.B]]; ip++; continue;
+                        case R_AALOAD: or[insn.D] = ((object[])or[insn.A])[ir[insn.B]]; ip++; continue;
+                        case R_BALOAD: ir[insn.D] = (sbyte)((byte[])or[insn.A])[ir[insn.B]]; ip++; continue;
+                        case R_CALOAD: ir[insn.D] = ((char[])or[insn.A])[ir[insn.B]]; ip++; continue;
+                        case R_SALOAD: ir[insn.D] = ((short[])or[insn.A])[ir[insn.B]]; ip++; continue;
+
+                        case R_IASTORE: ((int[])or[insn.A])[ir[insn.B]] = ir[insn.D]; ip++; continue;
+                        case R_LASTORE: ((long[])or[insn.A])[ir[insn.B]] = lr[insn.D]; ip++; continue;
+                        case R_FASTORE: ((float[])or[insn.A])[ir[insn.B]] = fr[insn.D]; ip++; continue;
+                        case R_DASTORE: ((double[])or[insn.A])[ir[insn.B]] = dr[insn.D]; ip++; continue;
+                        case R_AASTORE: ((object[])or[insn.A])[ir[insn.B]] = or[insn.D]; ip++; continue;
+                        case R_BASTORE: ((byte[])or[insn.A])[ir[insn.B]] = unchecked((byte)ir[insn.D]); ip++; continue;
+                        case R_CASTORE: ((char[])or[insn.A])[ir[insn.B]] = unchecked((char)ir[insn.D]); ip++; continue;
+                        case R_SASTORE: ((short[])or[insn.A])[ir[insn.B]] = unchecked((short)ir[insn.D]); ip++; continue;
+
+                        case R_ARRAYLEN: ir[insn.D] = ((Array)or[insn.A]).Length; ip++; continue;
+                        case R_NEWARRAY: or[insn.D] = Exec.NewPrimArrayFromJit(insn.Imm, ir[insn.A]); ip++; continue;
+                        case R_ANEWARRAY: or[insn.D] = Exec.NewObjectArrayFromJit(ir[insn.A]); ip++; continue;
+                        case R_CHECKCAST: or[insn.D] = Exec.CheckCastFromJit(vm, or[insn.A], (string)insn.Obj); ip++; continue;
+                        case R_INSTANCEOF: ir[insn.D] = Exec.InstanceOfFromJit(vm, or[insn.A], (string)insn.Obj); ip++; continue;
+
+                        case R_GOTO: ip = insn.Imm; continue;
+                        case R_IFZ_BASE:     ip = (ir[insn.A] == 0) ? insn.Imm : ip + 1; continue;
+                        case R_IFZ_BASE + 1: ip = (ir[insn.A] != 0) ? insn.Imm : ip + 1; continue;
+                        case R_IFZ_BASE + 2: ip = (ir[insn.A] < 0) ? insn.Imm : ip + 1; continue;
+                        case R_IFZ_BASE + 3: ip = (ir[insn.A] >= 0) ? insn.Imm : ip + 1; continue;
+                        case R_IFZ_BASE + 4: ip = (ir[insn.A] > 0) ? insn.Imm : ip + 1; continue;
+                        case R_IFZ_BASE + 5: ip = (ir[insn.A] <= 0) ? insn.Imm : ip + 1; continue;
+
+                        case R_IFICMP_BASE:     ip = (ir[insn.A] == ir[insn.B]) ? insn.Imm : ip + 1; continue;
+                        case R_IFICMP_BASE + 1: ip = (ir[insn.A] != ir[insn.B]) ? insn.Imm : ip + 1; continue;
+                        case R_IFICMP_BASE + 2: ip = (ir[insn.A] < ir[insn.B]) ? insn.Imm : ip + 1; continue;
+                        case R_IFICMP_BASE + 3: ip = (ir[insn.A] >= ir[insn.B]) ? insn.Imm : ip + 1; continue;
+                        case R_IFICMP_BASE + 4: ip = (ir[insn.A] > ir[insn.B]) ? insn.Imm : ip + 1; continue;
+                        case R_IFICMP_BASE + 5: ip = (ir[insn.A] <= ir[insn.B]) ? insn.Imm : ip + 1; continue;
+
+                        case R_IFICMPC_BASE:     ip = (ir[insn.A] == insn.Imm2) ? insn.Imm : ip + 1; continue;
+                        case R_IFICMPC_BASE + 1: ip = (ir[insn.A] != insn.Imm2) ? insn.Imm : ip + 1; continue;
+                        case R_IFICMPC_BASE + 2: ip = (ir[insn.A] < insn.Imm2) ? insn.Imm : ip + 1; continue;
+                        case R_IFICMPC_BASE + 3: ip = (ir[insn.A] >= insn.Imm2) ? insn.Imm : ip + 1; continue;
+                        case R_IFICMPC_BASE + 4: ip = (ir[insn.A] > insn.Imm2) ? insn.Imm : ip + 1; continue;
+                        case R_IFICMPC_BASE + 5: ip = (ir[insn.A] <= insn.Imm2) ? insn.Imm : ip + 1; continue;
+
+                        case R_IFACMPEQ: ip = ReferenceEquals(or[insn.A], or[insn.B]) ? insn.Imm : ip + 1; continue;
+                        case R_IFACMPNE: ip = !ReferenceEquals(or[insn.A], or[insn.B]) ? insn.Imm : ip + 1; continue;
+                        case R_IFNULL: ip = (or[insn.A] == null) ? insn.Imm : ip + 1; continue;
+                        case R_IFNONNULL: ip = (or[insn.A] != null) ? insn.Imm : ip + 1; continue;
+
+                        case R_TABLESWITCH:
+                        {
+                            var sw = (RegSwitchInfo)insn.Obj;
+                            int idx = ir[insn.A] - sw.Low;
+                            ip = ((uint)idx < (uint)sw.Targets.Length) ? sw.Targets[idx] : sw.DefaultTarget;
+                            continue;
+                        }
+                        case R_LOOKUPSWITCH:
+                        {
+                            var sw = (RegSwitchInfo)insn.Obj;
+                            int key = ir[insn.A];
+                            int tgt = sw.DefaultTarget;
+                            var keys = sw.Keys;
+                            for (int k = 0; k < keys.Length; k++)
+                                if (keys[k] == key) { tgt = sw.Targets[k]; break; }
+                            ip = tgt;
+                            continue;
+                        }
+
+                        case R_RET_I: return Vm.Box(ir[insn.A]);
+                        case R_RET_L: return lr[insn.A];
+                        case R_RET_F: return fr[insn.A];
+                        case R_RET_D: return dr[insn.A];
+                        case R_RET_O: return or[insn.A];
+                        case R_RET_V: return null;
+
+                        case R_GETSTATIC:
+                        {
+                            object v = Exec.GetStaticFromJit(vm, (Exec.FieldRef)insn.Obj);
+                            switch ((JType)insn.Flags)
+                            {
+                                case JType.Int: ir[insn.D] = Vm.AsInt(v); break;
+                                case JType.Long: lr[insn.D] = Vm.AsLong(v); break;
+                                case JType.Float: fr[insn.D] = Vm.AsFloat(v); break;
+                                case JType.Double: dr[insn.D] = Vm.AsDouble(v); break;
+                                default: or[insn.D] = v; break;
+                            }
+                            ip++; continue;
+                        }
+                        case R_PUTSTATIC:
+                        {
+                            object v;
+                            switch ((JType)insn.Flags)
+                            {
+                                case JType.Int: v = Vm.Box(ir[insn.A]); break;
+                                case JType.Long: v = lr[insn.A]; break;
+                                case JType.Float: v = fr[insn.A]; break;
+                                case JType.Double: v = dr[insn.A]; break;
+                                default: v = or[insn.A]; break;
+                            }
+                            Exec.PutStaticFromJit(vm, (Exec.FieldRef)insn.Obj, v);
+                            ip++; continue;
+                        }
+                        case R_GETFIELD:
+                        {
+                            object v = Exec.GetFieldFromJit(vm, (Exec.FieldRef)insn.Obj, or[insn.A]);
+                            switch ((JType)insn.Flags)
+                            {
+                                case JType.Int: ir[insn.D] = Vm.AsInt(v); break;
+                                case JType.Long: lr[insn.D] = Vm.AsLong(v); break;
+                                case JType.Float: fr[insn.D] = Vm.AsFloat(v); break;
+                                case JType.Double: dr[insn.D] = Vm.AsDouble(v); break;
+                                default: or[insn.D] = v; break;
+                            }
+                            ip++; continue;
+                        }
+                        case R_PUTFIELD:
+                        {
+                            object v;
+                            switch ((JType)insn.Flags)
+                            {
+                                case JType.Int: v = Vm.Box(ir[insn.B]); break;
+                                case JType.Long: v = lr[insn.B]; break;
+                                case JType.Float: v = fr[insn.B]; break;
+                                case JType.Double: v = dr[insn.B]; break;
+                                default: v = or[insn.B]; break;
+                            }
+                            Exec.PutFieldFromJit(vm, (Exec.FieldRef)insn.Obj, or[insn.A], v);
+                            ip++; continue;
+                        }
+                        case R_INVOKE:
+                        {
+                            var info = (RegInvokeInfo)insn.Obj;
+                            int nArgs = info.ArgRegs.Length;
+                            object[] args = nArgs == 0 ? Exec.EmptyArgs : Exec.RentArgs(nArgs);
+                            try
+                            {
+                                for (int a = 0; a < nArgs; a++)
+                                {
+                                    int r = info.ArgRegs[a];
+                                    switch (info.ArgTypes[a])
+                                    {
+                                        case JType.Int: args[a] = Vm.Box(ir[r]); break;
+                                        case JType.Long: args[a] = lr[r]; break;
+                                        case JType.Float: args[a] = fr[r]; break;
+                                        case JType.Double: args[a] = dr[r]; break;
+                                        default: args[a] = or[r]; break;
+                                    }
+                                }
+                                object res = info.ByteOp == 184
+                                    ? Exec.InvokeStaticFromJit(vm, info.Mr, args)
+                                    : Exec.InvokeVirtualFromJit(vm, info.ByteOp, info.Mr, or[info.RecvReg], args);
+                                if (insn.D >= 0)
+                                {
+                                    switch (info.RetType)
+                                    {
+                                        case JType.Int: ir[insn.D] = Vm.AsInt(res); break;
+                                        case JType.Long: lr[insn.D] = Vm.AsLong(res); break;
+                                        case JType.Float: fr[insn.D] = Vm.AsFloat(res); break;
+                                        case JType.Double: dr[insn.D] = Vm.AsDouble(res); break;
+                                        default: or[insn.D] = res; break;
+                                    }
+                                }
+                            }
+                            finally
+                            {
+                                if (nArgs > 0) Exec.ReturnArgs(args);
+                            }
+                            ip++; continue;
+                        }
+                        default:
+                            ip++; continue;
+                    }
+                }
+            }
+            catch (Exception t)
+            {
+                throw Exec.WrapJitException(t, rm.Method);
+            }
+            finally
+            {
+                ReturnI(ir);
+                ReturnL(lr);
+                ReturnF(fr);
+                ReturnD(dr);
+                ReturnO(or, rm.ObjCount);
+            }
+        }
+
+        // =====================================================================
+        // Backend 2: ExpressionTree Native JIT (desktop CoreCLR)
+        // =====================================================================
 
         private sealed class StackPool
         {
@@ -714,7 +1816,6 @@ namespace MicroEmu.Interp
             var locals = new ParameterExpression[localTypes.Length];
             var stmts = new List<Expression>(insns.Length * 2);
 
-            // Allocate strongly-typed CLR variables for every used Java local.
             for (int i = 0; i < localTypes.Length; i++)
             {
                 var lt = localTypes[i];
@@ -725,7 +1826,6 @@ namespace MicroEmu.Interp
                 allVars.Add(v);
             }
 
-            // Load initial parameters from Slot[] into typed locals.
             int li = 0;
             if (!m.IsStatic && locals[li] != null)
             {
@@ -738,10 +1838,7 @@ namespace MicroEmu.Interp
                 {
                     var pt = TypeFromDesc(m.Params[p]);
                     if (locals[li] != null)
-                    {
-                        var slotExpr = Expression.ArrayIndex(slotsParam, Expression.Constant(li));
-                        stmts.Add(Expression.Assign(locals[li], UnboxSlot(slotExpr, pt)));
-                    }
+                        stmts.Add(Expression.Assign(locals[li], UnboxSlot(Expression.ArrayIndex(slotsParam, Expression.Constant(li)), pt)));
                     li++;
                     if (IsCat2(pt)) li++;
                 }
@@ -749,9 +1846,7 @@ namespace MicroEmu.Interp
 
             var labels = new LabelTarget[insns.Length];
             for (int i = 0; i < insns.Length; i++)
-            {
                 if (reachable[i] && isTarget[i]) labels[i] = Expression.Label("L" + i);
-            }
 
             var spPool = new StackPool();
             var stack = new List<JType>(Math.Max(8, m.MaxStack + 4));
@@ -759,7 +1854,6 @@ namespace MicroEmu.Interp
             for (int i = 0; i < insns.Length; i++)
             {
                 if (!reachable[i]) continue;
-
                 if (labels[i] != null) stmts.Add(Expression.Label(labels[i]));
                 if (isBackTarget[i]) stmts.Add(Expression.Call(M_ThrowIfStopped, vmParam));
 
@@ -772,68 +1866,31 @@ namespace MicroEmu.Interp
 
                 switch (op)
                 {
-                    // ---- Superinstructions ----
                     case Exec.OP_ICONST_STORE:
                         stmts.Add(Expression.Assign(locals[insn.Arg1], Expression.Constant(insn.Arg2)));
                         break;
                     case Exec.OP_LOAD_STORE:
                         stmts.Add(Expression.Assign(locals[insn.Arg1], CoerceTo(locals[insn.Arg2], localTypes[insn.Arg1])));
                         break;
-                    case Exec.OP_LOAD_ICONST_IADD:
-                        Push(stmts, spPool, stack, JType.Int, Expression.Add(locals[insn.Arg1], Expression.Constant(insn.Arg2)));
-                        break;
-                    case Exec.OP_LOAD_ICONST_ISUB:
-                        Push(stmts, spPool, stack, JType.Int, Expression.Subtract(locals[insn.Arg1], Expression.Constant(insn.Arg2)));
-                        break;
-                    case Exec.OP_LOAD_ICONST_IMUL:
-                        Push(stmts, spPool, stack, JType.Int, Expression.Multiply(locals[insn.Arg1], Expression.Constant(insn.Arg2)));
-                        break;
-                    case Exec.OP_LOAD_ICONST_ISHL:
-                        Push(stmts, spPool, stack, JType.Int, Expression.LeftShift(locals[insn.Arg1], Expression.Constant(insn.Arg2 & 31)));
-                        break;
-                    case Exec.OP_LOAD_ICONST_ISHR:
-                        Push(stmts, spPool, stack, JType.Int, Expression.RightShift(locals[insn.Arg1], Expression.Constant(insn.Arg2 & 31)));
-                        break;
-                    case Exec.OP_LOAD_ICONST_IUSHR:
-                        Push(stmts, spPool, stack, JType.Int,
-                            Expression.Convert(Expression.RightShift(Expression.Convert(locals[insn.Arg1], typeof(uint)), Expression.Constant(insn.Arg2 & 31)), typeof(int)));
-                        break;
-                    case Exec.OP_LOAD_ICONST_IAND:
-                        Push(stmts, spPool, stack, JType.Int, Expression.And(locals[insn.Arg1], Expression.Constant(insn.Arg2)));
-                        break;
-                    case Exec.OP_LOAD_LOAD_IADD:
-                        Push(stmts, spPool, stack, JType.Int, Expression.Add(locals[insn.Arg1], locals[insn.Arg2]));
-                        break;
-                    case Exec.OP_LOAD_LOAD_ISUB:
-                        Push(stmts, spPool, stack, JType.Int, Expression.Subtract(locals[insn.Arg1], locals[insn.Arg2]));
-                        break;
-                    case Exec.OP_LOAD_LOAD_IMUL:
-                        Push(stmts, spPool, stack, JType.Int, Expression.Multiply(locals[insn.Arg1], locals[insn.Arg2]));
-                        break;
-                    case Exec.OP_LOAD_LOAD_IALOAD:
-                        Push(stmts, spPool, stack, JType.Int,
-                            Expression.ArrayIndex(Expression.Convert(locals[insn.Arg1], typeof(int[])), locals[insn.Arg2]));
-                        break;
-                    case Exec.OP_LOAD_LOAD_BALOAD:
-                        Push(stmts, spPool, stack, JType.Int,
-                            Expression.Convert(Expression.Convert(
-                                Expression.ArrayIndex(Expression.Convert(locals[insn.Arg1], typeof(byte[])), locals[insn.Arg2]),
-                                typeof(sbyte)), typeof(int)));
-                        break;
-                    case Exec.OP_LOAD_LOAD_SALOAD:
-                        Push(stmts, spPool, stack, JType.Int,
-                            Expression.Convert(Expression.ArrayIndex(Expression.Convert(locals[insn.Arg1], typeof(short[])), locals[insn.Arg2]), typeof(int)));
-                        break;
-                    case Exec.OP_LOAD_LOAD_AALOAD:
-                        Push(stmts, spPool, stack, JType.Obj,
-                            Expression.ArrayIndex(Expression.Convert(locals[insn.Arg1], typeof(object[])), locals[insn.Arg2]));
-                        break;
+                    case Exec.OP_LOAD_ICONST_IADD: Push(stmts, spPool, stack, JType.Int, Expression.Add(locals[insn.Arg1], Expression.Constant(insn.Arg2))); break;
+                    case Exec.OP_LOAD_ICONST_ISUB: Push(stmts, spPool, stack, JType.Int, Expression.Subtract(locals[insn.Arg1], Expression.Constant(insn.Arg2))); break;
+                    case Exec.OP_LOAD_ICONST_IMUL: Push(stmts, spPool, stack, JType.Int, Expression.Multiply(locals[insn.Arg1], Expression.Constant(insn.Arg2))); break;
+                    case Exec.OP_LOAD_ICONST_ISHL: Push(stmts, spPool, stack, JType.Int, Expression.LeftShift(locals[insn.Arg1], Expression.Constant(insn.Arg2 & 31))); break;
+                    case Exec.OP_LOAD_ICONST_ISHR: Push(stmts, spPool, stack, JType.Int, Expression.RightShift(locals[insn.Arg1], Expression.Constant(insn.Arg2 & 31))); break;
+                    case Exec.OP_LOAD_ICONST_IUSHR: Push(stmts, spPool, stack, JType.Int, Expression.Convert(Expression.RightShift(Expression.Convert(locals[insn.Arg1], typeof(uint)), Expression.Constant(insn.Arg2 & 31)), typeof(int))); break;
+                    case Exec.OP_LOAD_ICONST_IAND: Push(stmts, spPool, stack, JType.Int, Expression.And(locals[insn.Arg1], Expression.Constant(insn.Arg2))); break;
+                    case Exec.OP_LOAD_LOAD_IADD: Push(stmts, spPool, stack, JType.Int, Expression.Add(locals[insn.Arg1], locals[insn.Arg2])); break;
+                    case Exec.OP_LOAD_LOAD_ISUB: Push(stmts, spPool, stack, JType.Int, Expression.Subtract(locals[insn.Arg1], locals[insn.Arg2])); break;
+                    case Exec.OP_LOAD_LOAD_IMUL: Push(stmts, spPool, stack, JType.Int, Expression.Multiply(locals[insn.Arg1], locals[insn.Arg2])); break;
+                    case Exec.OP_LOAD_LOAD_IALOAD: Push(stmts, spPool, stack, JType.Int, Expression.ArrayIndex(Expression.Convert(locals[insn.Arg1], typeof(int[])), locals[insn.Arg2])); break;
+                    case Exec.OP_LOAD_LOAD_BALOAD: Push(stmts, spPool, stack, JType.Int, Expression.Convert(Expression.Convert(Expression.ArrayIndex(Expression.Convert(locals[insn.Arg1], typeof(byte[])), locals[insn.Arg2]), typeof(sbyte)), typeof(int))); break;
+                    case Exec.OP_LOAD_LOAD_SALOAD: Push(stmts, spPool, stack, JType.Int, Expression.Convert(Expression.ArrayIndex(Expression.Convert(locals[insn.Arg1], typeof(short[])), locals[insn.Arg2]), typeof(int))); break;
+                    case Exec.OP_LOAD_LOAD_AALOAD: Push(stmts, spPool, stack, JType.Obj, Expression.ArrayIndex(Expression.Convert(locals[insn.Arg1], typeof(object[])), locals[insn.Arg2])); break;
                     case Exec.OP_ALOAD0_GETFIELD:
                     {
                         var fr = (Exec.FieldRef)insn.Obj;
                         var ft = TypeFromDesc(fr.Desc);
-                        var raw = Expression.Call(M_GetField, vmParam, Expression.Constant(fr), locals[0]);
-                        Push(stmts, spPool, stack, ft, UnboxObj(raw, ft));
+                        Push(stmts, spPool, stack, ft, UnboxObj(Expression.Call(M_GetField, vmParam, Expression.Constant(fr), locals[0]), ft));
                         break;
                     }
                     case Exec.OP_IINC_GOTO:
@@ -864,23 +1921,9 @@ namespace MicroEmu.Interp
                     case Exec.OP_LOAD_LOAD_IF_BASE + 5:
                         stmts.Add(Expression.IfThen(CmpExpr(op - Exec.OP_LOAD_LOAD_IF_BASE, locals[insn.Arg1], locals[insn.Arg2]), Expression.Goto(labels[insn.Target])));
                         break;
-
-                    // ---- Normalized ops ----
-                    case Exec.OP_ICONST:
-                        Push(stmts, spPool, stack, JType.Int, Expression.Constant(insn.Arg1));
-                        break;
-                    case Exec.OP_LOAD:
-                    {
-                        var lt = localTypes[insn.Arg1];
-                        Push(stmts, spPool, stack, lt, locals[insn.Arg1]);
-                        break;
-                    }
-                    case Exec.OP_STORE:
-                    {
-                        var val = PopExpr(spPool, stack);
-                        stmts.Add(Expression.Assign(locals[insn.Arg1], CoerceTo(val, localTypes[insn.Arg1])));
-                        break;
-                    }
+                    case Exec.OP_ICONST: Push(stmts, spPool, stack, JType.Int, Expression.Constant(insn.Arg1)); break;
+                    case Exec.OP_LOAD: Push(stmts, spPool, stack, localTypes[insn.Arg1], locals[insn.Arg1]); break;
+                    case Exec.OP_STORE: stmts.Add(Expression.Assign(locals[insn.Arg1], CoerceTo(PopExpr(spPool, stack), localTypes[insn.Arg1]))); break;
                     case Exec.OP_LDC:
                     {
                         object v = insn.Obj;
@@ -891,15 +1934,11 @@ namespace MicroEmu.Interp
                         else Push(stmts, spPool, stack, v == null ? JType.Null : JType.Obj, Expression.Constant(v, typeof(object)));
                         break;
                     }
-
-                    // ---- Standard ops ----
                     case 0: break;
                     case 1: Push(stmts, spPool, stack, JType.Null, Expression.Constant(null, typeof(object))); break;
                     case 9: case 10: Push(stmts, spPool, stack, JType.Long, Expression.Constant((long)(op - 9))); break;
                     case 11: case 12: case 13: Push(stmts, spPool, stack, JType.Float, Expression.Constant((float)(op - 11))); break;
                     case 14: case 15: Push(stmts, spPool, stack, JType.Double, Expression.Constant((double)(op - 14))); break;
-
-                    // Array loads
                     case 46: { var idx = PopExpr(spPool, stack); var arr = PopExpr(spPool, stack); Push(stmts, spPool, stack, JType.Int, Expression.ArrayIndex(Expression.Convert(arr, typeof(int[])), idx)); break; }
                     case 47: { var idx = PopExpr(spPool, stack); var arr = PopExpr(spPool, stack); Push(stmts, spPool, stack, JType.Long, Expression.ArrayIndex(Expression.Convert(arr, typeof(long[])), idx)); break; }
                     case 48: { var idx = PopExpr(spPool, stack); var arr = PopExpr(spPool, stack); Push(stmts, spPool, stack, JType.Float, Expression.ArrayIndex(Expression.Convert(arr, typeof(float[])), idx)); break; }
@@ -908,8 +1947,6 @@ namespace MicroEmu.Interp
                     case 51: { var idx = PopExpr(spPool, stack); var arr = PopExpr(spPool, stack); Push(stmts, spPool, stack, JType.Int, Expression.Convert(Expression.Convert(Expression.ArrayIndex(Expression.Convert(arr, typeof(byte[])), idx), typeof(sbyte)), typeof(int))); break; }
                     case 52: { var idx = PopExpr(spPool, stack); var arr = PopExpr(spPool, stack); Push(stmts, spPool, stack, JType.Int, Expression.Convert(Expression.ArrayIndex(Expression.Convert(arr, typeof(char[])), idx), typeof(int))); break; }
                     case 53: { var idx = PopExpr(spPool, stack); var arr = PopExpr(spPool, stack); Push(stmts, spPool, stack, JType.Int, Expression.Convert(Expression.ArrayIndex(Expression.Convert(arr, typeof(short[])), idx), typeof(int))); break; }
-
-                    // Array stores
                     case 79: { var v = PopExpr(spPool, stack); var idx = PopExpr(spPool, stack); var arr = PopExpr(spPool, stack); stmts.Add(Expression.Assign(Expression.ArrayAccess(Expression.Convert(arr, typeof(int[])), idx), v)); break; }
                     case 80: { var v = PopExpr(spPool, stack); var idx = PopExpr(spPool, stack); var arr = PopExpr(spPool, stack); stmts.Add(Expression.Assign(Expression.ArrayAccess(Expression.Convert(arr, typeof(long[])), idx), v)); break; }
                     case 81: { var v = PopExpr(spPool, stack); var idx = PopExpr(spPool, stack); var arr = PopExpr(spPool, stack); stmts.Add(Expression.Assign(Expression.ArrayAccess(Expression.Convert(arr, typeof(float[])), idx), v)); break; }
@@ -918,129 +1955,64 @@ namespace MicroEmu.Interp
                     case 84: { var v = PopExpr(spPool, stack); var idx = PopExpr(spPool, stack); var arr = PopExpr(spPool, stack); stmts.Add(Expression.Assign(Expression.ArrayAccess(Expression.Convert(arr, typeof(byte[])), idx), Expression.Convert(v, typeof(byte)))); break; }
                     case 85: { var v = PopExpr(spPool, stack); var idx = PopExpr(spPool, stack); var arr = PopExpr(spPool, stack); stmts.Add(Expression.Assign(Expression.ArrayAccess(Expression.Convert(arr, typeof(char[])), idx), Expression.Convert(v, typeof(char)))); break; }
                     case 86: { var v = PopExpr(spPool, stack); var idx = PopExpr(spPool, stack); var arr = PopExpr(spPool, stack); stmts.Add(Expression.Assign(Expression.ArrayAccess(Expression.Convert(arr, typeof(short[])), idx), Expression.Convert(v, typeof(short)))); break; }
-
-                    // Stack manipulation
                     case 87: Pop(stack); break;
                     case 88: { var v1 = Pop(stack); if (!IsCat2(v1)) Pop(stack); break; }
-                    case 89:
-                    {
-                        var topT = stack[stack.Count - 1];
-                        var topE = spPool.Get(stack.Count - 1, topT);
-                        Push(stmts, spPool, stack, topT, topE);
-                        break;
-                    }
+                    case 89: { var topT = stack[stack.Count - 1]; Push(stmts, spPool, stack, topT, spPool.Get(stack.Count - 1, topT)); break; }
                     case 90:
                     {
-                        JType t1, t2;
-                        var e1 = PopTyped(spPool, stack, out t1);
-                        var e2 = PopTyped(spPool, stack, out t2);
+                        JType t1, t2; var e1 = PopTyped(spPool, stack, out t1); var e2 = PopTyped(spPool, stack, out t2);
                         var tmp1 = Expression.Variable(ClrType(t1), "tmp1"); allVars.Add(tmp1);
                         var tmp2 = Expression.Variable(ClrType(t2), "tmp2"); allVars.Add(tmp2);
-                        stmts.Add(Expression.Assign(tmp1, e1));
-                        stmts.Add(Expression.Assign(tmp2, e2));
-                        Push(stmts, spPool, stack, t1, tmp1);
-                        Push(stmts, spPool, stack, t2, tmp2);
-                        Push(stmts, spPool, stack, t1, tmp1);
+                        stmts.Add(Expression.Assign(tmp1, e1)); stmts.Add(Expression.Assign(tmp2, e2));
+                        Push(stmts, spPool, stack, t1, tmp1); Push(stmts, spPool, stack, t2, tmp2); Push(stmts, spPool, stack, t1, tmp1);
                         break;
                     }
                     case 91:
                     {
-                        JType t1, t2;
-                        var e1 = PopTyped(spPool, stack, out t1);
-                        var e2 = PopTyped(spPool, stack, out t2);
+                        JType t1, t2; var e1 = PopTyped(spPool, stack, out t1); var e2 = PopTyped(spPool, stack, out t2);
                         var tmp1 = Expression.Variable(ClrType(t1), "tmp1"); allVars.Add(tmp1);
                         var tmp2 = Expression.Variable(ClrType(t2), "tmp2"); allVars.Add(tmp2);
-                        stmts.Add(Expression.Assign(tmp1, e1));
-                        stmts.Add(Expression.Assign(tmp2, e2));
-                        if (IsCat2(t2))
-                        {
-                            Push(stmts, spPool, stack, t1, tmp1);
-                            Push(stmts, spPool, stack, t2, tmp2);
-                            Push(stmts, spPool, stack, t1, tmp1);
-                        }
-                        else
-                        {
-                            JType t3;
-                            var e3 = PopTyped(spPool, stack, out t3);
-                            var tmp3 = Expression.Variable(ClrType(t3), "tmp3"); allVars.Add(tmp3);
-                            stmts.Add(Expression.Assign(tmp3, e3));
-                            Push(stmts, spPool, stack, t1, tmp1);
-                            Push(stmts, spPool, stack, t3, tmp3);
-                            Push(stmts, spPool, stack, t2, tmp2);
-                            Push(stmts, spPool, stack, t1, tmp1);
-                        }
+                        stmts.Add(Expression.Assign(tmp1, e1)); stmts.Add(Expression.Assign(tmp2, e2));
+                        if (IsCat2(t2)) { Push(stmts, spPool, stack, t1, tmp1); Push(stmts, spPool, stack, t2, tmp2); Push(stmts, spPool, stack, t1, tmp1); }
+                        else { JType t3; var e3 = PopTyped(spPool, stack, out t3); var tmp3 = Expression.Variable(ClrType(t3), "tmp3"); allVars.Add(tmp3); stmts.Add(Expression.Assign(tmp3, e3)); Push(stmts, spPool, stack, t1, tmp1); Push(stmts, spPool, stack, t3, tmp3); Push(stmts, spPool, stack, t2, tmp2); Push(stmts, spPool, stack, t1, tmp1); }
                         break;
                     }
                     case 92:
                     {
-                        JType t1;
-                        var e1 = PopTyped(spPool, stack, out t1);
-                        var tmp1 = Expression.Variable(ClrType(t1), "tmp1"); allVars.Add(tmp1);
+                        JType t1; var e1 = PopTyped(spPool, stack, out t1); var tmp1 = Expression.Variable(ClrType(t1), "tmp1"); allVars.Add(tmp1);
                         stmts.Add(Expression.Assign(tmp1, e1));
-                        if (IsCat2(t1))
-                        {
-                            Push(stmts, spPool, stack, t1, tmp1);
-                            Push(stmts, spPool, stack, t1, tmp1);
-                        }
-                        else
-                        {
-                            JType t2;
-                            var e2 = PopTyped(spPool, stack, out t2);
-                            var tmp2 = Expression.Variable(ClrType(t2), "tmp2"); allVars.Add(tmp2);
-                            stmts.Add(Expression.Assign(tmp2, e2));
-                            Push(stmts, spPool, stack, t2, tmp2);
-                            Push(stmts, spPool, stack, t1, tmp1);
-                            Push(stmts, spPool, stack, t2, tmp2);
-                            Push(stmts, spPool, stack, t1, tmp1);
-                        }
+                        if (IsCat2(t1)) { Push(stmts, spPool, stack, t1, tmp1); Push(stmts, spPool, stack, t1, tmp1); }
+                        else { JType t2; var e2 = PopTyped(spPool, stack, out t2); var tmp2 = Expression.Variable(ClrType(t2), "tmp2"); allVars.Add(tmp2); stmts.Add(Expression.Assign(tmp2, e2)); Push(stmts, spPool, stack, t2, tmp2); Push(stmts, spPool, stack, t1, tmp1); Push(stmts, spPool, stack, t2, tmp2); Push(stmts, spPool, stack, t1, tmp1); }
                         break;
                     }
                     case 95:
                     {
-                        JType t1, t2;
-                        var e1 = PopTyped(spPool, stack, out t1);
-                        var e2 = PopTyped(spPool, stack, out t2);
+                        JType t1, t2; var e1 = PopTyped(spPool, stack, out t1); var e2 = PopTyped(spPool, stack, out t2);
                         var tmp1 = Expression.Variable(ClrType(t1), "tmp1"); allVars.Add(tmp1);
                         var tmp2 = Expression.Variable(ClrType(t2), "tmp2"); allVars.Add(tmp2);
-                        stmts.Add(Expression.Assign(tmp1, e1));
-                        stmts.Add(Expression.Assign(tmp2, e2));
-                        Push(stmts, spPool, stack, t1, tmp1);
-                        Push(stmts, spPool, stack, t2, tmp2);
+                        stmts.Add(Expression.Assign(tmp1, e1)); stmts.Add(Expression.Assign(tmp2, e2));
+                        Push(stmts, spPool, stack, t1, tmp1); Push(stmts, spPool, stack, t2, tmp2);
                         break;
                     }
-
-                    // Binary arithmetic
                     case 96: case 97: case 98: case 99: { var b = PopExpr(spPool, stack); var a = PopExpr(spPool, stack); Push(stmts, spPool, stack, ArithType(op - 96), Expression.Add(a, b)); break; }
                     case 100: case 101: case 102: case 103: { var b = PopExpr(spPool, stack); var a = PopExpr(spPool, stack); Push(stmts, spPool, stack, ArithType(op - 100), Expression.Subtract(a, b)); break; }
                     case 104: case 105: case 106: case 107: { var b = PopExpr(spPool, stack); var a = PopExpr(spPool, stack); Push(stmts, spPool, stack, ArithType(op - 104), Expression.Multiply(a, b)); break; }
                     case 108: case 109: case 110: case 111: { var b = PopExpr(spPool, stack); var a = PopExpr(spPool, stack); Push(stmts, spPool, stack, ArithType(op - 108), Expression.Divide(a, b)); break; }
                     case 112: case 113: case 114: case 115: { var b = PopExpr(spPool, stack); var a = PopExpr(spPool, stack); Push(stmts, spPool, stack, ArithType(op - 112), Expression.Modulo(a, b)); break; }
-
-                    // Negation
                     case 116: case 117: case 118: case 119: { var a = PopExpr(spPool, stack); Push(stmts, spPool, stack, ArithType(op - 116), Expression.Negate(a)); break; }
-
-                    // Shifts
                     case 120: { var sh = PopExpr(spPool, stack); var a = PopExpr(spPool, stack); Push(stmts, spPool, stack, JType.Int, Expression.LeftShift(a, Expression.And(sh, Expression.Constant(31)))); break; }
                     case 121: { var sh = PopExpr(spPool, stack); var a = PopExpr(spPool, stack); Push(stmts, spPool, stack, JType.Long, Expression.LeftShift(a, Expression.And(sh, Expression.Constant(63)))); break; }
                     case 122: { var sh = PopExpr(spPool, stack); var a = PopExpr(spPool, stack); Push(stmts, spPool, stack, JType.Int, Expression.RightShift(a, Expression.And(sh, Expression.Constant(31)))); break; }
                     case 123: { var sh = PopExpr(spPool, stack); var a = PopExpr(spPool, stack); Push(stmts, spPool, stack, JType.Long, Expression.RightShift(a, Expression.And(sh, Expression.Constant(63)))); break; }
                     case 124: { var sh = PopExpr(spPool, stack); var a = PopExpr(spPool, stack); Push(stmts, spPool, stack, JType.Int, Expression.Convert(Expression.RightShift(Expression.Convert(a, typeof(uint)), Expression.And(sh, Expression.Constant(31))), typeof(int))); break; }
                     case 125: { var sh = PopExpr(spPool, stack); var a = PopExpr(spPool, stack); Push(stmts, spPool, stack, JType.Long, Expression.Convert(Expression.RightShift(Expression.Convert(a, typeof(ulong)), Expression.And(sh, Expression.Constant(63))), typeof(long))); break; }
-
-                    // Bitwise
                     case 126: { var b = PopExpr(spPool, stack); var a = PopExpr(spPool, stack); Push(stmts, spPool, stack, JType.Int, Expression.And(a, b)); break; }
                     case 127: { var b = PopExpr(spPool, stack); var a = PopExpr(spPool, stack); Push(stmts, spPool, stack, JType.Long, Expression.And(a, b)); break; }
                     case 128: { var b = PopExpr(spPool, stack); var a = PopExpr(spPool, stack); Push(stmts, spPool, stack, JType.Int, Expression.Or(a, b)); break; }
                     case 129: { var b = PopExpr(spPool, stack); var a = PopExpr(spPool, stack); Push(stmts, spPool, stack, JType.Long, Expression.Or(a, b)); break; }
                     case 130: { var b = PopExpr(spPool, stack); var a = PopExpr(spPool, stack); Push(stmts, spPool, stack, JType.Int, Expression.ExclusiveOr(a, b)); break; }
                     case 131: { var b = PopExpr(spPool, stack); var a = PopExpr(spPool, stack); Push(stmts, spPool, stack, JType.Long, Expression.ExclusiveOr(a, b)); break; }
-
-                    // iinc
-                    case 132:
-                        stmts.Add(Expression.Assign(locals[insn.Arg1], Expression.Add(locals[insn.Arg1], Expression.Constant(insn.Arg2))));
-                        break;
-
-                    // Conversions
+                    case 132: stmts.Add(Expression.Assign(locals[insn.Arg1], Expression.Add(locals[insn.Arg1], Expression.Constant(insn.Arg2)))); break;
                     case 133: { var v = PopExpr(spPool, stack); Push(stmts, spPool, stack, JType.Long, Expression.Convert(v, typeof(long))); break; }
                     case 134: { var v = PopExpr(spPool, stack); Push(stmts, spPool, stack, JType.Float, Expression.Convert(v, typeof(float))); break; }
                     case 135: { var v = PopExpr(spPool, stack); Push(stmts, spPool, stack, JType.Double, Expression.Convert(v, typeof(double))); break; }
@@ -1056,15 +2028,11 @@ namespace MicroEmu.Interp
                     case 145: { var v = PopExpr(spPool, stack); Push(stmts, spPool, stack, JType.Int, Expression.Convert(Expression.Convert(v, typeof(sbyte)), typeof(int))); break; }
                     case 146: { var v = PopExpr(spPool, stack); Push(stmts, spPool, stack, JType.Int, Expression.Convert(Expression.Convert(v, typeof(char)), typeof(int))); break; }
                     case 147: { var v = PopExpr(spPool, stack); Push(stmts, spPool, stack, JType.Int, Expression.Convert(Expression.Convert(v, typeof(short)), typeof(int))); break; }
-
-                    // Comparisons
                     case 148: { var b = PopExpr(spPool, stack); var a = PopExpr(spPool, stack); Push(stmts, spPool, stack, JType.Int, Expression.Call(M_CmpLong, a, b)); break; }
                     case 149: { var b = PopExpr(spPool, stack); var a = PopExpr(spPool, stack); Push(stmts, spPool, stack, JType.Int, Expression.Call(M_CmpFloat, a, b, Expression.Constant(-1))); break; }
                     case 150: { var b = PopExpr(spPool, stack); var a = PopExpr(spPool, stack); Push(stmts, spPool, stack, JType.Int, Expression.Call(M_CmpFloat, a, b, Expression.Constant(1))); break; }
                     case 151: { var b = PopExpr(spPool, stack); var a = PopExpr(spPool, stack); Push(stmts, spPool, stack, JType.Int, Expression.Call(M_CmpDouble, a, b, Expression.Constant(-1))); break; }
                     case 152: { var b = PopExpr(spPool, stack); var a = PopExpr(spPool, stack); Push(stmts, spPool, stack, JType.Int, Expression.Call(M_CmpDouble, a, b, Expression.Constant(1))); break; }
-
-                    // Branches
                     case 153: case 154: case 155: case 156: case 157: case 158:
                     {
                         var v = PopExpr(spPool, stack);
@@ -1084,103 +2052,73 @@ namespace MicroEmu.Interp
                         stmts.Add(Expression.IfThen(op == 165 ? eq : Expression.Not(eq), Expression.Goto(labels[insn.Target])));
                         break;
                     }
-                    case 167: case 200:
-                        stmts.Add(Expression.Goto(labels[insn.Target]));
-                        break;
-                    case 170: // tableswitch
+                    case 167: case 200: stmts.Add(Expression.Goto(labels[insn.Target])); break;
+                    case 170:
                     {
                         var sw = (Exec.SwitchData)insn.Obj;
                         var key = PopExpr(spPool, stack);
                         var cases = new List<SwitchCase>();
                         for (int k = 0; k < sw.Targets.Length; k++)
                             cases.Add(Expression.SwitchCase(Expression.Goto(labels[sw.Targets[k]]), Expression.Constant(sw.Low + k)));
-                        if (cases.Count > 0)
-                            stmts.Add(Expression.Switch(key, Expression.Goto(labels[sw.DefaultTarget]), cases.ToArray()));
-                        else
-                            stmts.Add(Expression.Goto(labels[sw.DefaultTarget]));
+                        if (cases.Count > 0) stmts.Add(Expression.Switch(key, Expression.Goto(labels[sw.DefaultTarget]), cases.ToArray()));
+                        else stmts.Add(Expression.Goto(labels[sw.DefaultTarget]));
                         break;
                     }
-                    case 171: // lookupswitch
+                    case 171:
                     {
                         var sw = (Exec.SwitchData)insn.Obj;
                         var key = PopExpr(spPool, stack);
                         var cases = new List<SwitchCase>();
                         for (int k = 0; k < sw.Keys.Length; k++)
                             cases.Add(Expression.SwitchCase(Expression.Goto(labels[sw.Targets[k]]), Expression.Constant(sw.Keys[k])));
-                        if (cases.Count > 0)
-                            stmts.Add(Expression.Switch(key, Expression.Goto(labels[sw.DefaultTarget]), cases.ToArray()));
-                        else
-                            stmts.Add(Expression.Goto(labels[sw.DefaultTarget]));
+                        if (cases.Count > 0) stmts.Add(Expression.Switch(key, Expression.Goto(labels[sw.DefaultTarget]), cases.ToArray()));
+                        else stmts.Add(Expression.Goto(labels[sw.DefaultTarget]));
                         break;
                     }
-                    case 198: case 199: // ifnull, ifnonnull
+                    case 198: case 199:
                     {
                         var v = PopExpr(spPool, stack);
                         Expression isNull = Expression.ReferenceEqual(v, Expression.Constant(null, typeof(object)));
                         stmts.Add(Expression.IfThen(op == 198 ? isNull : Expression.Not(isNull), Expression.Goto(labels[insn.Target])));
                         break;
                     }
-
-                    // Returns
                     case 172: case 173: case 174: case 175: case 176:
                     {
-                        JType rt;
-                        var rv = PopTyped(spPool, stack, out rt);
+                        JType rt; var rv = PopTyped(spPool, stack, out rt);
                         stmts.Add(Expression.Return(returnLabel, BoxObj(rv, rt), typeof(object)));
                         break;
                     }
-                    case 177:
-                        stmts.Add(Expression.Return(returnLabel, Expression.Constant(null, typeof(object)), typeof(object)));
-                        break;
-
-                    // Fields
+                    case 177: stmts.Add(Expression.Return(returnLabel, Expression.Constant(null, typeof(object)), typeof(object))); break;
                     case 178:
                     {
-                        var fr = (Exec.FieldRef)insn.Obj;
-                        var ft = TypeFromDesc(fr.Desc);
-                        var raw = Expression.Call(M_GetStatic, vmParam, Expression.Constant(fr));
-                        Push(stmts, spPool, stack, ft, UnboxObj(raw, ft));
+                        var fr = (Exec.FieldRef)insn.Obj; var ft = TypeFromDesc(fr.Desc);
+                        Push(stmts, spPool, stack, ft, UnboxObj(Expression.Call(M_GetStatic, vmParam, Expression.Constant(fr)), ft));
                         break;
                     }
                     case 179:
                     {
-                        var fr = (Exec.FieldRef)insn.Obj;
-                        JType vt;
-                        var v = PopTyped(spPool, stack, out vt);
+                        var fr = (Exec.FieldRef)insn.Obj; JType vt; var v = PopTyped(spPool, stack, out vt);
                         stmts.Add(Expression.Call(M_PutStatic, vmParam, Expression.Constant(fr), BoxObj(v, vt)));
                         break;
                     }
                     case 180:
                     {
-                        var fr = (Exec.FieldRef)insn.Obj;
-                        var ft = TypeFromDesc(fr.Desc);
-                        var recv = PopExpr(spPool, stack);
-                        var raw = Expression.Call(M_GetField, vmParam, Expression.Constant(fr), recv);
-                        Push(stmts, spPool, stack, ft, UnboxObj(raw, ft));
+                        var fr = (Exec.FieldRef)insn.Obj; var ft = TypeFromDesc(fr.Desc); var recv = PopExpr(spPool, stack);
+                        Push(stmts, spPool, stack, ft, UnboxObj(Expression.Call(M_GetField, vmParam, Expression.Constant(fr), recv), ft));
                         break;
                     }
                     case 181:
                     {
-                        var fr = (Exec.FieldRef)insn.Obj;
-                        JType vt;
-                        var v = PopTyped(spPool, stack, out vt);
-                        var recv = PopExpr(spPool, stack);
+                        var fr = (Exec.FieldRef)insn.Obj; JType vt; var v = PopTyped(spPool, stack, out vt); var recv = PopExpr(spPool, stack);
                         stmts.Add(Expression.Call(M_PutField, vmParam, Expression.Constant(fr), recv, BoxObj(v, vt)));
                         break;
                     }
-
-                    // Invocations (pooled RentArgs/ReturnArgs to avoid per-call object[] GC pressure)
                     case 182: case 183: case 184: case 185:
                     {
                         var mr = (Exec.MemberRef)insn.Obj;
                         int nArgs = mr.Params.Length;
                         var argExprs = new Expression[nArgs];
-                        for (int a = nArgs - 1; a >= 0; a--)
-                        {
-                            JType at;
-                            var ae = PopTyped(spPool, stack, out at);
-                            argExprs[a] = BoxObj(ae, at);
-                        }
+                        for (int a = nArgs - 1; a >= 0; a--) { JType at; var ae = PopTyped(spPool, stack, out at); argExprs[a] = BoxObj(ae, at); }
                         Expression recvExpr = op == 184 ? null : PopExpr(spPool, stack);
                         if (nArgs == 0)
                         {
@@ -1188,128 +2126,61 @@ namespace MicroEmu.Interp
                             Expression callExpr = op == 184
                                 ? Expression.Call(M_InvokeStatic, vmParam, Expression.Constant(mr), emptyArgs)
                                 : Expression.Call(M_InvokeVirtual, vmParam, Expression.Constant(op), Expression.Constant(mr), recvExpr, emptyArgs);
-                            if (mr.ReturnsVoid)
-                            {
-                                stmts.Add(callExpr);
-                            }
-                            else
-                            {
-                                string ret = mr.Desc.Substring(mr.Desc.IndexOf(')') + 1);
-                                var rt = TypeFromDesc(ret);
-                                Push(stmts, spPool, stack, rt, UnboxObj(callExpr, rt));
-                            }
+                            if (mr.ReturnsVoid) stmts.Add(callExpr);
+                            else { var rt = TypeFromDesc(mr.Desc.Substring(mr.Desc.IndexOf(')') + 1)); Push(stmts, spPool, stack, rt, UnboxObj(callExpr, rt)); }
                         }
                         else
                         {
-                            var argsVar = Expression.Variable(typeof(object[]), "callArgs");
-                            allVars.Add(argsVar);
-                            var callBlock = new List<Expression>(nArgs + 2);
-                            callBlock.Add(Expression.Assign(argsVar, Expression.Call(M_RentArgs, Expression.Constant(nArgs))));
-                            var tryStmts = new List<Expression>(nArgs + 2);
-                            for (int a = 0; a < nArgs; a++)
-                                tryStmts.Add(Expression.Assign(Expression.ArrayAccess(argsVar, Expression.Constant(a)), argExprs[a]));
+                            var argsVar = Expression.Variable(typeof(object[]), "callArgs"); allVars.Add(argsVar);
+                            var callBlock = new List<Expression>(2) { Expression.Assign(argsVar, Expression.Call(M_RentArgs, Expression.Constant(nArgs))) };
+                            var tryStmts = new List<Expression>(nArgs + 1);
+                            for (int a = 0; a < nArgs; a++) tryStmts.Add(Expression.Assign(Expression.ArrayAccess(argsVar, Expression.Constant(a)), argExprs[a]));
                             Expression callExpr = op == 184
                                 ? Expression.Call(M_InvokeStatic, vmParam, Expression.Constant(mr), argsVar)
                                 : Expression.Call(M_InvokeVirtual, vmParam, Expression.Constant(op), Expression.Constant(mr), recvExpr, argsVar);
-                            if (mr.ReturnsVoid)
-                            {
-                                tryStmts.Add(callExpr);
-                                callBlock.Add(Expression.TryFinally(Expression.Block(tryStmts), Expression.Call(M_ReturnArgs, argsVar)));
-                                stmts.Add(Expression.Block(callBlock));
-                            }
+                            if (mr.ReturnsVoid) { tryStmts.Add(callExpr); callBlock.Add(Expression.TryFinally(Expression.Block(tryStmts), Expression.Call(M_ReturnArgs, argsVar))); stmts.Add(Expression.Block(callBlock)); }
                             else
                             {
-                                var resVar = Expression.Variable(typeof(object), "callRes");
-                                allVars.Add(resVar);
+                                var resVar = Expression.Variable(typeof(object), "callRes"); allVars.Add(resVar);
                                 tryStmts.Add(Expression.Assign(resVar, callExpr));
                                 callBlock.Add(Expression.TryFinally(Expression.Block(tryStmts), Expression.Call(M_ReturnArgs, argsVar)));
                                 stmts.Add(Expression.Block(callBlock));
-                                string ret = mr.Desc.Substring(mr.Desc.IndexOf(')') + 1);
-                                var rt = TypeFromDesc(ret);
+                                var rt = TypeFromDesc(mr.Desc.Substring(mr.Desc.IndexOf(')') + 1));
                                 Push(stmts, spPool, stack, rt, UnboxObj(resVar, rt));
                             }
                         }
                         break;
                     }
-
-                    // Arrays & type checks
-                    case 188:
-                    {
-                        var n = PopExpr(spPool, stack);
-                        Push(stmts, spPool, stack, JType.Obj, Expression.Call(M_NewPrimArray, Expression.Constant(insn.Arg1), n));
-                        break;
-                    }
-                    case 189:
-                    {
-                        var n = PopExpr(spPool, stack);
-                        Push(stmts, spPool, stack, JType.Obj, Expression.Call(M_NewObjArray, n));
-                        break;
-                    }
-                    case 190:
-                    {
-                        var a = PopExpr(spPool, stack);
-                        Push(stmts, spPool, stack, JType.Int, Expression.Property(Expression.Convert(a, typeof(Array)), "Length"));
-                        break;
-                    }
-                    case 192:
-                    {
-                        var cr = (Exec.ClassRef)insn.Obj;
-                        var o = PopExpr(spPool, stack);
-                        Push(stmts, spPool, stack, JType.Obj, Expression.Call(M_CheckCast, vmParam, o, Expression.Constant(cr.Name)));
-                        break;
-                    }
-                    case 193:
-                    {
-                        var cr = (Exec.ClassRef)insn.Obj;
-                        var o = PopExpr(spPool, stack);
-                        Push(stmts, spPool, stack, JType.Int, Expression.Call(M_InstanceOf, vmParam, o, Expression.Constant(cr.Name)));
-                        break;
-                    }
-                    default:
-                        return null;
+                    case 188: { var n = PopExpr(spPool, stack); Push(stmts, spPool, stack, JType.Obj, Expression.Call(M_NewPrimArray, Expression.Constant(insn.Arg1), n)); break; }
+                    case 189: { var n = PopExpr(spPool, stack); Push(stmts, spPool, stack, JType.Obj, Expression.Call(M_NewObjArray, n)); break; }
+                    case 190: { var a = PopExpr(spPool, stack); Push(stmts, spPool, stack, JType.Int, Expression.Property(Expression.Convert(a, typeof(Array)), "Length")); break; }
+                    case 192: { var cr = (Exec.ClassRef)insn.Obj; var o = PopExpr(spPool, stack); Push(stmts, spPool, stack, JType.Obj, Expression.Call(M_CheckCast, vmParam, o, Expression.Constant(cr.Name))); break; }
+                    case 193: { var cr = (Exec.ClassRef)insn.Obj; var o = PopExpr(spPool, stack); Push(stmts, spPool, stack, JType.Int, Expression.Call(M_InstanceOf, vmParam, o, Expression.Constant(cr.Name))); break; }
+                    default: return null;
                 }
             }
 
             stmts.Add(Expression.Label(returnLabel, Expression.Constant(null, typeof(object))));
             allVars.AddRange(spPool.AllVars);
-
             var body = Expression.Block(typeof(object), allVars, stmts);
-
-            // Wrap in exception translator so CLR exceptions (NPE, AIOOBE, /0, etc.) match Exec.Run exactly.
             var exVar = Expression.Parameter(typeof(Exception), "ex");
-            var safeBody = Expression.TryCatch(
-                body,
-                Expression.Catch(exVar, Expression.Throw(Expression.Call(M_WrapJitException, exVar, Expression.Constant(m)), typeof(object)))
-            );
-
-            var lambda = Expression.Lambda<Func<Vm, Slot[], object>>(safeBody, m.Owner.Name + "." + m.Name, new[] { vmParam, slotsParam });
-            return lambda.Compile();
+            var safeBody = Expression.TryCatch(body, Expression.Catch(exVar, Expression.Throw(Expression.Call(M_WrapJitException, exVar, Expression.Constant(m)), typeof(object))));
+            return Expression.Lambda<Func<Vm, Slot[], object>>(safeBody, m.Owner.Name + "." + m.Name, new[] { vmParam, slotsParam }).Compile();
         }
 
         private static JType ArithType(int kind)
         {
-            switch (kind)
-            {
-                case 0: return JType.Int;
-                case 1: return JType.Long;
-                case 2: return JType.Float;
-                default: return JType.Double;
-            }
+            switch (kind) { case 0: return JType.Int; case 1: return JType.Long; case 2: return JType.Float; default: return JType.Double; }
         }
 
         private static void Push(List<Expression> stmts, StackPool pool, List<JType> stack, JType t, Expression val)
         {
             if (t == JType.Null) t = JType.Obj;
-            var v = pool.Get(stack.Count, t);
-            stmts.Add(Expression.Assign(v, CoerceTo(val, t)));
+            stmts.Add(Expression.Assign(pool.Get(stack.Count, t), CoerceTo(val, t)));
             stack.Add(t);
         }
 
-        private static Expression PopExpr(StackPool pool, List<JType> stack)
-        {
-            JType t;
-            return PopTyped(pool, stack, out t);
-        }
+        private static Expression PopExpr(StackPool pool, List<JType> stack) { JType t; return PopTyped(pool, stack, out t); }
 
         private static Expression PopTyped(StackPool pool, List<JType> stack, out JType t)
         {
@@ -1323,8 +2194,7 @@ namespace MicroEmu.Interp
         private static Expression CoerceTo(Expression val, JType target)
         {
             var tgt = ClrType(target);
-            if (val.Type == tgt) return val;
-            return Expression.Convert(val, tgt);
+            return val.Type == tgt ? val : Expression.Convert(val, tgt);
         }
 
         private static Expression UnboxSlot(Expression slotExpr, JType t)

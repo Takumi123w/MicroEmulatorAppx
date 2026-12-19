@@ -13,6 +13,53 @@ public static class JitTest
         else { Console.WriteLine("FAIL " + name + (detail != "" ? ": " + detail : "")); fail++; }
     }
 
+    private static long RunBackend(
+        string label,
+        JitBackend backend,
+        string jarPath,
+        int interpSum, int interpArr, long interpLong, int interpFd, int interpSw, int interpField)
+    {
+        ClassTable classes;
+        using (var fs = File.OpenRead(jarPath)) classes = JarClassLoader.Load(fs);
+        var vm = new Vm(classes);
+
+        Jit.Enabled = true;
+        Jit.PreferredBackend = backend;
+        Jit.Threshold = 4;
+        Jit.ResetStats();
+
+        int jitSum = 0, jitArr = 0, jitFd = 0, jitSw = 0, jitField = 0;
+        long jitLong = 0;
+
+        for (int r = 0; r < 10; r++)
+        {
+            jitSum = (int)vm.InvokeStatic("JitBench", "sumLoop", "(I)I", 5000);
+            int[] arrJit = new int[512];
+            jitArr = (int)vm.InvokeStatic("JitBench", "arrayMix", "([I)I", (object)arrJit);
+            jitLong = (long)vm.InvokeStatic("JitBench", "longArith", "(JI)J", 12345L, 2000);
+            jitFd = (int)vm.InvokeStatic("JitBench", "floatDoubleConv", "(FD)I", 3.5f, 12.75);
+            jitSw = (int)vm.InvokeStatic("JitBench", "switchTest", "(I)I", 2) + (int)vm.InvokeStatic("JitBench", "switchTest", "(I)I", 9);
+        }
+        for (int r = 0; r < 10; r++)
+        {
+            var objJit = vm.NewInstance("JitBench", "()V");
+            jitField = (int)vm.InvokeVirtualInternal(182, objJit, "JitBench", "instanceFieldAccum", "(I)I", new object[] { 1000 });
+        }
+
+        var sw = Stopwatch.StartNew();
+        for (int r = 0; r < 200; r++) vm.InvokeStatic("JitBench", "sumLoop", "(I)I", 2000);
+        sw.Stop();
+
+        Check(label + " compiled hot methods", Jit.CompiledCount >= 5, "compiled=" + Jit.CompiledCount + " failed=" + Jit.FailedCount);
+        Check(label + " sumLoop matches interpreter", jitSum == interpSum, jitSum + " vs " + interpSum);
+        Check(label + " arrayMix matches interpreter", jitArr == interpArr, jitArr + " vs " + interpArr);
+        Check(label + " longArith matches interpreter", jitLong == interpLong, jitLong + " vs " + interpLong);
+        Check(label + " floatDoubleConv matches interpreter", jitFd == interpFd, jitFd + " vs " + interpFd);
+        Check(label + " switchTest matches interpreter", jitSw == interpSw, jitSw + " vs " + interpSw);
+        Check(label + " instanceFieldAccum matches interpreter", jitField == interpField, jitField + " vs " + interpField);
+        return sw.ElapsedMilliseconds;
+    }
+
     public static int Main(string[] args)
     {
         string jarPath = args.Length > 0 ? args[0] : "jitbench.jar";
@@ -20,7 +67,7 @@ public static class JitTest
         using (var fs = File.OpenRead(jarPath)) classes = JarClassLoader.Load(fs);
         var vm = new Vm(classes);
 
-        // 1. Run with interpreter only (JIT disabled) for baseline results + timing
+        // 1. Interpreter baseline
         Jit.Enabled = false;
         Jit.ResetStats();
         int interpSum = (int)vm.InvokeStatic("JitBench", "sumLoop", "(I)I", 5000);
@@ -29,7 +76,6 @@ public static class JitTest
         long interpLong = (long)vm.InvokeStatic("JitBench", "longArith", "(JI)J", 12345L, 2000);
         int interpFd = (int)vm.InvokeStatic("JitBench", "floatDoubleConv", "(FD)I", 3.5f, 12.75);
         int interpSw = (int)vm.InvokeStatic("JitBench", "switchTest", "(I)I", 2) + (int)vm.InvokeStatic("JitBench", "switchTest", "(I)I", 9);
-
         var objInterp = vm.NewInstance("JitBench", "()V");
         int interpField = (int)vm.InvokeVirtualInternal(182, objInterp, "JitBench", "instanceFieldAccum", "(I)I", new object[] { 1000 });
 
@@ -37,44 +83,17 @@ public static class JitTest
         for (int r = 0; r < 200; r++) vm.InvokeStatic("JitBench", "sumLoop", "(I)I", 2000);
         swInterp.Stop();
 
-        // 2. Enable JIT with low threshold and verify compilation + exact parity + speedup
-        Jit.Enabled = true;
-        Jit.Threshold = 4;
-        Jit.ResetStats();
+        // 2. RegisterIR backend (UWP default)
+        long regMs = RunBackend("RegisterIR", JitBackend.RegisterIR, jarPath, interpSum, interpArr, interpLong, interpFd, interpSw, interpField);
+        int regCompiled = Jit.RegCompiledCount;
+        int regFailed = Jit.FailedCount;
 
-        int jitSum = 0, jitArr = 0, jitFd = 0, jitSw = 0, jitField = 0;
-        long jitLong = 0;
-        int[] arrJit = null;
+        // 3. ExpressionTree backend (desktop CoreCLR default)
+        long exprMs = RunBackend("ExpressionTree", JitBackend.ExpressionTree, jarPath, interpSum, interpArr, interpLong, interpFd, interpSw, interpField);
+        int exprCompiled = Jit.ExprCompiledCount;
+        int exprFailed = Jit.FailedCount;
 
-        for (int r = 0; r < 10; r++)
-        {
-            jitSum = (int)vm.InvokeStatic("JitBench", "sumLoop", "(I)I", 5000);
-            arrJit = new int[512];
-            jitArr = (int)vm.InvokeStatic("JitBench", "arrayMix", "([I)I", (object)arrJit);
-            jitLong = (long)vm.InvokeStatic("JitBench", "longArith", "(JI)J", 12345L, 2000);
-            jitFd = (int)vm.InvokeStatic("JitBench", "floatDoubleConv", "(FD)I", 3.5f, 12.75);
-            jitSw = (int)vm.InvokeStatic("JitBench", "switchTest", "(I)I", 2) + (int)vm.InvokeStatic("JitBench", "switchTest", "(I)I", 9);
-        }
-        var objJit = vm.NewInstance("JitBench", "()V");
-        for (int r = 0; r < 10; r++)
-        {
-            objJit = vm.NewInstance("JitBench", "()V");
-            jitField = (int)vm.InvokeVirtualInternal(182, objJit, "JitBench", "instanceFieldAccum", "(I)I", new object[] { 1000 });
-        }
-
-        var swJit = Stopwatch.StartNew();
-        for (int r = 0; r < 200; r++) vm.InvokeStatic("JitBench", "sumLoop", "(I)I", 2000);
-        swJit.Stop();
-
-        Check("JIT compiled hot methods", Jit.CompiledCount >= 5, "compiled=" + Jit.CompiledCount + " failed=" + Jit.FailedCount);
-        Check("sumLoop matches interpreter", jitSum == interpSum, jitSum + " vs " + interpSum);
-        Check("arrayMix matches interpreter", jitArr == interpArr, jitArr + " vs " + interpArr);
-        Check("longArith matches interpreter", jitLong == interpLong, jitLong + " vs " + interpLong);
-        Check("floatDoubleConv matches interpreter", jitFd == interpFd, jitFd + " vs " + interpFd);
-        Check("switchTest matches interpreter", jitSw == interpSw, jitSw + " vs " + interpSw);
-        Check("instanceFieldAccum matches interpreter", jitField == interpField, jitField + " vs " + interpField);
-
-        Console.WriteLine("BENCH interp=" + swInterp.ElapsedMilliseconds + "ms jit=" + swJit.ElapsedMilliseconds + "ms compiled=" + Jit.CompiledCount + " failed=" + Jit.FailedCount);
+        Console.WriteLine("BENCH interp=" + swInterp.ElapsedMilliseconds + "ms reg=" + regMs + "ms(c=" + regCompiled + ",f=" + regFailed + ") expr=" + exprMs + "ms(c=" + exprCompiled + ",f=" + exprFailed + ")");
         Console.WriteLine(fail == 0 ? "ALL PASS" : (fail + " FAIL"));
         return fail;
     }
