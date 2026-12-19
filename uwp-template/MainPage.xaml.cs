@@ -1380,15 +1380,26 @@ namespace LumiaApp
             try
             {
                 if (TxtEmulatorTitle != null) TxtEmulatorTitle.Text = "Loading " + midletName + "...";
-                await System.Threading.Tasks.Task.Run(() =>
+                var loadTask = System.Threading.Tasks.Task.Run(() =>
                 {
                     Vm.MonitorDepth = 0;
+                    AppendLog("[Load] JarClassLoader.Load start\n", false);
                     var table = JarClassLoader.Load(new MemoryStream(jarBytes));
+                    AppendLog("[Load] ResourceLoader init\n", false);
                     var resourceLoader = JarClassLoader.ResourceLoader(jarBytes);
                     Connector.ResourceResolver = resourceLoader;
                     Javax.AppProperties = attrs;
+                    AppendLog("[Load] StartMidlet: " + midletClass + "\n", false);
                     Javax.StartMidlet(table, midletClass, resourceLoader);
+                    AppendLog("[Load] StartMidlet returned\n", false);
                 });
+                var finished = await System.Threading.Tasks.Task.WhenAny(loadTask, System.Threading.Tasks.Task.Delay(15000));
+                if (finished != loadTask)
+                {
+                    if (gen == _launchGeneration && TxtEmulatorTitle != null) TxtEmulatorTitle.Text = midletName;
+                    AppendLog("[Load] HANG >15s in " + midletClass + " (gen=" + gen + ")\n", true);
+                }
+                await loadTask;
                 if (gen != _launchGeneration) return;
                 if (TxtEmulatorTitle != null) TxtEmulatorTitle.Text = midletName;
                 RenderScreen();
