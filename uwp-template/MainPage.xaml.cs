@@ -523,7 +523,7 @@ namespace LumiaApp
 
         private void LoadAndRunJar(byte[] data, string fileName)
         {
-            StopAndResetEmulator(false);
+            UnloadCurrentRom(false);
             JarInfo info;
             using (var ms = new MemoryStream(data))
             {
@@ -565,17 +565,17 @@ namespace LumiaApp
             }
         }
 
-        private void StopAndResetEmulator(bool resetLog)
+        private void UnloadCurrentRom(bool resetLog)
         {
             _launchGeneration++;
             lock (_inputLock) { _inputQueue.Clear(); }
             HideTextInput();
             _midletStopped = true;
-            if (_tickTimer != null && _tickTimer.IsEnabled) _tickTimer.Stop();
             if (_mediaSink != null) _mediaSink.StopAll();
             // A running camera preview is not part of the media sink, so close it here too.
             if (MicroEmu.Media.CameraVideoControl.HasOpenCamera)
                 Task.Run(() => MicroEmu.Media.CameraVideoControl.CloseOpenByHost());
+            // Keep the host emulator shell/timer alive; only tear down the active ROM/VM state.
             Vm.StopCurrent();
             Vm.Current = null;
             Vm.MonitorDepth = 0;
@@ -649,7 +649,7 @@ namespace LumiaApp
 
         private void BtnBackToStart_Click(object sender, RoutedEventArgs e)
         {
-            StopAndResetEmulator(true);
+            UnloadCurrentRom(true);
             if (EmulatorPanel != null) EmulatorPanel.Visibility = Visibility.Collapsed;
             if (StartPagePanel != null) StartPagePanel.Visibility = Visibility.Visible;
             RefreshRecentJarsUi();
