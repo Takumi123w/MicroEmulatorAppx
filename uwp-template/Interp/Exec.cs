@@ -177,21 +177,9 @@ namespace MicroEmu.Interp
 
         public static object Run(Vm vm, JMethod m, Slot[] slots)
         {
-            var jit = Volatile.Read(ref m.JitCompiled);
-            if (jit != null)
+            if (Jit.Enabled)
             {
-                try
-                {
-                    return jit(vm, slots);
-                }
-                finally
-                {
-                    ReturnLocals(slots);
-                }
-            }
-            if (Jit.Enabled && Volatile.Read(ref m.JitState) == 0 && Interlocked.Increment(ref m.JitCallCount) >= Jit.Threshold)
-            {
-                jit = Jit.TryCompile(m);
+                var jit = Volatile.Read(ref m.JitCompiled);
                 if (jit != null)
                 {
                     try
@@ -201,6 +189,21 @@ namespace MicroEmu.Interp
                     finally
                     {
                         ReturnLocals(slots);
+                    }
+                }
+                if (Volatile.Read(ref m.JitState) == 0 && Interlocked.Increment(ref m.JitCallCount) >= Jit.Threshold)
+                {
+                    jit = Jit.TryCompile(m);
+                    if (jit != null)
+                    {
+                        try
+                        {
+                            return jit(vm, slots);
+                        }
+                        finally
+                        {
+                            ReturnLocals(slots);
+                        }
                     }
                 }
             }

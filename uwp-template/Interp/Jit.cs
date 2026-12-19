@@ -14,14 +14,47 @@ namespace MicroEmu.Interp
 {
     public static class Jit
     {
+#if NETFX_CORE || WINDOWS_UWP
+        // On UWP (Windows 10 Mobile / AppContainer), System.Linq.Expressions.Compile()
+        // falls back to System.Linq.Expressions.Interpreter (a boxing object[] AST loop),
+        // which is slower than Exec.cs's zero-boxing superinstruction engine.
+        public static volatile bool Enabled = false;
+#else
         public static volatile bool Enabled = true;
+#endif
         public static int Threshold = 64;
 
         private static int _compiledCount;
         private static int _failedCount;
+        private static int _nativeProbeState; // 0 = unknown, 1 = native emit supported, -1 = interpreted fallback
 
         public static int CompiledCount { get { return Volatile.Read(ref _compiledCount); } }
         public static int FailedCount { get { return Volatile.Read(ref _failedCount); } }
+
+        public static bool IsNativeBackendAvailable()
+        {
+            int st = Volatile.Read(ref _nativeProbeState);
+            if (st != 0) return st == 1;
+            bool ok = false;
+            try
+            {
+                var probe = Expression.Lambda<Func<int>>(Expression.Constant(1)).Compile();
+                var dt = probe.Method != null ? probe.Method.DeclaringType : null;
+                string dtName = dt != null ? dt.FullName : null;
+                string tgtName = probe.Target != null ? probe.Target.GetType().FullName : null;
+                if ((dtName == null || dtName.IndexOf("Interpreter", StringComparison.Ordinal) < 0)
+                    && (tgtName == null || tgtName.IndexOf("LightLambda", StringComparison.Ordinal) < 0))
+                {
+                    ok = true;
+                }
+            }
+            catch
+            {
+                ok = false;
+            }
+            Volatile.Write(ref _nativeProbeState, ok ? 1 : -1);
+            return ok;
+        }
 
         public static void ResetStats()
         {
@@ -117,6 +150,13 @@ namespace MicroEmu.Interp
 
         internal static Func<Vm, Slot[], object> TryCompile(JMethod m)
         {
+            if (!IsNativeBackendAvailable())
+            {
+                Enabled = false;
+                Volatile.Write(ref m.JitState, -1);
+                return null;
+            }
+
             // Claim compilation atomically so two threads don't compile the same method concurrently.
             if (Interlocked.CompareExchange(ref m.JitState, 1, 0) != 0)
                 return Volatile.Read(ref m.JitCompiled);
