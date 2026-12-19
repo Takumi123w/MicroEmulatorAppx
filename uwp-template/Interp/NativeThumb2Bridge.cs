@@ -99,6 +99,12 @@ namespace MicroEmu.Interp
         private static IntPtr _helpersPtr;
         private static string _status = "not checked yet";
 
+        // Cumulative counters for the on-screen JIT overlay.
+        private static long _nativeCalls;
+        private static long _callbackCalls;
+        public static long NativeCallCount { get { return Interlocked.Read(ref _nativeCalls); } }
+        public static long CallbackCount { get { return Interlocked.Read(ref _callbackCalls); } }
+
         // Human-readable result of the last availability check (for the on-screen JIT overlay).
         public static string Status
         {
@@ -206,6 +212,7 @@ namespace MicroEmu.Interp
 
         private static RuntimeFrame GetFrame(IntPtr ctxPtr)
         {
+            Interlocked.Increment(ref _callbackCalls);
             int id = Marshal.ReadInt32(ctxPtr, Thumb2Abi.OffVmHandle);
             lock (_frameLock) return _frames[id];
         }
@@ -419,6 +426,7 @@ namespace MicroEmu.Interp
 
         internal static object Execute(IntPtr entry, Jit.RegMethod rm, Vm vm, Slot[] slots)
         {
+            Interlocked.Increment(ref _nativeCalls);
             int[] ir = rm.IntCount != 0 ? Jit.RentI(rm.IntCount) : null;
             long[] lr = rm.LongCount != 0 ? Jit.RentL(rm.LongCount) : null;
             float[] fr = rm.FloatCount != 0 ? Jit.RentF(rm.FloatCount) : null;

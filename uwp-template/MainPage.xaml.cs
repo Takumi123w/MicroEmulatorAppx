@@ -27,6 +27,9 @@ namespace LumiaApp
     public sealed partial class MainPage : Page
     {
         private WriteableBitmap _bitmap;
+        private long _framesPresented;
+        private long _statFrames, _statNative, _statCallbacks;
+        private System.Diagnostics.Stopwatch _statClock;
         private DispatcherTimer _tickTimer;
         // Presentation clock. Ticker/alert time must follow real elapsed time, not a
         // hardcoded per-tick value, now that the display is refreshed far more often.
@@ -106,15 +109,32 @@ namespace LumiaApp
             if (TxtJitStatus == null) return;
             try
             {
-                bool native = NativeThumb2Bridge.IsAvailable;
+                bool isNative = NativeThumb2Bridge.IsAvailable;
+                long frames = System.Threading.Interlocked.Read(ref _framesPresented);
+                long native = NativeThumb2Bridge.NativeCallCount;
+                long cbs = NativeThumb2Bridge.CallbackCount;
+                if (_statClock == null) _statClock = System.Diagnostics.Stopwatch.StartNew();
+                double secs = _statClock.Elapsed.TotalSeconds;
+                _statClock.Restart();
+                double fps = 0, nat = 0, cb = 0;
+                if (secs > 0.05)
+                {
+                    fps = (frames - _statFrames) / secs;
+                    nat = (native - _statNative) / secs;
+                    cb = (cbs - _statCallbacks) / secs;
+                    _statFrames = frames; _statNative = native; _statCallbacks = cbs;
+                }
                 TxtJitStatus.Text =
-                    "JIT native: " + (native ? "ON" : "OFF") + "  [" + NativeThumb2Bridge.Status + "]\n" +
+                    "JIT native: " + (isNative ? "ON" : "OFF") + "  [" + NativeThumb2Bridge.Status + "]\n" +
                     "backend=" + Jit.ActiveBackend +
                     "  compiled=" + Jit.CompiledCount +
                     " thumb2=" + Jit.Thumb2CompiledCount +
                     " regIR=" + Jit.RegCompiledCount +
                     " expr=" + Jit.ExprCompiledCount +
-                    " failed=" + Jit.FailedCount;
+                    " failed=" + Jit.FailedCount + "\n" +
+                    "FPS=" + fps.ToString("0.0") +
+                    "  native/s=" + nat.ToString("0") +
+                    "  callbacks/s=" + cb.ToString("0");
             }
             catch (Exception ex)
             {
@@ -455,6 +475,7 @@ namespace LumiaApp
                 s.Write(_frameBytes, 0, byteCount);
             }
             _bitmap.Invalidate();
+            System.Threading.Interlocked.Increment(ref _framesPresented);
         }
 
         // Tokens for the folders chosen for E: and F: in the future-access list (persists across launches).
