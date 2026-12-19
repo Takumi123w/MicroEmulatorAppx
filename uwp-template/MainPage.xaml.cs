@@ -336,6 +336,8 @@ namespace LumiaApp
                 _midletStopped = true;
                 _tickTimer.Stop();
                 AppendLog("\nThe MIDlet stopped: " + ex + "\n", true);
+                ShowStatusScreen(TxtEmulatorTitle != null ? TxtEmulatorTitle.Text : "MIDlet",
+                    "The MIDlet stopped with an error.\n\n" + ex.Message);
             }
         }
 
@@ -521,14 +523,45 @@ namespace LumiaApp
             }
         }
 
+        // Shows a plain text screen so a failed or unfinished launch never leaves the emulator blank.
+        private void ShowStatusScreen(string title, string message)
+        {
+            try
+            {
+                var form = new Form(string.IsNullOrEmpty(title) ? "MicroEmulator" : title);
+                form.Append(message ?? "");
+                Javax.LcduiDisplay.Reset();
+                Javax.LcduiDisplay.SetCurrent(form);
+                RenderScreen();
+            }
+            catch (Exception ex)
+            {
+                AppendLog("\n[Status] Could not show the status screen: " + ex.Message + "\n", true);
+            }
+        }
+
         private void LoadAndRunJar(byte[] data, string fileName)
         {
-            UnloadCurrentRom(false);
+            // Parse before tearing anything down: a broken jar then reports an error on screen
+            // instead of blanking the emulator.
             JarInfo info;
-            using (var ms = new MemoryStream(data))
+            try
             {
-                info = JarReader.Read(ms);
+                using (var ms = new MemoryStream(data))
+                {
+                    info = JarReader.Read(ms);
+                }
             }
+            catch (Exception ex)
+            {
+                UnloadCurrentRom(false);
+                AppendLog("\nCould not open " + fileName + ": " + ex.Message + "\n", true);
+                ShowEmulatorPage(fileName);
+                ShowStatusScreen(fileName, "This file could not be opened as a JAR.\n\n" + ex.Message);
+                return;
+            }
+
+            UnloadCurrentRom(false);
             _jarData = data;
             _jarInfo = info;
             string midletName = info.Midlets.Count > 0 ? info.Midlets[0].Name : (info.Name ?? fileName);
@@ -545,9 +578,9 @@ namespace LumiaApp
             }
 
             AppendLog("\n" + info.Describe(fileName) + "\n[RMS] Scope: " + _currentRmsScope + "\n", false);
-            Javax.LcduiDisplay.Reset();
             _midletStopped = false;
             ShowEmulatorPage(midletName);
+            ShowStatusScreen(midletName, "Loading " + midletName + "...");
             StartFirstMidlet(settings.MidletIndex);
         }
 
@@ -1374,7 +1407,12 @@ namespace LumiaApp
             int idx = _jarInfo.Midlets.Count > 0 ? Math.Max(0, Math.Min(midletIndex, _jarInfo.Midlets.Count - 1)) : 0;
             string midletClass = _jarInfo.Midlets.Count > 0 ? _jarInfo.Midlets[idx].ClassName : _jarInfo.MidletMainClass;
             string midletName = _jarInfo.Midlets.Count > 0 ? _jarInfo.Midlets[idx].Name : (_jarInfo.Name ?? midletClass);
-            if (string.IsNullOrEmpty(midletClass)) return;
+            if (string.IsNullOrEmpty(midletClass))
+            {
+                AppendLog("\nNo MIDlet class was found in this JAR.\n", true);
+                ShowStatusScreen(midletName, "No MIDlet class was found in this JAR.");
+                return;
+            }
             byte[] jarBytes = _jarData;
             var attrs = _jarInfo.Attributes;
             try
@@ -1391,18 +1429,25 @@ namespace LumiaApp
                 });
                 if (gen != _launchGeneration) return;
                 if (TxtEmulatorTitle != null) TxtEmulatorTitle.Text = midletName;
+                // A MIDlet that has not set a screen yet would leave the emulator blank; say so instead.
+                if (Javax.LcduiDisplay.Current == null)
+                    ShowStatusScreen(midletName, midletName + " started but has not shown a screen yet.");
                 RenderScreen();
                 AppendLog("Running " + midletName + ". Use the arrow keys, Enter and number keys.\n", false);
             }
             catch (VmStoppedException)
             {
-                if (gen == _launchGeneration && TxtEmulatorTitle != null) TxtEmulatorTitle.Text = midletName;
+                if (gen != _launchGeneration) return;
+                if (TxtEmulatorTitle != null) TxtEmulatorTitle.Text = midletName;
+                if (Javax.LcduiDisplay.Current == null)
+                    ShowStatusScreen(midletName, midletName + " stopped.");
             }
             catch (Exception ex)
             {
                 if (gen != _launchGeneration) return;
                 if (TxtEmulatorTitle != null) TxtEmulatorTitle.Text = midletName;
                 AppendLog("\nThe MIDlet stopped: " + ex + "\n", true);
+                ShowStatusScreen(midletName, "The MIDlet could not start.\n\n" + ex.Message);
             }
         }
 
