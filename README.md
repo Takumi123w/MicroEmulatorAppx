@@ -29,3 +29,25 @@ Goal: run J2ME (MIDlet) games in a Windows Phone / Lumia UWP app, built by GitHu
 - [x] Audio output for Windows 10 Mobile: `Media/AudioConverter.cs` turns formats the phone's `MediaElement` cannot play into playable ones — tone sequences and MIDI to 16-bit PCM WAV, Ogg Vorbis to WAV (vendored NVorbis, Ms-PL), raw AMR-NB to 3GP (`samr`/`damr`), and raw ADTS AAC to MP4 (`mp4a`/`esds`). `AudioFormatScanner.cs` sniffs the actual bytes (games such as Asphalt 6 label streams `audio/midi` regardless of their real format), skips vendor prefixes, and handles headerless MIDI and raw PCM. `PlayerListener` events (`opened`/`prefetched`/`started`/`stopped`/`endOfMedia`) are dispatched so games that gate playback on them work. Tests in `tests/midlet/AudioFormatTest.cs`.
 - Still open: real JSR-184 3D rendering, AMR-WB / other codecs, `invokedynamic` (not emitted by javac for target 8), float/double stream IO edge cases, and the `org.microemu` device/app layer.
 - [x] Remove HERE Maps UI and add jar loader + lcdui demo start screen
+
+## JIT performance status (2026-12-19)
+
+Symptom: with the JIT on or off, the emulator runs below 10 FPS, and the JIT gives no visible gain over the interpreter.
+
+Diagnostics shown in the app overlay (one capture):
+`backend=Thumb2 compiled=140 thumb2=140 regIR=0 expr=0 failed=55 FPS=6.5 native/s=21795 callbacks/s=1404001`
+
+Findings from reading `uwp-template/Interp/Jit.cs`, `NativeThumb2Bridge.cs` and `Thumb2Jit.cs`:
+
+1. **Native-to-managed callbacks dominate.** About 1.4M callbacks per second against about 22k native calls per second, so roughly 64 callbacks per native call. Array loads/stores (`CbAload`, `CbAstore`, `CbArrayLen`), field access (`CbGetField`, `CbPutField`, `CbGetStatic`, `CbPutStatic`) and invokes (`CbInvoke`) all leave native code. Each crossing costs more than the bytecode it replaces, so the native code runs slower than the interpreter would.
+2. **Per-call overhead is high.** `NativeThumb2Bridge.Execute` rents register arrays, pins up to 8 arrays with `GCHandle`, and allocates a `RuntimeFrame` on every entry. Short methods that run often pay this cost each time.
+3. **Hot loops are rejected.** `Jit.ScanTargets` refuses methods that call `Graphics` methods, call `<init>`, or are more than one-third calls. Rendering and game-logic methods, which are usually the hot ones, stay in the interpreter.
+4. **Failures are common.** `failed=55` against `compiled=140`, with `regIR=0` and `expr=0`, means about 28% of attempted methods fall back to the interpreter without being logged.
+
+Suggested next steps (not yet implemented):
+- Keep array and field access inside native code: emit direct loads/stores for `int[]`/`byte[]` and resolved field offsets, and reserve callbacks for allocation, class init and invokes.
+- Pin register arrays once per method invocation chain, or keep them in a per-thread frame reused across calls, instead of rent/pin/allocate on every entry.
+- Relax the eligibility rules in `ScanTargets` for methods whose calls are cheap host calls, and log the reason for each `failed` method.
+- Measure after each change with the same overlay line so results stay comparable.
+
+Scope of this review: the JIT, bridge and eligibility code above. The other ~1,000 files in the repository were not read line by line.
