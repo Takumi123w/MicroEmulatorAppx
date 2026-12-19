@@ -39,7 +39,8 @@ namespace MicroEmu.Interp
             try
             {
                 var probe = Expression.Lambda<Func<int>>(Expression.Constant(1)).Compile();
-                var dt = probe.Method != null ? probe.Method.DeclaringType : null;
+                var mi = probe.GetMethodInfo();
+                var dt = mi != null ? mi.DeclaringType : null;
                 string dtName = dt != null ? dt.FullName : null;
                 string tgtName = probe.Target != null ? probe.Target.GetType().FullName : null;
                 if ((dtName == null || dtName.IndexOf("Interpreter", StringComparison.Ordinal) < 0)
