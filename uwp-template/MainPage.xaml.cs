@@ -161,9 +161,8 @@ namespace LumiaApp
         public MainPage()
         {
             this.InitializeComponent();
-            // A/B test: force the managed interpreter (RegisterIR) instead of the Thumb-2 JIT.
-            // Set back to JitBackend.Auto to restore the JIT.
-            MicroEmu.Interp.Jit.PreferredBackend = MicroEmu.Interp.JitBackend.RegisterIR;
+            // Backend selection: JitBackend.Auto (default) uses the Thumb-2 JIT when available.
+            MicroEmu.Interp.Jit.PreferredBackend = MicroEmu.Interp.JitBackend.Auto;
             Connector.UiThreadId = System.Environment.CurrentManagedThreadId;
             _mediaSink = new UwpMediaSink(Dispatcher, AudioHostGrid);
             MicroEmu.Media.Manager.Sink = _mediaSink;
