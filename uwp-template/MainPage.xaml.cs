@@ -344,6 +344,15 @@ namespace LumiaApp
         // Paints the lcdui screen into the bitmap.
         private void RenderScreen()
         {
+            // The emulator must never sit blank: whenever it is showing and no screen is current
+            // (a failed load, a MIDlet that has not drawn yet, or one that cleared its screen),
+            // show a status screen instead.
+            if (Javax.LcduiDisplay.Current == null && EmulatorPanel != null &&
+                EmulatorPanel.Visibility == Visibility.Visible)
+            {
+                ShowStatusScreen(TxtEmulatorTitle != null ? TxtEmulatorTitle.Text : "MicroEmulator",
+                    "Waiting for the app to show a screen...");
+            }
             Javax.LcduiDisplay.Render();
             RefreshCommandButtons();
         }
@@ -532,7 +541,9 @@ namespace LumiaApp
                 form.Append(message ?? "");
                 Javax.LcduiDisplay.Reset();
                 Javax.LcduiDisplay.SetCurrent(form);
-                RenderScreen();
+                // Render directly, not via RenderScreen, which itself falls back to this method.
+                Javax.LcduiDisplay.Render();
+                RefreshCommandButtons();
             }
             catch (Exception ex)
             {
