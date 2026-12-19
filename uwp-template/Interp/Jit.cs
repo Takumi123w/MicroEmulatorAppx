@@ -878,6 +878,7 @@ namespace MicroEmu.Interp
                 if (lt == JType.Null) lt = JType.Obj;
                 localReg[i] = alloc.AllocLocal(lt);
             }
+            int localICount = alloc.ICount, localLCount = alloc.LCount, localFCount = alloc.FCount, localDCount = alloc.DCount, localOCount = alloc.OCount;
 
             // Collect parameter mapping for fast entry copy.
             var pLocal = new List<int>();
@@ -1418,7 +1419,7 @@ namespace MicroEmu.Interp
                     rsi.Targets[j] = insnMap[rsi.Targets[j]];
             }
 
-            codeArr = OptimizeRegisterIr(codeArr, switchFixups);
+            codeArr = OptimizeRegisterIr(codeArr, switchFixups, localICount, localLCount, localFCount, localDCount, localOCount);
 
             var rm = new RegMethod
             {
@@ -1469,7 +1470,22 @@ namespace MicroEmu.Interp
                 || (op >= R_IINC_IF_BASE && op <= R_IINC_IF_REG_BASE + 5);
         }
 
-        private static RegInsn[] OptimizeRegisterIr(RegInsn[] code, List<RegSwitchInfo> switches)
+        private static bool IsLocalReg(byte movKind, int reg, int li, int ll, int lf, int ld, int lo)
+        {
+            switch (movKind)
+            {
+                case R_MOV_I: return reg >= 0 && reg < li;
+                case R_MOV_L: return reg >= 0 && reg < ll;
+                case R_MOV_F: return reg >= 0 && reg < lf;
+                case R_MOV_D: return reg >= 0 && reg < ld;
+                case R_MOV_O: return reg >= 0 && reg < lo;
+                default: return false;
+            }
+        }
+
+        private static RegInsn[] OptimizeRegisterIr(
+            RegInsn[] code, List<RegSwitchInfo> switches,
+            int localI, int localL, int localF, int localD, int localO)
         {
             int len = code.Length;
             if (len < 2) return code;
@@ -1498,9 +1514,12 @@ namespace MicroEmu.Interp
                 var a = code[i];
                 var b = code[i + 1];
 
-                // 1. Store-target elimination: OP rD, ... ; MOV rD -> rLocal  =>  OP rLocal, ...
+                // 1. Store-target elimination: OP rTemp, ... ; MOV rTemp -> rLocal  =>  OP rLocal, ...
+                //    Must only fold when a.D is a stack temp (NOT a local variable) and b.D is a local.
                 byte movKind = ProducerMovKind(a.Op);
-                if (movKind != 0 && b.Op == movKind && b.A == a.D)
+                if (movKind != 0 && b.Op == movKind && b.A == a.D
+                    && !IsLocalReg(movKind, a.D, localI, localL, localF, localD, localO)
+                    && IsLocalReg(movKind, b.D, localI, localL, localF, localD, localO))
                 {
                     a.D = b.D;
                     code[i] = a;
@@ -1510,8 +1529,10 @@ namespace MicroEmu.Interp
                     continue;
                 }
 
-                // 2. Redundant MOV chain: MOV rA -> rT ; MOV rT -> rD  =>  MOV rA -> rD
-                if (a.Op >= R_MOV_I && a.Op <= R_MOV_O && b.Op == a.Op && b.A == a.D)
+                // 2. Redundant MOV chain: MOV rA -> rTemp ; MOV rTemp -> rLocal  =>  MOV rA -> rLocal
+                if (a.Op >= R_MOV_I && a.Op <= R_MOV_O && b.Op == a.Op && b.A == a.D
+                    && !IsLocalReg(a.Op, a.D, localI, localL, localF, localD, localO)
+                    && IsLocalReg(a.Op, b.D, localI, localL, localF, localD, localO))
                 {
                     a.D = b.D;
                     code[i] = a;
