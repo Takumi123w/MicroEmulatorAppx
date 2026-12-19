@@ -1,0 +1,7 @@
+; VirtualAllocFromApp/VirtualProtectFromApp from newer Windows SDKs bind to
+; api-ms-win-core-memory-l1-1-5.dll+, which does not exist on W10M 10586.
+; Ported from J2ME-for-WP/Project/W10M/App/memory_l1_1_3.def.
+LIBRARY api-ms-win-core-memory-l1-1-3.dll
+EXPORTS
+    VirtualAllocFromApp
+    VirtualProtectFromApp

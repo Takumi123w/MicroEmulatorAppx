@@ -21,7 +21,8 @@ namespace MicroEmu.Interp
     {
         Auto = 0,
         RegisterIR = 1,
-        ExpressionTree = 2
+        ExpressionTree = 2,
+        Thumb2 = 3
     }
 
     public static class Jit
@@ -34,11 +35,13 @@ namespace MicroEmu.Interp
         private static int _failedCount;
         private static int _regCompiledCount;
         private static int _exprCompiledCount;
+        private static int _thumb2CompiledCount;
         private static int _nativeProbeState; // 0 = unknown, 1 = native emit supported, -1 = interpreted fallback
 
         public static int CompiledCount { get { return Volatile.Read(ref _compiledCount); } }
         public static int RegCompiledCount { get { return Volatile.Read(ref _regCompiledCount); } }
         public static int ExprCompiledCount { get { return Volatile.Read(ref _exprCompiledCount); } }
+        public static int Thumb2CompiledCount { get { return Volatile.Read(ref _thumb2CompiledCount); } }
         public static int FailedCount { get { return Volatile.Read(ref _failedCount); } }
 
         public static JitBackend ActiveBackend
@@ -47,10 +50,12 @@ namespace MicroEmu.Interp
             {
                 var pref = PreferredBackend;
                 if (pref == JitBackend.RegisterIR) return JitBackend.RegisterIR;
+                if (pref == JitBackend.Thumb2)
+                    return NativeThumb2Bridge.IsAvailable ? JitBackend.Thumb2 : JitBackend.RegisterIR;
                 if (pref == JitBackend.ExpressionTree)
                     return IsNativeBackendAvailable() ? JitBackend.ExpressionTree : JitBackend.RegisterIR;
 #if NETFX_CORE || WINDOWS_UWP
-                return JitBackend.RegisterIR;
+                return NativeThumb2Bridge.IsAvailable ? JitBackend.Thumb2 : JitBackend.RegisterIR;
 #else
                 return IsNativeBackendAvailable() ? JitBackend.ExpressionTree : JitBackend.RegisterIR;
 #endif
@@ -62,6 +67,7 @@ namespace MicroEmu.Interp
             Volatile.Write(ref _compiledCount, 0);
             Volatile.Write(ref _regCompiledCount, 0);
             Volatile.Write(ref _exprCompiledCount, 0);
+            Volatile.Write(ref _thumb2CompiledCount, 0);
             Volatile.Write(ref _failedCount, 0);
         }
 
@@ -91,7 +97,7 @@ namespace MicroEmu.Interp
             return ok;
         }
 
-        private enum JType : byte
+        public enum JType : byte
         {
             None = 0,
             Int = 1,
@@ -154,28 +160,28 @@ namespace MicroEmu.Interp
         private static readonly MethodInfo M_AsFloat = typeof(Vm).GetMethod("AsFloat", new[] { typeof(object) });
         private static readonly MethodInfo M_AsDouble = typeof(Vm).GetMethod("AsDouble", new[] { typeof(object) });
         private static readonly MethodInfo M_BoxInt = typeof(Vm).GetMethod("Box", new[] { typeof(int) });
-        private static readonly MethodInfo M_ThrowIfStopped = typeof(Exec).GetMethod("ThrowIfStopped", BindingFlags.NonPublic | BindingFlags.Static);
-        private static readonly MethodInfo M_WrapJitException = typeof(Exec).GetMethod("WrapJitException", BindingFlags.NonPublic | BindingFlags.Static);
-        private static readonly MethodInfo M_GetStatic = typeof(Exec).GetMethod("GetStaticFromJit", BindingFlags.NonPublic | BindingFlags.Static);
-        private static readonly MethodInfo M_PutStatic = typeof(Exec).GetMethod("PutStaticFromJit", BindingFlags.NonPublic | BindingFlags.Static);
-        private static readonly MethodInfo M_GetField = typeof(Exec).GetMethod("GetFieldFromJit", BindingFlags.NonPublic | BindingFlags.Static);
-        private static readonly MethodInfo M_PutField = typeof(Exec).GetMethod("PutFieldFromJit", BindingFlags.NonPublic | BindingFlags.Static);
-        private static readonly MethodInfo M_InvokeStatic = typeof(Exec).GetMethod("InvokeStaticFromJit", BindingFlags.NonPublic | BindingFlags.Static);
-        private static readonly MethodInfo M_InvokeVirtual = typeof(Exec).GetMethod("InvokeVirtualFromJit", BindingFlags.NonPublic | BindingFlags.Static);
-        private static readonly MethodInfo M_RentArgs = typeof(Exec).GetMethod("RentArgs", BindingFlags.NonPublic | BindingFlags.Static);
-        private static readonly MethodInfo M_ReturnArgs = typeof(Exec).GetMethod("ReturnArgs", BindingFlags.NonPublic | BindingFlags.Static);
-        private static readonly FieldInfo F_EmptyArgs = typeof(Exec).GetField("EmptyArgs", BindingFlags.NonPublic | BindingFlags.Static);
-        private static readonly MethodInfo M_CheckCast = typeof(Exec).GetMethod("CheckCastFromJit", BindingFlags.NonPublic | BindingFlags.Static);
-        private static readonly MethodInfo M_InstanceOf = typeof(Exec).GetMethod("InstanceOfFromJit", BindingFlags.NonPublic | BindingFlags.Static);
-        private static readonly MethodInfo M_NewPrimArray = typeof(Exec).GetMethod("NewPrimArrayFromJit", BindingFlags.NonPublic | BindingFlags.Static);
-        private static readonly MethodInfo M_NewObjArray = typeof(Exec).GetMethod("NewObjectArrayFromJit", BindingFlags.NonPublic | BindingFlags.Static);
-        private static readonly MethodInfo M_F2I = typeof(Exec).GetMethod("JavaF2I", BindingFlags.NonPublic | BindingFlags.Static);
-        private static readonly MethodInfo M_F2L = typeof(Exec).GetMethod("JavaF2L", BindingFlags.NonPublic | BindingFlags.Static);
-        private static readonly MethodInfo M_D2I = typeof(Exec).GetMethod("JavaD2I", BindingFlags.NonPublic | BindingFlags.Static);
-        private static readonly MethodInfo M_D2L = typeof(Exec).GetMethod("JavaD2L", BindingFlags.NonPublic | BindingFlags.Static);
-        private static readonly MethodInfo M_CmpLong = typeof(Exec).GetMethod("CompareLongFromJit", BindingFlags.NonPublic | BindingFlags.Static);
-        private static readonly MethodInfo M_CmpFloat = typeof(Exec).GetMethod("CompareFloatFromJit", BindingFlags.NonPublic | BindingFlags.Static);
-        private static readonly MethodInfo M_CmpDouble = typeof(Exec).GetMethod("CompareDoubleFromJit", BindingFlags.NonPublic | BindingFlags.Static);
+        private static readonly MethodInfo M_ThrowIfStopped = typeof(Exec).GetMethod("ThrowIfStopped", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+        private static readonly MethodInfo M_WrapJitException = typeof(Exec).GetMethod("WrapJitException", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+        private static readonly MethodInfo M_GetStatic = typeof(Exec).GetMethod("GetStaticFromJit", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+        private static readonly MethodInfo M_PutStatic = typeof(Exec).GetMethod("PutStaticFromJit", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+        private static readonly MethodInfo M_GetField = typeof(Exec).GetMethod("GetFieldFromJit", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+        private static readonly MethodInfo M_PutField = typeof(Exec).GetMethod("PutFieldFromJit", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+        private static readonly MethodInfo M_InvokeStatic = typeof(Exec).GetMethod("InvokeStaticFromJit", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+        private static readonly MethodInfo M_InvokeVirtual = typeof(Exec).GetMethod("InvokeVirtualFromJit", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+        private static readonly MethodInfo M_RentArgs = typeof(Exec).GetMethod("RentArgs", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+        private static readonly MethodInfo M_ReturnArgs = typeof(Exec).GetMethod("ReturnArgs", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+        private static readonly FieldInfo F_EmptyArgs = typeof(Exec).GetField("EmptyArgs", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+        private static readonly MethodInfo M_CheckCast = typeof(Exec).GetMethod("CheckCastFromJit", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+        private static readonly MethodInfo M_InstanceOf = typeof(Exec).GetMethod("InstanceOfFromJit", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+        private static readonly MethodInfo M_NewPrimArray = typeof(Exec).GetMethod("NewPrimArrayFromJit", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+        private static readonly MethodInfo M_NewObjArray = typeof(Exec).GetMethod("NewObjectArrayFromJit", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+        private static readonly MethodInfo M_F2I = typeof(Exec).GetMethod("JavaF2I", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+        private static readonly MethodInfo M_F2L = typeof(Exec).GetMethod("JavaF2L", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+        private static readonly MethodInfo M_D2I = typeof(Exec).GetMethod("JavaD2I", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+        private static readonly MethodInfo M_D2L = typeof(Exec).GetMethod("JavaD2L", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+        private static readonly MethodInfo M_CmpLong = typeof(Exec).GetMethod("CompareLongFromJit", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+        private static readonly MethodInfo M_CmpFloat = typeof(Exec).GetMethod("CompareFloatFromJit", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+        private static readonly MethodInfo M_CmpDouble = typeof(Exec).GetMethod("CompareDoubleFromJit", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
 
         internal static Func<Vm, Slot[], object> TryCompile(JMethod m)
         {
@@ -230,7 +236,29 @@ namespace MicroEmu.Interp
 
                 var backend = ActiveBackend;
                 Func<Vm, Slot[], object> fn;
-                if (backend == JitBackend.ExpressionTree)
+                if (backend == JitBackend.Thumb2)
+                {
+                    var rm = BuildRegMethod(m, insns, stackIn, localTypes, reachable, isTarget, isBackTarget);
+                    if (rm == null) fn = null;
+                    else
+                    {
+                        var t2 = Thumb2Jit.Compile(rm);
+                        IntPtr entry = t2 != null ? NativeThumb2Bridge.Upload(t2.Code) : IntPtr.Zero;
+                        if (entry != IntPtr.Zero)
+                        {
+                            var capturedRm = rm;
+                            fn = (vm, slots) => NativeThumb2Bridge.Execute(entry, capturedRm, vm, slots);
+                            Interlocked.Increment(ref _thumb2CompiledCount);
+                        }
+                        else
+                        {
+                            var capturedRm = rm;
+                            fn = (vm, slots) => RunRegisterIr(capturedRm, vm, slots);
+                            Interlocked.Increment(ref _regCompiledCount);
+                        }
+                    }
+                }
+                else if (backend == JitBackend.ExpressionTree)
                 {
                     fn = BuildExpression(m, insns, stackIn, localTypes, reachable, isTarget, isBackTarget);
                     if (fn != null) Interlocked.Increment(ref _exprCompiledCount);
@@ -680,7 +708,7 @@ namespace MicroEmu.Interp
         // Zero Slot struct copying, zero .T tag checks, zero operand stack sp.
         // =====================================================================
 
-        private const byte
+        internal const byte
             R_NOP = 0,
             R_MOV_I = 1, R_MOV_L = 2, R_MOV_F = 3, R_MOV_D = 4, R_MOV_O = 5,
             R_CONST_I = 6, R_CONST_L = 7, R_CONST_F = 8, R_CONST_D = 9, R_CONST_O = 10,
@@ -713,7 +741,7 @@ namespace MicroEmu.Interp
             R_IINC_IF_BASE = 134,     // 134..139: ir[D] += B; if (ir[D] <op> Imm2) ip = Imm
             R_IINC_IF_REG_BASE = 140; // 140..145: ir[D] += B; if (ir[D] <op> ir[A]) ip = Imm
 
-        private struct RegInsn
+        public struct RegInsn
         {
             public byte Op;
             public byte Flags; // e.g. return/value type or invoke op offset
@@ -725,7 +753,7 @@ namespace MicroEmu.Interp
             public object Obj;
         }
 
-        private sealed class RegInvokeInfo
+        public sealed class RegInvokeInfo
         {
             public int ByteOp;
             public Exec.MemberRef Mr;
@@ -735,7 +763,7 @@ namespace MicroEmu.Interp
             public JType RetType;
         }
 
-        private sealed class RegSwitchInfo
+        public sealed class RegSwitchInfo
         {
             public int Low;
             public int DefaultTarget;
@@ -743,7 +771,7 @@ namespace MicroEmu.Interp
             public int[] Targets;
         }
 
-        private sealed class RegMethod
+        public sealed class RegMethod
         {
             public JMethod Method;
             public RegInsn[] Code;
@@ -762,66 +790,66 @@ namespace MicroEmu.Interp
         [ThreadStatic] private static Stack<double[]> _drPool;
         [ThreadStatic] private static Stack<object[]> _orPool;
 
-        private static int[] RentI(int n)
+        internal static int[] RentI(int n)
         {
             if (n == 0) return null;
             var p = _irPool;
             if (p != null && p.Count > 0) { var a = p.Pop(); if (a.Length >= n) return a; }
             return new int[Math.Max(8, n)];
         }
-        private static void ReturnI(int[] a)
+        internal static void ReturnI(int[] a)
         {
             if (a == null) return;
             var p = _irPool ?? (_irPool = new Stack<int[]>(16));
             if (p.Count < 32) p.Push(a);
         }
-        private static long[] RentL(int n)
+        internal static long[] RentL(int n)
         {
             if (n == 0) return null;
             var p = _lrPool;
             if (p != null && p.Count > 0) { var a = p.Pop(); if (a.Length >= n) return a; }
             return new long[Math.Max(4, n)];
         }
-        private static void ReturnL(long[] a)
+        internal static void ReturnL(long[] a)
         {
             if (a == null) return;
             var p = _lrPool ?? (_lrPool = new Stack<long[]>(8));
             if (p.Count < 16) p.Push(a);
         }
-        private static float[] RentF(int n)
+        internal static float[] RentF(int n)
         {
             if (n == 0) return null;
             var p = _frPool;
             if (p != null && p.Count > 0) { var a = p.Pop(); if (a.Length >= n) return a; }
             return new float[Math.Max(4, n)];
         }
-        private static void ReturnF(float[] a)
+        internal static void ReturnF(float[] a)
         {
             if (a == null) return;
             var p = _frPool ?? (_frPool = new Stack<float[]>(8));
             if (p.Count < 16) p.Push(a);
         }
-        private static double[] RentD(int n)
+        internal static double[] RentD(int n)
         {
             if (n == 0) return null;
             var p = _drPool;
             if (p != null && p.Count > 0) { var a = p.Pop(); if (a.Length >= n) return a; }
             return new double[Math.Max(4, n)];
         }
-        private static void ReturnD(double[] a)
+        internal static void ReturnD(double[] a)
         {
             if (a == null) return;
             var p = _drPool ?? (_drPool = new Stack<double[]>(8));
             if (p.Count < 16) p.Push(a);
         }
-        private static object[] RentO(int n)
+        internal static object[] RentO(int n)
         {
             if (n == 0) return null;
             var p = _orPool;
             if (p != null && p.Count > 0) { var a = p.Pop(); if (a.Length >= n) return a; }
             return new object[Math.Max(4, n)];
         }
-        private static void ReturnO(object[] a, int clearLen)
+        internal static void ReturnO(object[] a, int clearLen)
         {
             if (a == null) return;
             Array.Clear(a, 0, Math.Min(a.Length, clearLen));
@@ -860,7 +888,45 @@ namespace MicroEmu.Interp
             }
         }
 
+        public static Thumb2CompiledMethod CompileThumb2(JMethod m)
+        {
+            var rm = CompileToRegMethod(m);
+            return rm != null ? Thumb2Jit.Compile(rm) : null;
+        }
+
+        internal static RegMethod CompileToRegMethod(JMethod m)
+        {
+            if (!IsEligible(m)) return null;
+            var dm = (Exec.DecodedMethod)Volatile.Read(ref m.DecodedCode) ?? Exec.GetOrDecode(m);
+            var insns = dm.Insns;
+            if (insns == null || insns.Length == 0 || insns.Length > 2000) return null;
+            var isTarget = new bool[insns.Length];
+            var isBackTarget = new bool[insns.Length];
+            bool hasLoop;
+            int callCount;
+            if (!ScanTargets(insns, isTarget, isBackTarget, out hasLoop, out callCount)) return null;
+            JType[][] stackIn;
+            JType[] localTypes;
+            bool[] reachable;
+            if (!InferTypes(m, insns, out stackIn, out localTypes, out reachable)) return null;
+            return BuildRegMethod(m, insns, stackIn, localTypes, reachable, isTarget, isBackTarget);
+        }
+
         private static Func<Vm, Slot[], object> BuildRegisterIr(
+            JMethod m,
+            Exec.DecodedInsn[] insns,
+            JType[][] stackIn,
+            JType[] localTypes,
+            bool[] reachable,
+            bool[] isTarget,
+            bool[] isBackTarget)
+        {
+            var rm = BuildRegMethod(m, insns, stackIn, localTypes, reachable, isTarget, isBackTarget);
+            if (rm == null) return null;
+            return (vm, slots) => RunRegisterIr(rm, vm, slots);
+        }
+
+        private static RegMethod BuildRegMethod(
             JMethod m,
             Exec.DecodedInsn[] insns,
             JType[][] stackIn,
@@ -1437,7 +1503,7 @@ namespace MicroEmu.Interp
                 FloatConsts = fConsts.Count > 0 ? fConsts.ToArray() : null,
                 DoubleConsts = dConsts.Count > 0 ? dConsts.ToArray() : null
             };
-            return (vm, slots) => RunRegisterIr(rm, vm, slots);
+            return rm;
         }
 
         private static byte ProducerMovKind(byte op)
@@ -1703,8 +1769,8 @@ namespace MicroEmu.Interp
                         case R_IADD: ir[insn.D] = unchecked(ir[insn.A] + ir[insn.B]); ip++; continue;
                         case R_ISUB: ir[insn.D] = unchecked(ir[insn.A] - ir[insn.B]); ip++; continue;
                         case R_IMUL: ir[insn.D] = unchecked(ir[insn.A] * ir[insn.B]); ip++; continue;
-                        case R_IDIV: ir[insn.D] = ir[insn.A] / ir[insn.B]; ip++; continue;
-                        case R_IREM: ir[insn.D] = ir[insn.A] % ir[insn.B]; ip++; continue;
+                        case R_IDIV: { int a = ir[insn.A], b = ir[insn.B]; ir[insn.D] = (a == int.MinValue && b == -1) ? int.MinValue : a / b; ip++; continue; }
+                        case R_IREM: { int a = ir[insn.A], b = ir[insn.B]; ir[insn.D] = (a == int.MinValue && b == -1) ? 0 : a % b; ip++; continue; }
                         case R_IAND: ir[insn.D] = ir[insn.A] & ir[insn.B]; ip++; continue;
                         case R_IOR: ir[insn.D] = ir[insn.A] | ir[insn.B]; ip++; continue;
                         case R_IXOR: ir[insn.D] = ir[insn.A] ^ ir[insn.B]; ip++; continue;
@@ -1728,8 +1794,8 @@ namespace MicroEmu.Interp
                         case R_LADD: lr[insn.D] = unchecked(lr[insn.A] + lr[insn.B]); ip++; continue;
                         case R_LSUB: lr[insn.D] = unchecked(lr[insn.A] - lr[insn.B]); ip++; continue;
                         case R_LMUL: lr[insn.D] = unchecked(lr[insn.A] * lr[insn.B]); ip++; continue;
-                        case R_LDIV: lr[insn.D] = lr[insn.A] / lr[insn.B]; ip++; continue;
-                        case R_LREM: lr[insn.D] = lr[insn.A] % lr[insn.B]; ip++; continue;
+                        case R_LDIV: { long a = lr[insn.A], b = lr[insn.B]; lr[insn.D] = (a == long.MinValue && b == -1L) ? long.MinValue : a / b; ip++; continue; }
+                        case R_LREM: { long a = lr[insn.A], b = lr[insn.B]; lr[insn.D] = (a == long.MinValue && b == -1L) ? 0L : a % b; ip++; continue; }
                         case R_LAND: lr[insn.D] = lr[insn.A] & lr[insn.B]; ip++; continue;
                         case R_LOR: lr[insn.D] = lr[insn.A] | lr[insn.B]; ip++; continue;
                         case R_LXOR: lr[insn.D] = lr[insn.A] ^ lr[insn.B]; ip++; continue;

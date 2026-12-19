@@ -60,7 +60,7 @@ namespace MicroEmu.Interp
             public int[] Targets;
         }
 
-        internal sealed class FieldRef
+        public sealed class FieldRef
         {
             public string Owner, Name, Desc;
             public string DeclOwner;
@@ -75,7 +75,7 @@ namespace MicroEmu.Interp
             public volatile bool StaticResolved;
         }
 
-        internal sealed class MemberRef
+        public sealed class MemberRef
         {
             public string Owner, Name, Desc;
             public string[] Params;
@@ -110,7 +110,7 @@ namespace MicroEmu.Interp
         [ThreadStatic] private static Stack<Slot[]> _stackPool;
         [ThreadStatic] private static Stack<Slot[]> _localPool;
         [ThreadStatic] private static Stack<object[]>[] _argPools;
-        internal static readonly object[] EmptyArgs = new object[0];
+        public static readonly object[] EmptyArgs = new object[0];
 
         // Locals used to be allocated on every method invocation. In a game loop that
         // is thousands of short-lived arrays per second, so pool them like stacks.
@@ -495,8 +495,8 @@ namespace MicroEmu.Interp
                                 case 96: { int b = Slots.Int(s[--sp]); s[sp - 1] = Slots.MakeInt(unchecked(Slots.Int(s[sp - 1]) + b)); ip++; continue; }
                                 case 100: { int b = Slots.Int(s[--sp]); s[sp - 1] = Slots.MakeInt(unchecked(Slots.Int(s[sp - 1]) - b)); ip++; continue; }
                                 case 104: { int b = Slots.Int(s[--sp]); s[sp - 1] = Slots.MakeInt(unchecked(Slots.Int(s[sp - 1]) * b)); ip++; continue; }
-                                case 108: { int b = Slots.Int(s[--sp]); s[sp - 1] = Slots.MakeInt(Slots.Int(s[sp - 1]) / b); ip++; continue; }
-                                case 112: { int b = Slots.Int(s[--sp]); s[sp - 1] = Slots.MakeInt(Slots.Int(s[sp - 1]) % b); ip++; continue; }
+                                case 108: { int b = Slots.Int(s[--sp]); int a = Slots.Int(s[sp - 1]); s[sp - 1] = Slots.MakeInt(a == int.MinValue && b == -1 ? int.MinValue : a / b); ip++; continue; }
+                                case 112: { int b = Slots.Int(s[--sp]); int a = Slots.Int(s[sp - 1]); s[sp - 1] = Slots.MakeInt(a == int.MinValue && b == -1 ? 0 : a % b); ip++; continue; }
                                 case 132:
                                     l[insn.Arg1] = Slots.MakeInt(unchecked(Slots.Int(l[insn.Arg1]) + insn.Arg2));
                                     ip++;
@@ -1668,16 +1668,16 @@ namespace MicroEmu.Interp
             }
         }
 
-        internal static int JavaF2I(float x) { return JavaD2I(x); }
-        internal static long JavaF2L(float x) { return JavaD2L(x); }
-        internal static int JavaD2I(double x)
+        public static int JavaF2I(float x) { return JavaD2I(x); }
+        public static long JavaF2L(float x) { return JavaD2L(x); }
+        public static int JavaD2I(double x)
         {
             if (double.IsNaN(x)) return 0;
             if (x >= int.MaxValue) return int.MaxValue;
             if (x <= int.MinValue) return int.MinValue;
             return (int)x;
         }
-        internal static long JavaD2L(double x)
+        public static long JavaD2L(double x)
         {
             if (double.IsNaN(x)) return 0L;
             if (x >= long.MaxValue) return long.MaxValue;
@@ -1981,7 +1981,7 @@ namespace MicroEmu.Interp
             if (vm.Stopped) throw new VmStoppedException();
         }
 
-        internal static Exception WrapJitException(Exception t, JMethod m)
+        public static Exception WrapJitException(Exception t, JMethod m)
         {
             object ex = ExceptionValue(t);
             if (ex == null) return t;
@@ -1990,7 +1990,7 @@ namespace MicroEmu.Interp
             return jt;
         }
 
-        internal static object GetStaticFromJit(Vm vm, FieldRef fr)
+        public static object GetStaticFromJit(Vm vm, FieldRef fr)
         {
             if (!fr.StaticResolved)
             {
@@ -2019,7 +2019,7 @@ namespace MicroEmu.Interp
             return vm.GetStatic(fr.Owner, fr.Name, fr.Desc);
         }
 
-        internal static void PutStaticFromJit(Vm vm, FieldRef fr, object sv)
+        public static void PutStaticFromJit(Vm vm, FieldRef fr, object sv)
         {
             if (!fr.StaticResolved)
             {
@@ -2050,7 +2050,7 @@ namespace MicroEmu.Interp
             vm.PutStatic(fr.Owner, fr.Name, fr.Desc, sv);
         }
 
-        internal static object GetFieldFromJit(Vm vm, FieldRef fr, object recvObj)
+        public static object GetFieldFromJit(Vm vm, FieldRef fr, object recvObj)
         {
             if (!fr.DeclResolved)
             {
@@ -2070,7 +2070,7 @@ namespace MicroEmu.Interp
             return Vm.GetFieldFast(recvObj, fr.ScopedKey, fr.FallbackKey);
         }
 
-        internal static void PutFieldFromJit(Vm vm, FieldRef fr, object o, object v)
+        public static void PutFieldFromJit(Vm vm, FieldRef fr, object o, object v)
         {
             if (!fr.DeclResolved)
             {
@@ -2093,7 +2093,7 @@ namespace MicroEmu.Interp
             Vm.PutFieldFast(o, fr.ScopedKey, fr.FallbackKey, v);
         }
 
-        internal static object InvokeStaticFromJit(Vm vm, MemberRef mr, object[] args)
+        public static object InvokeStaticFromJit(Vm vm, MemberRef mr, object[] args)
         {
             if (!mr.StaticChecked)
             {
@@ -2113,7 +2113,7 @@ namespace MicroEmu.Interp
             return vm.InvokeStaticInternal(mr.Owner, mr.Name, mr.Desc, args);
         }
 
-        internal static object InvokeVirtualFromJit(Vm vm, int op, MemberRef mr, object recv, object[] args)
+        public static object InvokeVirtualFromJit(Vm vm, int op, MemberRef mr, object recv, object[] args)
         {
             if (op == 183)
             {
@@ -2180,7 +2180,7 @@ namespace MicroEmu.Interp
             return res;
         }
 
-        internal static object CheckCastFromJit(Vm vm, object o, string cn)
+        public static object CheckCastFromJit(Vm vm, object o, string cn)
         {
             if (o != null && !vm.IsInstance(o, cn))
             {
@@ -2190,17 +2190,17 @@ namespace MicroEmu.Interp
             return o;
         }
 
-        internal static int InstanceOfFromJit(Vm vm, object o, string cn)
+        public static int InstanceOfFromJit(Vm vm, object o, string cn)
         {
             return (o != null && vm.IsInstance(o, cn)) ? 1 : 0;
         }
 
-        internal static object NewPrimArrayFromJit(int atype, int n)
+        public static object NewPrimArrayFromJit(int atype, int n)
         {
             return NewPrimArray(atype, n);
         }
 
-        internal static object NewObjectArrayFromJit(int n)
+        public static object NewObjectArrayFromJit(int n)
         {
             if (n < 0) throw new JavaThrow(new JThrowable("java/lang/NegativeArraySizeException", n.ToString()));
             return new object[n];
@@ -2211,13 +2211,13 @@ namespace MicroEmu.Interp
             return x < y ? -1 : (x == y ? 0 : 1);
         }
 
-        internal static int CompareFloatFromJit(float x, float y, int nanResult)
+        public static int CompareFloatFromJit(float x, float y, int nanResult)
         {
             if (float.IsNaN(x) || float.IsNaN(y)) return nanResult;
             return x < y ? -1 : (x == y ? 0 : 1);
         }
 
-        internal static int CompareDoubleFromJit(double x, double y, int nanResult)
+        public static int CompareDoubleFromJit(double x, double y, int nanResult)
         {
             if (double.IsNaN(x) || double.IsNaN(y)) return nanResult;
             return x < y ? -1 : (x == y ? 0 : 1);

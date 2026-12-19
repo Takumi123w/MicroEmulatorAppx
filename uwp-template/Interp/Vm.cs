@@ -138,7 +138,12 @@ namespace MicroEmu.Interp
     {
         public readonly ClassTable Classes;
         private static readonly JMethod NoMethod = new JMethod();
-        public volatile bool Stopped;
+        internal readonly int[] StopFlagBuf = new int[1];
+        public bool Stopped
+        {
+            get { return System.Threading.Volatile.Read(ref StopFlagBuf[0]) != 0; }
+            set { System.Threading.Volatile.Write(ref StopFlagBuf[0], value ? 1 : 0); }
+        }
 
         public static void StopCurrent()
         {

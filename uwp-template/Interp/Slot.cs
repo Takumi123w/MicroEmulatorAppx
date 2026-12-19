@@ -13,7 +13,7 @@ namespace MicroEmu.Interp
         public byte T; // Slots.Obj / Int / Long / Float / Double
     }
 
-    internal static class Slots
+    public static class Slots
     {
         public const byte TObj = 0, TInt = 1, TLong = 2, TFloat = 3, TDouble = 4;
 

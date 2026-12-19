@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Release|ARM">
+      <Configuration>Release</Configuration>
+      <Platform>ARM</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{7C4D2B9A-6E12-4F55-9B3C-2D1E8A7F0C42}</ProjectGuid>
+    <Keyword>DynamicLibrary</Keyword>
+    <RootNamespace>JitBridge</RootNamespace>
+    <DefaultLanguage>en-US</DefaultLanguage>
+    <MinimumVisualStudioVersion>14.0</MinimumVisualStudioVersion>
+    <AppContainerApplication>true</AppContainerApplication>
+    <ApplicationType>Windows Store</ApplicationType>
+    <WindowsTargetPlatformVersion Condition=" '$(WindowsTargetPlatformVersion)' == '' ">10.0.19041.0</WindowsTargetPlatformVersion>
+    <WindowsTargetPlatformMinVersion>10.0.10586.0</WindowsTargetPlatformMinVersion>
+    <ApplicationTypeRevision>10.0</ApplicationTypeRevision>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|ARM'" Label="Configuration">
+    <ConfigurationType>DynamicLibrary</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset Condition="'$(PlatformToolset)' == ''">v143</PlatformToolset>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|ARM'">
+    <OutDir>$(ProjectDir)bin\ARM\Release\</OutDir>
+    <IntDir>$(ProjectDir)obj\ARM\Release\</IntDir>
+    <TargetName>JitBridge</TargetName>
+    <LinkIncremental>false</LinkIncremental>
+  </PropertyGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|ARM'">
+    <ClCompile>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <CompileAsWinRT>false</CompileAsWinRT>
+      <Optimization>MaxSpeed</Optimization>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+      <PreprocessorDefinitions>JITBRIDGE_EXPORTS;NDEBUG;WINAPI_FAMILY=WINAPI_FAMILY_APP;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <WarningLevel>Level3</WarningLevel>
+    </ClCompile>
+    <Link>
+      <SubSystem>Console</SubSystem>
+      <IgnoreAllDefaultLibraries>false</IgnoreAllDefaultLibraries>
+      <GenerateWindowsMetadata>false</GenerateWindowsMetadata>
+      <AdditionalDependencies>memory_l1_1_3.lib;WindowsApp.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalLibraryDirectories>$(ProjectDir)obj\ARM\Release\;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClInclude Include="JitBridge.h" />
+    <ClCompile Include="JitBridge.cpp" />
+  </ItemGroup>
+  <Target Name="BuildMemoryApiSetLib" BeforeTargets="Link">
+    <MakeDir Directories="$(IntDir)" />
+    <Exec Command="&quot;$(VC_ExecutablePath_x64_ARM)\lib.exe&quot; /nologo /def:&quot;$(ProjectDir)memory_l1_1_3.def&quot; /machine:ARM /out:&quot;$(IntDir)memory_l1_1_3.lib&quot;"
+          Condition="Exists('$(VC_ExecutablePath_x64_ARM)\lib.exe')" />
+    <Exec Command="&quot;$(VC_ExecutablePath_x86_ARM)\lib.exe&quot; /nologo /def:&quot;$(ProjectDir)memory_l1_1_3.def&quot; /machine:ARM /out:&quot;$(IntDir)memory_l1_1_3.lib&quot;"
+          Condition="!Exists('$(VC_ExecutablePath_x64_ARM)\lib.exe') and Exists('$(VC_ExecutablePath_x86_ARM)\lib.exe')" />
+    <Exec Command="lib.exe /nologo /def:&quot;$(ProjectDir)memory_l1_1_3.def&quot; /machine:ARM /out:&quot;$(IntDir)memory_l1_1_3.lib&quot;"
+          Condition="!Exists('$(VC_ExecutablePath_x64_ARM)\lib.exe') and !Exists('$(VC_ExecutablePath_x86_ARM)\lib.exe')" />
+  </Target>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>
