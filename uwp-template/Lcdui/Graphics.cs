@@ -305,7 +305,7 @@ namespace MicroEmu.Lcdui
         {
             unchecked
             {
-                long h = 14695981039346656037L;
+                long h = unchecked((long)14695981039346656037UL);
                 h = (h ^ (uint)RuntimeHelpers.GetHashCode(rgbData)) * 1099511628211L;
                 h = (h ^ (uint)offset) * 1099511628211L;
                 h = (h ^ (uint)scanlength) * 1099511628211L;
