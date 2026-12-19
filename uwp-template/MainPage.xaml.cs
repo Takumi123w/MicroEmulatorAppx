@@ -28,7 +28,10 @@ namespace LumiaApp
     {
         private WriteableBitmap _bitmap;
         private long _framesPresented;
-        private long _statFrames, _statNative, _statCallbacks;
+        // Per-second timing sums for the overlay (UI thread only).
+        private double _tickLogicMs, _tickRenderMs, _copyMs;
+        private int _tickCount;
+        private long _statFrames, _statNative, _statCallbacks, _statFramesAtCopyReset;
         private System.Diagnostics.Stopwatch _statClock;
         private DispatcherTimer _tickTimer;
         // Presentation clock. Ticker/alert time must follow real elapsed time, not a
@@ -117,12 +120,22 @@ namespace LumiaApp
                 double secs = _statClock.Elapsed.TotalSeconds;
                 _statClock.Restart();
                 double fps = 0, nat = 0, cb = 0;
+                double logicAvg = 0, renderAvg = 0, copyAvg = 0;
                 if (secs > 0.05)
                 {
                     fps = (frames - _statFrames) / secs;
                     nat = (native - _statNative) / secs;
                     cb = (cbs - _statCallbacks) / secs;
                     _statFrames = frames; _statNative = native; _statCallbacks = cbs;
+                    if (_tickCount > 0)
+                    {
+                        logicAvg = _tickLogicMs / _tickCount;
+                        renderAvg = _tickRenderMs / _tickCount;
+                    }
+                    long copies = frames - _statFramesAtCopyReset;
+                    if (copies > 0) copyAvg = _copyMs / copies;
+                    _tickLogicMs = 0; _tickRenderMs = 0; _tickCount = 0; _copyMs = 0;
+                    _statFramesAtCopyReset = frames;
                 }
                 TxtJitStatus.Text =
                     "JIT native: " + (isNative ? "ON" : "OFF") + "  [" + NativeThumb2Bridge.Status + "]\n" +
@@ -134,7 +147,10 @@ namespace LumiaApp
                     " failed=" + Jit.FailedCount + "\n" +
                     "FPS=" + fps.ToString("0.0") +
                     "  native/s=" + nat.ToString("0") +
-                    "  callbacks/s=" + cb.ToString("0");
+                    "  callbacks/s=" + cb.ToString("0") + "\n" +
+                    "logic=" + logicAvg.ToString("0.0") + "ms" +
+                    " render=" + renderAvg.ToString("0.0") + "ms" +
+                    " copy=" + copyAvg.ToString("0.0") + "ms";
             }
             catch (Exception ex)
             {
@@ -378,8 +394,15 @@ namespace LumiaApp
                 // Clamp after a suspend/resume so tickers and alerts don't jump.
                 if (ms < 0) ms = 0;
                 else if (ms > 100) ms = 100;
+                var swLogic = System.Diagnostics.Stopwatch.StartNew();
                 Javax.LcduiDisplay.Tick(ms);
+                swLogic.Stop();
+                var swRender = System.Diagnostics.Stopwatch.StartNew();
                 RenderScreen();
+                swRender.Stop();
+                _tickLogicMs += swLogic.Elapsed.TotalMilliseconds;
+                _tickRenderMs += swRender.Elapsed.TotalMilliseconds;
+                _tickCount++;
             }
             catch (Exception ex)
             {
@@ -458,6 +481,14 @@ namespace LumiaApp
 
         // Frame is ARGB ints (0xAARRGGBB). Little-endian bytes are B,G,R,A, which is the bitmap's BGRA order.
         private void CopyFrameToBitmap()
+        {
+            var swCopy = System.Diagnostics.Stopwatch.StartNew();
+            CopyFrameToBitmapCore();
+            swCopy.Stop();
+            _copyMs += swCopy.Elapsed.TotalMilliseconds;
+        }
+
+        private void CopyFrameToBitmapCore()
         {
             int w = MicroEmu.Lcdui.Displayable.ScreenWidth;
             int h = MicroEmu.Lcdui.Displayable.ScreenHeight;
