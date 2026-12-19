@@ -15,7 +15,7 @@ namespace MicroEmu.Interp
     public static class Jit
     {
         public static volatile bool Enabled = true;
-        public static int Threshold = 16;
+        public static int Threshold = 64;
 
         private static int _compiledCount;
         private static int _failedCount;
@@ -100,6 +100,9 @@ namespace MicroEmu.Interp
         private static readonly MethodInfo M_PutField = typeof(Exec).GetMethod("PutFieldFromJit", BindingFlags.NonPublic | BindingFlags.Static);
         private static readonly MethodInfo M_InvokeStatic = typeof(Exec).GetMethod("InvokeStaticFromJit", BindingFlags.NonPublic | BindingFlags.Static);
         private static readonly MethodInfo M_InvokeVirtual = typeof(Exec).GetMethod("InvokeVirtualFromJit", BindingFlags.NonPublic | BindingFlags.Static);
+        private static readonly MethodInfo M_RentArgs = typeof(Exec).GetMethod("RentArgs", BindingFlags.NonPublic | BindingFlags.Static);
+        private static readonly MethodInfo M_ReturnArgs = typeof(Exec).GetMethod("ReturnArgs", BindingFlags.NonPublic | BindingFlags.Static);
+        private static readonly FieldInfo F_EmptyArgs = typeof(Exec).GetField("EmptyArgs", BindingFlags.NonPublic | BindingFlags.Static);
         private static readonly MethodInfo M_CheckCast = typeof(Exec).GetMethod("CheckCastFromJit", BindingFlags.NonPublic | BindingFlags.Static);
         private static readonly MethodInfo M_InstanceOf = typeof(Exec).GetMethod("InstanceOfFromJit", BindingFlags.NonPublic | BindingFlags.Static);
         private static readonly MethodInfo M_NewPrimArray = typeof(Exec).GetMethod("NewPrimArrayFromJit", BindingFlags.NonPublic | BindingFlags.Static);
@@ -137,7 +140,21 @@ namespace MicroEmu.Interp
                 // Step 1: Identify branch targets and backward branch targets (for cooperative stop checks).
                 var isTarget = new bool[insns.Length];
                 var isBackTarget = new bool[insns.Length];
-                if (!ScanTargets(insns, isTarget, isBackTarget))
+                bool hasLoop;
+                int callCount;
+                if (!ScanTargets(insns, isTarget, isBackTarget, out hasLoop, out callCount))
+                {
+                    Volatile.Write(ref m.JitState, -1);
+                    return null;
+                }
+                // Only JIT methods that benefit on ARM32 CoreCLR: loops, or meaningful pure-compute leaves.
+                // Skip thin call wrappers where Expression.Compile() overhead and call bridging lose to Exec.CallDirect.
+                if (!hasLoop && (callCount > 0 || insns.Length < 8))
+                {
+                    Volatile.Write(ref m.JitState, -1);
+                    return null;
+                }
+                if (callCount > 0 && callCount * 3 > insns.Length)
                 {
                     Volatile.Write(ref m.JitState, -1);
                     return null;
@@ -196,8 +213,10 @@ namespace MicroEmu.Interp
             return true;
         }
 
-        private static bool ScanTargets(Exec.DecodedInsn[] insns, bool[] isTarget, bool[] isBackTarget)
+        private static bool ScanTargets(Exec.DecodedInsn[] insns, bool[] isTarget, bool[] isBackTarget, out bool hasLoop, out int callCount)
         {
+            hasLoop = false;
+            callCount = 0;
             for (int i = 0; i < insns.Length; i++)
             {
                 int op = insns[i].Op;
@@ -227,27 +246,33 @@ namespace MicroEmu.Interp
                     int t = insns[i].Target;
                     if (t < 0 || t >= insns.Length) return false;
                     isTarget[t] = true;
-                    if (t <= i) isBackTarget[t] = true;
+                    if (t <= i) { isBackTarget[t] = true; hasLoop = true; }
                 }
                 else if (op == 170 || op == 171)
                 {
                     var sw = (Exec.SwitchData)insns[i].Obj;
                     if (sw.DefaultTarget < 0 || sw.DefaultTarget >= insns.Length) return false;
                     isTarget[sw.DefaultTarget] = true;
-                    if (sw.DefaultTarget <= i) isBackTarget[sw.DefaultTarget] = true;
+                    if (sw.DefaultTarget <= i) { isBackTarget[sw.DefaultTarget] = true; hasLoop = true; }
                     for (int k = 0; k < sw.Targets.Length; k++)
                     {
                         int t = sw.Targets[k];
                         if (t < 0 || t >= insns.Length) return false;
                         isTarget[t] = true;
-                        if (t <= i) isBackTarget[t] = true;
+                        if (t <= i) { isBackTarget[t] = true; hasLoop = true; }
                     }
                 }
-                else if (op == 183)
+                else if (op == 182 || op == 183 || op == 184 || op == 185)
                 {
-                    // Skip <init> invokespecial (could be targeting Uninit placeholder)
+                    callCount++;
                     var mr = (Exec.MemberRef)insns[i].Obj;
-                    if (mr != null && mr.Name == "<init>") return false;
+                    if (mr != null)
+                    {
+                        // Skip <init> invokespecial (could be targeting Uninit placeholder)
+                        if (op == 183 && mr.Name == "<init>") return false;
+                        // Keep Graphics-heavy methods in Exec.Run so they hit zero-boxing TryInvokeGraphicsFast.
+                        if (op == 182 && mr.Owner == "javax/microedition/lcdui/Graphics") return false;
+                    }
                 }
             }
             return true;
@@ -1103,7 +1128,7 @@ namespace MicroEmu.Interp
                         break;
                     }
 
-                    // Invocations
+                    // Invocations (pooled RentArgs/ReturnArgs to avoid per-call object[] GC pressure)
                     case 182: case 183: case 184: case 185:
                     {
                         var mr = (Exec.MemberRef)insn.Obj;
@@ -1115,26 +1140,53 @@ namespace MicroEmu.Interp
                             var ae = PopTyped(spPool, stack, out at);
                             argExprs[a] = BoxObj(ae, at);
                         }
-                        Expression argsArray = Expression.NewArrayInit(typeof(object), argExprs);
-                        Expression callExpr;
-                        if (op == 184)
+                        Expression recvExpr = op == 184 ? null : PopExpr(spPool, stack);
+                        if (nArgs == 0)
                         {
-                            callExpr = Expression.Call(M_InvokeStatic, vmParam, Expression.Constant(mr), argsArray);
+                            Expression emptyArgs = Expression.Field(null, F_EmptyArgs);
+                            Expression callExpr = op == 184
+                                ? Expression.Call(M_InvokeStatic, vmParam, Expression.Constant(mr), emptyArgs)
+                                : Expression.Call(M_InvokeVirtual, vmParam, Expression.Constant(op), Expression.Constant(mr), recvExpr, emptyArgs);
+                            if (mr.ReturnsVoid)
+                            {
+                                stmts.Add(callExpr);
+                            }
+                            else
+                            {
+                                string ret = mr.Desc.Substring(mr.Desc.IndexOf(')') + 1);
+                                var rt = TypeFromDesc(ret);
+                                Push(stmts, spPool, stack, rt, UnboxObj(callExpr, rt));
+                            }
                         }
                         else
                         {
-                            var recv = PopExpr(spPool, stack);
-                            callExpr = Expression.Call(M_InvokeVirtual, vmParam, Expression.Constant(op), Expression.Constant(mr), recv, argsArray);
-                        }
-                        if (mr.ReturnsVoid)
-                        {
-                            stmts.Add(callExpr);
-                        }
-                        else
-                        {
-                            string ret = mr.Desc.Substring(mr.Desc.IndexOf(')') + 1);
-                            var rt = TypeFromDesc(ret);
-                            Push(stmts, spPool, stack, rt, UnboxObj(callExpr, rt));
+                            var argsVar = Expression.Variable(typeof(object[]), "callArgs");
+                            allVars.Add(argsVar);
+                            var callBlock = new List<Expression>(nArgs + 2);
+                            callBlock.Add(Expression.Assign(argsVar, Expression.Call(M_RentArgs, Expression.Constant(nArgs))));
+                            var tryStmts = new List<Expression>(nArgs + 2);
+                            for (int a = 0; a < nArgs; a++)
+                                tryStmts.Add(Expression.Assign(Expression.ArrayAccess(argsVar, Expression.Constant(a)), argExprs[a]));
+                            Expression callExpr = op == 184
+                                ? Expression.Call(M_InvokeStatic, vmParam, Expression.Constant(mr), argsVar)
+                                : Expression.Call(M_InvokeVirtual, vmParam, Expression.Constant(op), Expression.Constant(mr), recvExpr, argsVar);
+                            if (mr.ReturnsVoid)
+                            {
+                                tryStmts.Add(callExpr);
+                                callBlock.Add(Expression.TryFinally(Expression.Block(tryStmts), Expression.Call(M_ReturnArgs, argsVar)));
+                                stmts.Add(Expression.Block(callBlock));
+                            }
+                            else
+                            {
+                                var resVar = Expression.Variable(typeof(object), "callRes");
+                                allVars.Add(resVar);
+                                tryStmts.Add(Expression.Assign(resVar, callExpr));
+                                callBlock.Add(Expression.TryFinally(Expression.Block(tryStmts), Expression.Call(M_ReturnArgs, argsVar)));
+                                stmts.Add(Expression.Block(callBlock));
+                                string ret = mr.Desc.Substring(mr.Desc.IndexOf(')') + 1);
+                                var rt = TypeFromDesc(ret);
+                                Push(stmts, spPool, stack, rt, UnboxObj(resVar, rt));
+                            }
                         }
                         break;
                     }

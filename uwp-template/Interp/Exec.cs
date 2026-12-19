@@ -110,7 +110,7 @@ namespace MicroEmu.Interp
         [ThreadStatic] private static Stack<Slot[]> _stackPool;
         [ThreadStatic] private static Stack<Slot[]> _localPool;
         [ThreadStatic] private static Stack<object[]>[] _argPools;
-        private static readonly object[] EmptyArgs = new object[0];
+        internal static readonly object[] EmptyArgs = new object[0];
 
         // Locals used to be allocated on every method invocation. In a game loop that
         // is thousands of short-lived arrays per second, so pool them like stacks.
@@ -154,7 +154,7 @@ namespace MicroEmu.Interp
             if (pool.Count < 64) pool.Push(s);
         }
 
-        private static object[] RentArgs(int n)
+        internal static object[] RentArgs(int n)
         {
             if (n == 0) return EmptyArgs;
             if (n > 8) return new object[n];
@@ -164,7 +164,7 @@ namespace MicroEmu.Interp
             return new object[n];
         }
 
-        private static void ReturnArgs(object[] args)
+        internal static void ReturnArgs(object[] args)
         {
             if (args == null || args.Length == 0 || args.Length > 8) return;
             Array.Clear(args, 0, args.Length);
