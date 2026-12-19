@@ -709,7 +709,9 @@ namespace MicroEmu.Interp
             R_RET_I = 122, R_RET_L = 123, R_RET_F = 124, R_RET_D = 125, R_RET_O = 126, R_RET_V = 127,
             R_GETSTATIC = 128, R_PUTSTATIC = 129, R_GETFIELD = 130, R_PUTFIELD = 131,
             R_INVOKE = 132,
-            R_CHKSTOP = 133;
+            R_CHKSTOP = 133,
+            R_IINC_IF_BASE = 134,     // 134..139: ir[D] += B; if (ir[D] <op> Imm2) ip = Imm
+            R_IINC_IF_REG_BASE = 140; // 140..145: ir[D] += B; if (ir[D] <op> ir[A]) ip = Imm
 
         private struct RegInsn
         {
@@ -911,7 +913,6 @@ namespace MicroEmu.Interp
             {
                 insnMap[i] = outCode.Count;
                 if (!reachable[i]) continue;
-                if (isBackTarget[i]) outCode.Add(new RegInsn { Op = R_CHKSTOP });
 
                 stack.Clear();
                 var curIn = stackIn[i];
@@ -1417,6 +1418,8 @@ namespace MicroEmu.Interp
                     rsi.Targets[j] = insnMap[rsi.Targets[j]];
             }
 
+            codeArr = OptimizeRegisterIr(codeArr, switchFixups);
+
             var rm = new RegMethod
             {
                 Method = m,
@@ -1434,6 +1437,169 @@ namespace MicroEmu.Interp
                 DoubleConsts = dConsts.Count > 0 ? dConsts.ToArray() : null
             };
             return (vm, slots) => RunRegisterIr(rm, vm, slots);
+        }
+
+        private static byte ProducerMovKind(byte op)
+        {
+            if (op == R_CONST_I || (op >= R_IADD && op <= R_IUSHRC) || op == R_INEG
+                || op == R_I2L || op == R_I2B || op == R_I2C || op == R_I2S
+                || op == R_L2I || op == R_F2I || op == R_D2I
+                || (op >= R_LCMP && op <= R_DCMPG)
+                || op == R_IALOAD || op == R_BALOAD || op == R_CALOAD || op == R_SALOAD
+                || op == R_ARRAYLEN || op == R_INSTANCEOF)
+            {
+                if (op == R_I2L) return R_MOV_L;
+                return R_MOV_I;
+            }
+            if (op == R_CONST_L || (op >= R_LADD && op <= R_LUSHR) || op == R_LNEG || op == R_F2L || op == R_D2L || op == R_LALOAD)
+                return R_MOV_L;
+            if (op == R_CONST_F || (op >= R_FADD && op <= R_FREM) || op == R_FNEG || op == R_I2F || op == R_L2F || op == R_D2F || op == R_FALOAD)
+                return R_MOV_F;
+            if (op == R_CONST_D || (op >= R_DADD && op <= R_DREM) || op == R_DNEG || op == R_I2D || op == R_L2D || op == R_F2D || op == R_DALOAD)
+                return R_MOV_D;
+            if (op == R_CONST_O || op == R_AALOAD)
+                return R_MOV_O;
+            return 0;
+        }
+
+        private static bool IsBranchOp(byte op)
+        {
+            return op == R_GOTO || op == R_IINC_GOTO
+                || (op >= R_IFZ_BASE && op <= R_IFNONNULL)
+                || (op >= R_IINC_IF_BASE && op <= R_IINC_IF_REG_BASE + 5);
+        }
+
+        private static RegInsn[] OptimizeRegisterIr(RegInsn[] code, List<RegSwitchInfo> switches)
+        {
+            int len = code.Length;
+            if (len < 2) return code;
+
+            var isTarget = new bool[len];
+            for (int i = 0; i < len; i++)
+            {
+                if (IsBranchOp(code[i].Op))
+                {
+                    int t = code[i].Imm;
+                    if ((uint)t < (uint)len) isTarget[t] = true;
+                }
+            }
+            for (int k = 0; k < switches.Count; k++)
+            {
+                var sw = switches[k];
+                if ((uint)sw.DefaultTarget < (uint)len) isTarget[sw.DefaultTarget] = true;
+                for (int j = 0; j < sw.Targets.Length; j++)
+                    if ((uint)sw.Targets[j] < (uint)len) isTarget[sw.Targets[j]] = true;
+            }
+
+            bool changed = false;
+            for (int i = 0; i < len - 1; i++)
+            {
+                if (isTarget[i + 1]) continue;
+                var a = code[i];
+                var b = code[i + 1];
+
+                // 1. Store-target elimination: OP rD, ... ; MOV rD -> rLocal  =>  OP rLocal, ...
+                byte movKind = ProducerMovKind(a.Op);
+                if (movKind != 0 && b.Op == movKind && b.A == a.D)
+                {
+                    a.D = b.D;
+                    code[i] = a;
+                    code[i + 1] = new RegInsn { Op = R_NOP };
+                    changed = true;
+                    i++;
+                    continue;
+                }
+
+                // 2. Redundant MOV chain: MOV rA -> rT ; MOV rT -> rD  =>  MOV rA -> rD
+                if (a.Op >= R_MOV_I && a.Op <= R_MOV_O && b.Op == a.Op && b.A == a.D)
+                {
+                    a.D = b.D;
+                    code[i] = a;
+                    code[i + 1] = new RegInsn { Op = R_NOP };
+                    changed = true;
+                    i++;
+                    continue;
+                }
+
+                // 3. Fuse R_IINC + R_GOTO -> R_IINC_GOTO
+                if (a.Op == R_IINC && b.Op == R_GOTO && a.Imm >= short.MinValue && a.Imm <= short.MaxValue)
+                {
+                    code[i] = new RegInsn { Op = R_IINC_GOTO, D = a.D, A = (short)a.Imm, Imm = b.Imm };
+                    code[i + 1] = new RegInsn { Op = R_NOP };
+                    changed = true;
+                    i++;
+                    continue;
+                }
+
+                // 4. Fuse R_IINC + R_IFICMPC -> R_IINC_IF_BASE (i += c; if (i <op> limit) goto L)
+                if (a.Op == R_IINC && b.Op >= R_IFICMPC_BASE && b.Op <= R_IFICMPC_BASE + 5
+                    && b.A == a.D && a.Imm >= short.MinValue && a.Imm <= short.MaxValue)
+                {
+                    int cmp = b.Op - R_IFICMPC_BASE;
+                    code[i] = new RegInsn
+                    {
+                        Op = (byte)(R_IINC_IF_BASE + cmp),
+                        D = a.D,
+                        B = (short)a.Imm,
+                        Imm = b.Imm,
+                        Imm2 = b.Imm2
+                    };
+                    code[i + 1] = new RegInsn { Op = R_NOP };
+                    changed = true;
+                    i++;
+                    continue;
+                }
+
+                // 5. Fuse R_IINC + R_IFICMP -> R_IINC_IF_REG_BASE (i += c; if (i <op> n) goto L)
+                if (a.Op == R_IINC && b.Op >= R_IFICMP_BASE && b.Op <= R_IFICMP_BASE + 5
+                    && b.A == a.D && a.Imm >= short.MinValue && a.Imm <= short.MaxValue)
+                {
+                    int cmp = b.Op - R_IFICMP_BASE;
+                    code[i] = new RegInsn
+                    {
+                        Op = (byte)(R_IINC_IF_REG_BASE + cmp),
+                        D = a.D,
+                        A = b.B,
+                        B = (short)a.Imm,
+                        Imm = b.Imm
+                    };
+                    code[i + 1] = new RegInsn { Op = R_NOP };
+                    changed = true;
+                    i++;
+                    continue;
+                }
+            }
+
+            if (!changed) return code;
+
+            // Compact out R_NOP instructions and remap branch/switch targets.
+            var remap = new int[len + 1];
+            int outLen = 0;
+            for (int i = 0; i < len; i++)
+            {
+                remap[i] = outLen;
+                if (code[i].Op != R_NOP) outLen++;
+            }
+            remap[len] = outLen;
+
+            var compacted = new RegInsn[outLen];
+            int w = 0;
+            for (int i = 0; i < len; i++)
+            {
+                if (code[i].Op == R_NOP) continue;
+                var insn = code[i];
+                if (IsBranchOp(insn.Op))
+                    insn.Imm = remap[insn.Imm];
+                compacted[w++] = insn;
+            }
+            for (int k = 0; k < switches.Count; k++)
+            {
+                var sw = switches[k];
+                sw.DefaultTarget = remap[sw.DefaultTarget];
+                for (int j = 0; j < sw.Targets.Length; j++)
+                    sw.Targets[j] = remap[sw.Targets[j]];
+            }
+            return compacted;
         }
 
         private static byte MovOp(JType t)
@@ -1467,11 +1633,11 @@ namespace MicroEmu.Interp
 
         private static object RunRegisterIr(RegMethod rm, Vm vm, Slot[] slots)
         {
-            int[] ir = RentI(rm.IntCount);
-            long[] lr = RentL(rm.LongCount);
-            float[] fr = RentF(rm.FloatCount);
-            double[] dr = RentD(rm.DoubleCount);
-            object[] or = RentO(rm.ObjCount);
+            int[] ir = rm.IntCount != 0 ? RentI(rm.IntCount) : null;
+            long[] lr = rm.LongCount != 0 ? RentL(rm.LongCount) : null;
+            float[] fr = rm.FloatCount != 0 ? RentF(rm.FloatCount) : null;
+            double[] dr = rm.DoubleCount != 0 ? RentD(rm.DoubleCount) : null;
+            object[] or = rm.ObjCount != 0 ? RentO(rm.ObjCount) : null;
             try
             {
                 var pLoc = rm.ParamLocalIdx;
@@ -1493,9 +1659,10 @@ namespace MicroEmu.Interp
 
                 var code = rm.Code;
                 int ip = 0;
+                int stopTick = 0;
                 while (true)
                 {
-                    var insn = code[ip];
+                    ref RegInsn insn = ref code[ip];
                     switch (insn.Op)
                     {
                         case R_CHKSTOP:
@@ -1532,7 +1699,10 @@ namespace MicroEmu.Interp
                         case R_ISHRC: ir[insn.D] = ir[insn.A] >> (insn.Imm & 31); ip++; continue;
                         case R_IUSHRC: ir[insn.D] = (int)((uint)ir[insn.A] >> (insn.Imm & 31)); ip++; continue;
                         case R_IINC: ir[insn.D] = unchecked(ir[insn.D] + insn.Imm); ip++; continue;
-                        case R_IINC_GOTO: ir[insn.D] = unchecked(ir[insn.D] + insn.A); ip = insn.Imm; continue;
+                        case R_IINC_GOTO:
+                            ir[insn.D] = unchecked(ir[insn.D] + insn.A);
+                            if (insn.Imm <= ip && (++stopTick & 1023) == 0 && vm.Stopped) throw new VmStoppedException();
+                            ip = insn.Imm; continue;
 
                         case R_LADD: lr[insn.D] = unchecked(lr[insn.A] + lr[insn.B]); ip++; continue;
                         case R_LSUB: lr[insn.D] = unchecked(lr[insn.A] - lr[insn.B]); ip++; continue;
@@ -1609,7 +1779,35 @@ namespace MicroEmu.Interp
                         case R_CHECKCAST: or[insn.D] = Exec.CheckCastFromJit(vm, or[insn.A], (string)insn.Obj); ip++; continue;
                         case R_INSTANCEOF: ir[insn.D] = Exec.InstanceOfFromJit(vm, or[insn.A], (string)insn.Obj); ip++; continue;
 
-                        case R_GOTO: ip = insn.Imm; continue;
+                        case R_GOTO:
+                            if (insn.Imm <= ip && (++stopTick & 1023) == 0 && vm.Stopped) throw new VmStoppedException();
+                            ip = insn.Imm; continue;
+
+                        case R_IINC_IF_BASE:
+                        { int v = unchecked(ir[insn.D] + insn.B); ir[insn.D] = v; if (v == insn.Imm2) { if (insn.Imm <= ip && (++stopTick & 1023) == 0 && vm.Stopped) throw new VmStoppedException(); ip = insn.Imm; } else ip++; continue; }
+                        case R_IINC_IF_BASE + 1:
+                        { int v = unchecked(ir[insn.D] + insn.B); ir[insn.D] = v; if (v != insn.Imm2) { if (insn.Imm <= ip && (++stopTick & 1023) == 0 && vm.Stopped) throw new VmStoppedException(); ip = insn.Imm; } else ip++; continue; }
+                        case R_IINC_IF_BASE + 2:
+                        { int v = unchecked(ir[insn.D] + insn.B); ir[insn.D] = v; if (v < insn.Imm2) { if (insn.Imm <= ip && (++stopTick & 1023) == 0 && vm.Stopped) throw new VmStoppedException(); ip = insn.Imm; } else ip++; continue; }
+                        case R_IINC_IF_BASE + 3:
+                        { int v = unchecked(ir[insn.D] + insn.B); ir[insn.D] = v; if (v >= insn.Imm2) { if (insn.Imm <= ip && (++stopTick & 1023) == 0 && vm.Stopped) throw new VmStoppedException(); ip = insn.Imm; } else ip++; continue; }
+                        case R_IINC_IF_BASE + 4:
+                        { int v = unchecked(ir[insn.D] + insn.B); ir[insn.D] = v; if (v > insn.Imm2) { if (insn.Imm <= ip && (++stopTick & 1023) == 0 && vm.Stopped) throw new VmStoppedException(); ip = insn.Imm; } else ip++; continue; }
+                        case R_IINC_IF_BASE + 5:
+                        { int v = unchecked(ir[insn.D] + insn.B); ir[insn.D] = v; if (v <= insn.Imm2) { if (insn.Imm <= ip && (++stopTick & 1023) == 0 && vm.Stopped) throw new VmStoppedException(); ip = insn.Imm; } else ip++; continue; }
+
+                        case R_IINC_IF_REG_BASE:
+                        { int v = unchecked(ir[insn.D] + insn.B); ir[insn.D] = v; if (v == ir[insn.A]) { if (insn.Imm <= ip && (++stopTick & 1023) == 0 && vm.Stopped) throw new VmStoppedException(); ip = insn.Imm; } else ip++; continue; }
+                        case R_IINC_IF_REG_BASE + 1:
+                        { int v = unchecked(ir[insn.D] + insn.B); ir[insn.D] = v; if (v != ir[insn.A]) { if (insn.Imm <= ip && (++stopTick & 1023) == 0 && vm.Stopped) throw new VmStoppedException(); ip = insn.Imm; } else ip++; continue; }
+                        case R_IINC_IF_REG_BASE + 2:
+                        { int v = unchecked(ir[insn.D] + insn.B); ir[insn.D] = v; if (v < ir[insn.A]) { if (insn.Imm <= ip && (++stopTick & 1023) == 0 && vm.Stopped) throw new VmStoppedException(); ip = insn.Imm; } else ip++; continue; }
+                        case R_IINC_IF_REG_BASE + 3:
+                        { int v = unchecked(ir[insn.D] + insn.B); ir[insn.D] = v; if (v >= ir[insn.A]) { if (insn.Imm <= ip && (++stopTick & 1023) == 0 && vm.Stopped) throw new VmStoppedException(); ip = insn.Imm; } else ip++; continue; }
+                        case R_IINC_IF_REG_BASE + 4:
+                        { int v = unchecked(ir[insn.D] + insn.B); ir[insn.D] = v; if (v > ir[insn.A]) { if (insn.Imm <= ip && (++stopTick & 1023) == 0 && vm.Stopped) throw new VmStoppedException(); ip = insn.Imm; } else ip++; continue; }
+                        case R_IINC_IF_REG_BASE + 5:
+                        { int v = unchecked(ir[insn.D] + insn.B); ir[insn.D] = v; if (v <= ir[insn.A]) { if (insn.Imm <= ip && (++stopTick & 1023) == 0 && vm.Stopped) throw new VmStoppedException(); ip = insn.Imm; } else ip++; continue; }
                         case R_IFZ_BASE:     ip = (ir[insn.A] == 0) ? insn.Imm : ip + 1; continue;
                         case R_IFZ_BASE + 1: ip = (ir[insn.A] != 0) ? insn.Imm : ip + 1; continue;
                         case R_IFZ_BASE + 2: ip = (ir[insn.A] < 0) ? insn.Imm : ip + 1; continue;
@@ -1649,8 +1847,22 @@ namespace MicroEmu.Interp
                             int key = ir[insn.A];
                             int tgt = sw.DefaultTarget;
                             var keys = sw.Keys;
-                            for (int k = 0; k < keys.Length; k++)
-                                if (keys[k] == key) { tgt = sw.Targets[k]; break; }
+                            if (keys.Length > 8)
+                            {
+                                int lo = 0, hi = keys.Length - 1;
+                                while (lo <= hi)
+                                {
+                                    int mid = (lo + hi) >> 1;
+                                    int mk = keys[mid];
+                                    if (mk == key) { tgt = sw.Targets[mid]; break; }
+                                    if (mk < key) lo = mid + 1; else hi = mid - 1;
+                                }
+                            }
+                            else
+                            {
+                                for (int k = 0; k < keys.Length; k++)
+                                    if (keys[k] == key) { tgt = sw.Targets[k]; break; }
+                            }
                             ip = tgt;
                             continue;
                         }
@@ -1767,11 +1979,11 @@ namespace MicroEmu.Interp
             }
             finally
             {
-                ReturnI(ir);
-                ReturnL(lr);
-                ReturnF(fr);
-                ReturnD(dr);
-                ReturnO(or, rm.ObjCount);
+                if (ir != null) ReturnI(ir);
+                if (lr != null) ReturnL(lr);
+                if (fr != null) ReturnF(fr);
+                if (dr != null) ReturnD(dr);
+                if (or != null) ReturnO(or, rm.ObjCount);
             }
         }
 
