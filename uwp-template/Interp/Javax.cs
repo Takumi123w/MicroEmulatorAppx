@@ -715,11 +715,12 @@ namespace MicroEmu.Interp
 
         public static object InvokeOnHost(Vm vm, object host, string owner, string name, string desc, object[] a)
         {
-            switch (name + desc)
+            // Checked without building name+desc: this runs on every host call.
+            if (desc != null && desc.Length > 0 && desc[0] == '(')
             {
-                case "hashCode()I": return System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(host);
-                case "equals(Ljava/lang/Object;)Z": return ReferenceEquals(host, a[0]) ? 1 : 0;
-                case "toString()Ljava/lang/String;": return host.ToString();
+                if (name == "hashCode" && desc == "()I") return System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(host);
+                if (name == "equals" && desc == "(Ljava/lang/Object;)Z") return ReferenceEquals(host, a[0]) ? 1 : 0;
+                if (name == "toString" && desc == "()Ljava/lang/String;") return host.ToString();
             }
             var g = host as JGraphics;
             // Draws write the shared back buffer, so they hold the frame lock (see FrameLock).
@@ -870,16 +871,7 @@ namespace MicroEmu.Interp
 
         private static object GraphicsCall(Graphics g, string name, string desc, object[] a)
         {
-            long _gt0 = DateTime.UtcNow.Ticks;
-            try
-            {
-                return GraphicsCallCore(g, name, desc, a);
-            }
-            finally
-            {
-                _dbgGfxTicks += DateTime.UtcNow.Ticks - _gt0;
-                _dbgGfxCalls++;
-            }
+            return GraphicsCallCore(g, name, desc, a);
         }
 
         private static object GraphicsCallCore(Graphics g, string name, string desc, object[] a)

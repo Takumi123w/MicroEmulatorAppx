@@ -39,34 +39,38 @@ namespace MicroEmu.Interp
 
         private static readonly Dictionary<string, int>[] Maps = new Dictionary<string, int>[3];
 
+        // Per-thread direct-mapped memo per family (256 slots). Graphics calls alternate between
+        // many signatures, so the old single-entry memo missed on almost every call.
+        private sealed class MemoEntry
+        {
+            public readonly string Name, Desc; public readonly int Op;
+            public MemoEntry(string n, string d, int op) { Name = n; Desc = d; Op = op; }
+        }
+        [System.ThreadStatic] private static MemoEntry[][] _memo;
         // Per-thread one-entry memo per family. Constant-pool strings are interned per class,
         // so a given call site keeps passing the very same string objects; [ThreadStatic]
         // avoids both cross-core cache-line bouncing and torn (name, desc, op) reads.
-        [System.ThreadStatic] private static string[] _lastName;
-        [System.ThreadStatic] private static string[] _lastDesc;
-        [System.ThreadStatic] private static int[] _lastOp;
 
         public static int Resolve(int family, string name, string desc)
         {
             if (name == null || desc == null || family < 0 || family >= Maps.Length)
                 return (int)HostOp.Unknown;
-            var ln = _lastName;
-            var ld = _lastDesc;
-            var lo = _lastOp;
-            if (ln == null)
+            var memo = _memo;
+            if (memo == null)
             {
-                _lastName = ln = new string[3];
-                _lastDesc = ld = new string[3];
-                _lastOp = lo = new int[3];
+                _memo = memo = new MemoEntry[3][];
+                for (int f = 0; f < 3; f++) memo[f] = new MemoEntry[256];
             }
-            if (ReferenceEquals(name, ln[family]) && ReferenceEquals(desc, ld[family]))
-                return lo[family];
+            var slots = memo[family];
+            int idx = (System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(name) * 31
+                       + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(desc)) & 255;
+            var e = slots[idx];
+            if (e != null && ReferenceEquals(e.Name, name) && ReferenceEquals(e.Desc, desc))
+                return e.Op;
             string key = name + "\0" + desc;
             int op;
             if (!Maps[family].TryGetValue(key, out op)) op = (int)HostOp.Unknown;
-            ln[family] = name;
-            ld[family] = desc;
-            lo[family] = op;
+            slots[idx] = new MemoEntry(name, desc, op);
             return op;
         }
 

@@ -1708,7 +1708,6 @@ namespace MicroEmu.Interp
                 mr.GfxOp = gop > 0 ? gop : -1;
             }
             if (gop < 0) return false;
-            long gt0 = DateTime.UtcNow.Ticks;
             switch (gop)
             {
                 case (int)HostOp.G_SetColor_I:
@@ -1763,8 +1762,6 @@ namespace MicroEmu.Interp
                     mr.GfxOp = -1;
                     return false;
             }
-            Javax._dbgGfxTicks += DateTime.UtcNow.Ticks - gt0;
-            Javax._dbgGfxCalls++;
             return true;
         }
 
