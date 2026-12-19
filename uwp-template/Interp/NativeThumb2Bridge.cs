@@ -128,9 +128,9 @@ namespace MicroEmu.Interp
         private static FnCtxIntInt _cbObjMov;
         private static FnCtxIntInt _cbConstO;
 
-        private static readonly List<RuntimeFrame> _frames = new List<RuntimeFrame>();
-        private static readonly Stack<int> _freeFrameIds = new Stack<int>();
-        private static readonly object _frameLock = new object();
+        // Native callbacks always run synchronously on the thread that entered native code,
+        // so the active frame is per-thread. Nested entries save/restore it. No lock per callback.
+        [ThreadStatic] private static RuntimeFrame _tlsFrame;
 
         public static int ExecMemoryMode
         {
@@ -213,8 +213,7 @@ namespace MicroEmu.Interp
         private static RuntimeFrame GetFrame(IntPtr ctxPtr)
         {
             Interlocked.Increment(ref _callbackCalls);
-            int id = Marshal.ReadInt32(ctxPtr, Thumb2Abi.OffVmHandle);
-            lock (_frameLock) return _frames[id];
+            return _tlsFrame;
         }
 
         private static void SetEx(IntPtr ctxPtr, RuntimeFrame f, Exception ex)
@@ -435,20 +434,8 @@ namespace MicroEmu.Interp
             int[] or_null_stop = vm.StopFlagBuf;
 
             var frame = new RuntimeFrame { Vm = vm, Rm = rm, Ir = ir, Lr = lr, Fr = fr, Dr = dr, Or = or };
-            int frameId;
-            lock (_frameLock)
-            {
-                if (_freeFrameIds.Count > 0)
-                {
-                    frameId = _freeFrameIds.Pop();
-                    _frames[frameId] = frame;
-                }
-                else
-                {
-                    frameId = _frames.Count;
-                    _frames.Add(frame);
-                }
-            }
+            RuntimeFrame prevFrame = _tlsFrame;
+            _tlsFrame = frame;
 
             GCHandle hIr = default(GCHandle), hLr = default(GCHandle), hFr = default(GCHandle),
                      hDr = default(GCHandle), hStop = default(GCHandle),
@@ -482,7 +469,7 @@ namespace MicroEmu.Interp
                     LongConsts = rm.LongConsts != null ? (hLc = GCHandle.Alloc(rm.LongConsts, GCHandleType.Pinned)).AddrOfPinnedObject() : IntPtr.Zero,
                     FloatConsts = rm.FloatConsts != null ? (hFc = GCHandle.Alloc(rm.FloatConsts, GCHandleType.Pinned)).AddrOfPinnedObject() : IntPtr.Zero,
                     DoubleConsts = rm.DoubleConsts != null ? (hDc = GCHandle.Alloc(rm.DoubleConsts, GCHandleType.Pinned)).AddrOfPinnedObject() : IntPtr.Zero,
-                    VmHandle = (IntPtr)frameId,
+                    VmHandle = IntPtr.Zero,
                     Helpers = _helpersPtr
                 };
 
@@ -528,11 +515,7 @@ namespace MicroEmu.Interp
                 if (hLc.IsAllocated) hLc.Free();
                 if (hFc.IsAllocated) hFc.Free();
                 if (hDc.IsAllocated) hDc.Free();
-                lock (_frameLock)
-                {
-                    _frames[frameId] = null;
-                    _freeFrameIds.Push(frameId);
-                }
+                _tlsFrame = prevFrame;
                 if (ir != null) Jit.ReturnI(ir);
                 if (lr != null) Jit.ReturnL(lr);
                 if (fr != null) Jit.ReturnF(fr);
