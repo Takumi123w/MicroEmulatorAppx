@@ -752,6 +752,8 @@ namespace MicroEmu.Interp
             public long[] LongConsts;
             public float[] FloatConsts;
             public double[] DoubleConsts;
+            public NativeJitBridge.NativeIrInsn[] NativeIntCode;
+            public bool ReturnsVoid;
         }
 
         [ThreadStatic] private static Stack<int[]> _irPool;
@@ -1417,6 +1419,7 @@ namespace MicroEmu.Interp
                     rsi.Targets[j] = insnMap[rsi.Targets[j]];
             }
 
+            var nativeInt = TryBuildNativeIntCode(codeArr);
             var rm = new RegMethod
             {
                 Method = m,
@@ -1431,9 +1434,40 @@ namespace MicroEmu.Interp
                 ParamTypes = pType.ToArray(),
                 LongConsts = lConsts.Count > 0 ? lConsts.ToArray() : null,
                 FloatConsts = fConsts.Count > 0 ? fConsts.ToArray() : null,
-                DoubleConsts = dConsts.Count > 0 ? dConsts.ToArray() : null
+                DoubleConsts = dConsts.Count > 0 ? dConsts.ToArray() : null,
+                NativeIntCode = nativeInt,
+                ReturnsVoid = m.Desc != null && m.Desc.EndsWith(")V", StringComparison.Ordinal)
             };
             return (vm, slots) => RunRegisterIr(rm, vm, slots);
+        }
+
+        private static NativeJitBridge.NativeIrInsn[] TryBuildNativeIntCode(RegInsn[] code)
+        {
+            if (code == null || code.Length == 0) return null;
+            var outArr = new NativeJitBridge.NativeIrInsn[code.Length];
+            for (int i = 0; i < code.Length; i++)
+            {
+                byte op = code[i].Op;
+                bool ok =
+                    op == R_NOP || op == R_MOV_I || op == R_CONST_I ||
+                    (op >= R_IADD && op <= R_IINC_GOTO) ||
+                    op == R_INEG || op == R_I2B || op == R_I2C || op == R_I2S ||
+                    op == R_GOTO ||
+                    (op >= R_IFZ_BASE && op <= R_IFICMPC_BASE + 5) ||
+                    op == R_RET_I || op == R_RET_V || op == R_CHKSTOP;
+                if (!ok) return null;
+                outArr[i] = new NativeJitBridge.NativeIrInsn
+                {
+                    Op = op,
+                    Flags = code[i].Flags,
+                    D = code[i].D,
+                    A = code[i].A,
+                    B = code[i].B,
+                    Imm = code[i].Imm,
+                    Imm2 = code[i].Imm2
+                };
+            }
+            return outArr;
         }
 
         private static byte MovOp(JType t)
@@ -1489,6 +1523,14 @@ namespace MicroEmu.Interp
                         case JType.Double: dr[ri] = Slots.Double(slots[li]); break;
                         default: or[ri] = Slots.Obj(slots[li]); break;
                     }
+                }
+
+                if (rm.NativeIntCode != null && NativeJitBridge.IsAvailable && ir != null)
+                {
+                    int budget = 1000000;
+                    int nret;
+                    if (NativeJitBridge.TryRunPureInt(rm.NativeIntCode, ir, out nret, ref budget))
+                        return rm.ReturnsVoid ? null : (object)Vm.Box(nret);
                 }
 
                 var code = rm.Code;

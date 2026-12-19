@@ -86,6 +86,7 @@
     <Compile Include="Interp\Vm.cs" />
     <Compile Include="Interp\Exec.cs" />
     <Compile Include="Interp\Jit.cs" />
+    <Compile Include="Interp\NativeJitBridge.cs" />
     <Compile Include="Interp\Slot.cs" />
     <Compile Include="Interp\Monitors.cs" />
     <Compile Include="Interp\HostBridge.cs" />
@@ -156,6 +157,10 @@
     <Content Include="Assets\Square44x44Logo.png" />
     <Content Include="Assets\Wide310x150Logo.png" />
     <Content Include="Assets\SplashScreen.png" />
+    <Content Include="JitBridge\bin\ARM\Release\JitBridge.dll" Condition="Exists('JitBridge\bin\ARM\Release\JitBridge.dll')">
+      <Link>JitBridge.dll</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
   </ItemGroup>
   <ItemGroup>
     <ApplicationDefinition Include="App.xaml">
