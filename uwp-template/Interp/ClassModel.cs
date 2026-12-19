@@ -89,6 +89,10 @@ namespace MicroEmu.Interp
         public object[] CpRefs;
         // Lazily decoded instruction stream + superinstructions (populated by Exec).
         public object DecodedCode;
+        // Tiered JIT compilation state (populated by Jit.cs): 0 = uncompiled, 1 = compiling/compiled, -1 = ineligible.
+        internal int JitCallCount;
+        internal int JitState;
+        internal Func<Vm, Slot[], object> JitCompiled;
     }
 
     public sealed class ClassFormatException : Exception

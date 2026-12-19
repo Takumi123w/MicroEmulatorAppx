@@ -9,33 +9,33 @@ namespace MicroEmu.Interp
     public static class Exec
     {
         // Superinstruction opcodes (>= 256)
-        private const int OP_ICONST = 256;
-        private const int OP_LOAD = 257;
-        private const int OP_STORE = 258;
-        private const int OP_LDC = 259;
-        private const int OP_ICONST_STORE = 260;
-        private const int OP_LOAD_STORE = 261;
-        private const int OP_LOAD_ICONST_IADD = 262;
-        private const int OP_LOAD_LOAD_IADD = 263;
-        private const int OP_ALOAD0_GETFIELD = 264;
-        private const int OP_IINC_GOTO = 265;
-        private const int OP_LOAD_ICONST_ISUB = 266;
-        private const int OP_LOAD_ICONST_IMUL = 267;
-        private const int OP_LOAD_LOAD_ISUB = 268;
-        private const int OP_LOAD_LOAD_IMUL = 269;
-        private const int OP_LOAD_IFZ_BASE = 270;       // 270..275: eq, ne, lt, ge, gt, le
-        private const int OP_LOAD_ICONST_IF_BASE = 280; // 280..285: eq, ne, lt, ge, gt, le
-        private const int OP_LOAD_ICONST_ISHL = 286;
-        private const int OP_LOAD_ICONST_ISHR = 287;
-        private const int OP_LOAD_ICONST_IUSHR = 288;
-        private const int OP_LOAD_ICONST_IAND = 289;
-        private const int OP_LOAD_LOAD_IALOAD = 290;
-        private const int OP_LOAD_LOAD_BALOAD = 291;
-        private const int OP_LOAD_LOAD_SALOAD = 292;
-        private const int OP_LOAD_LOAD_AALOAD = 293;
-        private const int OP_LOAD_LOAD_IF_BASE = 294;   // 294..299: eq, ne, lt, ge, gt, le
+        internal const int OP_ICONST = 256;
+        internal const int OP_LOAD = 257;
+        internal const int OP_STORE = 258;
+        internal const int OP_LDC = 259;
+        internal const int OP_ICONST_STORE = 260;
+        internal const int OP_LOAD_STORE = 261;
+        internal const int OP_LOAD_ICONST_IADD = 262;
+        internal const int OP_LOAD_LOAD_IADD = 263;
+        internal const int OP_ALOAD0_GETFIELD = 264;
+        internal const int OP_IINC_GOTO = 265;
+        internal const int OP_LOAD_ICONST_ISUB = 266;
+        internal const int OP_LOAD_ICONST_IMUL = 267;
+        internal const int OP_LOAD_LOAD_ISUB = 268;
+        internal const int OP_LOAD_LOAD_IMUL = 269;
+        internal const int OP_LOAD_IFZ_BASE = 270;       // 270..275: eq, ne, lt, ge, gt, le
+        internal const int OP_LOAD_ICONST_IF_BASE = 280; // 280..285: eq, ne, lt, ge, gt, le
+        internal const int OP_LOAD_ICONST_ISHL = 286;
+        internal const int OP_LOAD_ICONST_ISHR = 287;
+        internal const int OP_LOAD_ICONST_IUSHR = 288;
+        internal const int OP_LOAD_ICONST_IAND = 289;
+        internal const int OP_LOAD_LOAD_IALOAD = 290;
+        internal const int OP_LOAD_LOAD_BALOAD = 291;
+        internal const int OP_LOAD_LOAD_SALOAD = 292;
+        internal const int OP_LOAD_LOAD_AALOAD = 293;
+        internal const int OP_LOAD_LOAD_IF_BASE = 294;   // 294..299: eq, ne, lt, ge, gt, le
 
-        private struct DecodedInsn
+        internal struct DecodedInsn
         {
             public int Op;
             public int BytePc;
@@ -45,13 +45,13 @@ namespace MicroEmu.Interp
             public object Obj;
         }
 
-        private sealed class DecodedMethod
+        internal sealed class DecodedMethod
         {
             public DecodedInsn[] Insns;
             public int[] PcToInsn;
         }
 
-        private sealed class SwitchData
+        internal sealed class SwitchData
         {
             public int Low;
             public int High;
@@ -60,7 +60,7 @@ namespace MicroEmu.Interp
             public int[] Targets;
         }
 
-        private sealed class FieldRef
+        internal sealed class FieldRef
         {
             public string Owner, Name, Desc;
             public string DeclOwner;
@@ -75,7 +75,7 @@ namespace MicroEmu.Interp
             public volatile bool StaticResolved;
         }
 
-        private sealed class MemberRef
+        internal sealed class MemberRef
         {
             public string Owner, Name, Desc;
             public string[] Params;
@@ -94,7 +94,7 @@ namespace MicroEmu.Interp
             public int GfxOp; // 0 = unresolved, -1 = not a fast Graphics op, >0 = HostOp
         }
 
-        private sealed class ClassRef
+        internal sealed class ClassRef
         {
             public string Name;
             private JClass _jclass;
@@ -177,6 +177,34 @@ namespace MicroEmu.Interp
 
         public static object Run(Vm vm, JMethod m, Slot[] slots)
         {
+            var jit = Volatile.Read(ref m.JitCompiled);
+            if (jit != null)
+            {
+                try
+                {
+                    return jit(vm, slots);
+                }
+                finally
+                {
+                    ReturnLocals(slots);
+                }
+            }
+            if (Jit.Enabled && Volatile.Read(ref m.JitState) == 0 && Interlocked.Increment(ref m.JitCallCount) >= Jit.Threshold)
+            {
+                jit = Jit.TryCompile(m);
+                if (jit != null)
+                {
+                    try
+                    {
+                        return jit(vm, slots);
+                    }
+                    finally
+                    {
+                        ReturnLocals(slots);
+                    }
+                }
+            }
+
             var dm = (DecodedMethod)Volatile.Read(ref m.DecodedCode) ?? GetOrDecode(m);
             var insns = dm.Insns;
             int stackSize = m.MaxStack + 4;
@@ -1025,7 +1053,7 @@ namespace MicroEmu.Interp
 
         // ---------- bytecode decoder & superinstruction fusion ----------
 
-        private static DecodedMethod GetOrDecode(JMethod m)
+        internal static DecodedMethod GetOrDecode(JMethod m)
         {
             byte[] c = m.Code;
             object[] cp = m.Owner.Cp;
@@ -1637,16 +1665,16 @@ namespace MicroEmu.Interp
             }
         }
 
-        private static int JavaF2I(float x) { return JavaD2I(x); }
-        private static long JavaF2L(float x) { return JavaD2L(x); }
-        private static int JavaD2I(double x)
+        internal static int JavaF2I(float x) { return JavaD2I(x); }
+        internal static long JavaF2L(float x) { return JavaD2L(x); }
+        internal static int JavaD2I(double x)
         {
             if (double.IsNaN(x)) return 0;
             if (x >= int.MaxValue) return int.MaxValue;
             if (x <= int.MinValue) return int.MinValue;
             return (int)x;
         }
-        private static long JavaD2L(double x)
+        internal static long JavaD2L(double x)
         {
             if (double.IsNaN(x)) return 0L;
             if (x >= long.MaxValue) return long.MaxValue;
@@ -1941,6 +1969,255 @@ namespace MicroEmu.Interp
             }
 
             throw new NotSupportedException("invokedynamic bootstrap not supported: " + bsmOwner + "." + bsmName);
+        }
+
+        // ---------- JIT runtime helpers (shared caches with interpreter) ----------
+
+        internal static void ThrowIfStopped(Vm vm)
+        {
+            if (vm.Stopped) throw new VmStoppedException();
+        }
+
+        internal static Exception WrapJitException(Exception t, JMethod m)
+        {
+            object ex = ExceptionValue(t);
+            if (ex == null) return t;
+            var jt = t as JavaThrow ?? new JavaThrow(ex);
+            jt.AddFrame(m.Owner.Name + "." + m.Name + m.Desc + " (jit)");
+            return jt;
+        }
+
+        internal static object GetStaticFromJit(Vm vm, FieldRef fr)
+        {
+            if (!fr.StaticResolved)
+            {
+                JClass sdecl;
+                string skey;
+                bool sisTyped, sfullyInit;
+                int sslotIdx;
+                if (vm.ResolveStaticField(fr.Owner, fr.Name, fr.Desc, out sdecl, out skey, out sisTyped, out sslotIdx, out sfullyInit) && sfullyInit)
+                {
+                    fr.StaticDecl = sdecl;
+                    fr.StaticKey = skey;
+                    fr.StaticIsTyped = sisTyped;
+                    fr.StaticSlotIndex = sslotIdx;
+                    fr.StaticResolved = true;
+                }
+            }
+            if (fr.StaticResolved)
+            {
+                int sidx = fr.StaticSlotIndex;
+                if (sidx >= 0) return Volatile.Read(ref fr.StaticDecl.StaticSlots[sidx]);
+                object sv;
+                if (fr.StaticIsTyped) fr.StaticDecl.TypedStatics.TryGetValue(fr.StaticKey, out sv);
+                else fr.StaticDecl.Statics.TryGetValue(fr.StaticKey, out sv);
+                return sv;
+            }
+            return vm.GetStatic(fr.Owner, fr.Name, fr.Desc);
+        }
+
+        internal static void PutStaticFromJit(Vm vm, FieldRef fr, object sv)
+        {
+            if (!fr.StaticResolved)
+            {
+                JClass sdecl;
+                string skey;
+                bool sisTyped, sfullyInit;
+                int sslotIdx;
+                if (vm.ResolveStaticField(fr.Owner, fr.Name, fr.Desc, out sdecl, out skey, out sisTyped, out sslotIdx, out sfullyInit) && sfullyInit)
+                {
+                    fr.StaticDecl = sdecl;
+                    fr.StaticKey = skey;
+                    fr.StaticIsTyped = sisTyped;
+                    fr.StaticSlotIndex = sslotIdx;
+                    fr.StaticResolved = true;
+                }
+            }
+            if (fr.StaticResolved)
+            {
+                int sidx = fr.StaticSlotIndex;
+                if (sidx >= 0) Volatile.Write(ref fr.StaticDecl.StaticSlots[sidx], sv);
+                else
+                {
+                    if (fr.StaticIsTyped) fr.StaticDecl.TypedStatics[fr.StaticKey] = sv;
+                    fr.StaticDecl.Statics[fr.Name] = sv;
+                }
+                return;
+            }
+            vm.PutStatic(fr.Owner, fr.Name, fr.Desc, sv);
+        }
+
+        internal static object GetFieldFromJit(Vm vm, FieldRef fr, object recvObj)
+        {
+            if (!fr.DeclResolved)
+            {
+                fr.DeclOwner = vm.ResolveFieldOwner(fr.Owner, fr.Name, fr.Desc);
+                fr.ScopedKey = fr.DeclOwner != null ? Vm.ScopedFieldKey(fr.DeclOwner, fr.Name, fr.Desc) : null;
+                fr.FallbackKey = Vm.FieldKey(fr.Name, fr.Desc);
+                fr.SlotIndex = vm.ResolveFieldSlot(fr.DeclOwner, fr.ScopedKey);
+                fr.DeclResolved = true;
+            }
+            int sidx = fr.SlotIndex;
+            if (sidx >= 0)
+            {
+                var jo = recvObj as JObject;
+                if (jo != null && jo.FieldSlots != null && (uint)sidx < (uint)jo.FieldSlots.Length)
+                    return Volatile.Read(ref jo.FieldSlots[sidx]);
+            }
+            return Vm.GetFieldFast(recvObj, fr.ScopedKey, fr.FallbackKey);
+        }
+
+        internal static void PutFieldFromJit(Vm vm, FieldRef fr, object o, object v)
+        {
+            if (!fr.DeclResolved)
+            {
+                fr.DeclOwner = vm.ResolveFieldOwner(fr.Owner, fr.Name, fr.Desc);
+                fr.ScopedKey = fr.DeclOwner != null ? Vm.ScopedFieldKey(fr.DeclOwner, fr.Name, fr.Desc) : null;
+                fr.FallbackKey = Vm.FieldKey(fr.Name, fr.Desc);
+                fr.SlotIndex = vm.ResolveFieldSlot(fr.DeclOwner, fr.ScopedKey);
+                fr.DeclResolved = true;
+            }
+            int sidx = fr.SlotIndex;
+            if (sidx >= 0)
+            {
+                var jo = o as JObject;
+                if (jo != null && jo.FieldSlots != null && (uint)sidx < (uint)jo.FieldSlots.Length)
+                {
+                    Volatile.Write(ref jo.FieldSlots[sidx], v);
+                    return;
+                }
+            }
+            Vm.PutFieldFast(o, fr.ScopedKey, fr.FallbackKey, v);
+        }
+
+        internal static object InvokeStaticFromJit(Vm vm, MemberRef mr, object[] args)
+        {
+            if (!mr.StaticChecked)
+            {
+                if (!(mr.Owner == "java/lang/Enum" && mr.Name == "valueOf"))
+                {
+                    var cls = vm.Classes.Get(mr.Owner);
+                    if (cls != null)
+                    {
+                        vm.EnsureInit(cls);
+                        mr.CachedStatic = vm.FindMethod(cls, mr.Name, mr.Desc);
+                    }
+                }
+                mr.StaticChecked = true;
+            }
+            if (mr.CachedStatic != null)
+                return vm.InvokeMethodFast(mr.CachedStatic, null, args);
+            return vm.InvokeStaticInternal(mr.Owner, mr.Name, mr.Desc, args);
+        }
+
+        internal static object InvokeVirtualFromJit(Vm vm, int op, MemberRef mr, object recv, object[] args)
+        {
+            if (op == 183)
+            {
+                if (!mr.SpecialChecked && recv is JObject)
+                {
+                    var cls = vm.Classes.Get(mr.Owner);
+                    if (cls != null) mr.CachedSpecial = vm.FindMethod(cls, mr.Name, mr.Desc);
+                    mr.SpecialChecked = true;
+                }
+                if (mr.CachedSpecial != null && recv is JObject)
+                    return vm.InvokeMethodFast(mr.CachedSpecial, recv, args);
+                return vm.InvokeVirtualInternal(op, recv, mr.Owner, mr.Name, mr.Desc, args);
+            }
+            var jo = recv as JObject;
+            JMethod cached = null;
+            if (jo != null)
+            {
+                int pcount = Volatile.Read(ref mr.PolyCount);
+                for (int k = 0; k < pcount; k++)
+                {
+                    if (ReferenceEquals(Volatile.Read(ref mr.PolyCls[k]), jo.Cls))
+                    {
+                        cached = Volatile.Read(ref mr.PolyMethod[k]);
+                        break;
+                    }
+                }
+            }
+            if (cached != null) return vm.InvokeMethodFast(cached, jo, args);
+            object res = vm.InvokeVirtualInternal(op, recv, mr.Owner, mr.Name, mr.Desc, args);
+            if (jo != null && mr.Name != "getClass" && !Monitors.IsMonitorCall(mr.Name, mr.Desc))
+            {
+                var resolved = vm.FindMethod(jo.Cls, mr.Name, mr.Desc);
+                if (resolved != null)
+                {
+                    lock (mr)
+                    {
+                        bool exists = false;
+                        for (int k = 0; k < mr.PolyCount; k++)
+                        {
+                            if (ReferenceEquals(mr.PolyCls[k], jo.Cls)) { exists = true; break; }
+                        }
+                        if (!exists)
+                        {
+                            int slot;
+                            if (mr.PolyCount < 4)
+                            {
+                                slot = mr.PolyCount;
+                                Volatile.Write(ref mr.PolyMethod[slot], resolved);
+                                Volatile.Write(ref mr.PolyCls[slot], jo.Cls);
+                                Volatile.Write(ref mr.PolyCount, slot + 1);
+                            }
+                            else
+                            {
+                                slot = mr.PolyNext;
+                                mr.PolyNext = (slot + 1) & 3;
+                                Volatile.Write(ref mr.PolyCls[slot], null);
+                                Volatile.Write(ref mr.PolyMethod[slot], resolved);
+                                Volatile.Write(ref mr.PolyCls[slot], jo.Cls);
+                            }
+                        }
+                    }
+                }
+            }
+            return res;
+        }
+
+        internal static object CheckCastFromJit(Vm vm, object o, string cn)
+        {
+            if (o != null && !vm.IsInstance(o, cn))
+            {
+                Libraries.LogLine("[Cast] checkcast " + cn + " failed: actual=" + HostBridge.RuntimeClassName(o));
+                throw new InvalidCastException(cn);
+            }
+            return o;
+        }
+
+        internal static int InstanceOfFromJit(Vm vm, object o, string cn)
+        {
+            return (o != null && vm.IsInstance(o, cn)) ? 1 : 0;
+        }
+
+        internal static object NewPrimArrayFromJit(int atype, int n)
+        {
+            return NewPrimArray(atype, n);
+        }
+
+        internal static object NewObjectArrayFromJit(int n)
+        {
+            if (n < 0) throw new JavaThrow(new JThrowable("java/lang/NegativeArraySizeException", n.ToString()));
+            return new object[n];
+        }
+
+        internal static int CompareLongFromJit(long x, long y)
+        {
+            return x < y ? -1 : (x == y ? 0 : 1);
+        }
+
+        internal static int CompareFloatFromJit(float x, float y, int nanResult)
+        {
+            if (float.IsNaN(x) || float.IsNaN(y)) return nanResult;
+            return x < y ? -1 : (x == y ? 0 : 1);
+        }
+
+        internal static int CompareDoubleFromJit(double x, double y, int nanResult)
+        {
+            if (double.IsNaN(x) || double.IsNaN(y)) return nanResult;
+            return x < y ? -1 : (x == y ? 0 : 1);
         }
     }
 
