@@ -60,6 +60,7 @@ namespace MicroEmu.Interp
                     ok = true;
                 }
                 catch (DllNotFoundException) { ok = false; }
+                catch (EntryPointNotFoundException) { ok = false; }
                 catch (BadImageFormatException) { ok = false; }
                 catch (Exception) { ok = false; }
                 Volatile.Write(ref _loadState, ok ? 1 : 0);
