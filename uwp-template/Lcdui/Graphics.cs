@@ -2,8 +2,6 @@
 // Draws into a 32-bit ARGB buffer (0xAARRGGBB). Image drawing uses the Image/PNG backend;
 // arcs, round rects, drawRegion and the SOLID/DOTTED stroke styles are in.
 using System;
-using System.Collections.Generic;
-using System.Runtime.CompilerServices;
 
 namespace MicroEmu.Lcdui
 {
@@ -289,99 +287,6 @@ namespace MicroEmu.Lcdui
             }
         }
 
-        private sealed class RgbCacheEntry
-        {
-            public int[] Pixels;
-            public int Width;
-            public int Height;
-        }
-
-        private const int RgbCacheMax = 32;
-        private static readonly Dictionary<long, RgbCacheEntry> _rgbCache = new Dictionary<long, RgbCacheEntry>(RgbCacheMax);
-        private static readonly LinkedList<long> _rgbCacheOrder = new LinkedList<long>();
-        private static readonly object _rgbCacheLock = new object();
-
-        private static long ComputeRgbCacheKey(int[] rgbData, int offset, int scanlength, int width, int height, bool processAlpha)
-        {
-            unchecked
-            {
-                long h = 14695981039346656037L;
-                h = (h ^ (uint)RuntimeHelpers.GetHashCode(rgbData)) * 1099511628211L;
-                h = (h ^ (uint)offset) * 1099511628211L;
-                h = (h ^ (uint)scanlength) * 1099511628211L;
-                h = (h ^ (uint)width) * 1099511628211L;
-                h = (h ^ (uint)height) * 1099511628211L;
-                h = (h ^ (processAlpha ? 1u : 0u)) * 1099511628211L;
-                int step = Math.Max(1, (width * height) / 64);
-                for (int r = 0; r < height; r += Math.Max(1, step / Math.Max(1, width)))
-                {
-                    int rowOff = offset + r * scanlength;
-                    for (int c = 0; c < width; c += step)
-                    {
-                        int idx = rowOff + c;
-                        if ((uint)idx < (uint)rgbData.Length)
-                            h = (h ^ (uint)rgbData[idx]) * 1099511628211L;
-                    }
-                }
-                return h;
-            }
-        }
-
-        private static int[] GetOrBuildCachedRgb(int[] rgbData, int offset, int scanlength, int width, int height, bool processAlpha)
-        {
-            long key = ComputeRgbCacheKey(rgbData, offset, scanlength, width, height, processAlpha);
-            lock (_rgbCacheLock)
-            {
-                RgbCacheEntry entry;
-                if (_rgbCache.TryGetValue(key, out entry) && entry.Width == width && entry.Height == height)
-                {
-                    _rgbCacheOrder.Remove(key);
-                    _rgbCacheOrder.AddFirst(key);
-                    return entry.Pixels;
-                }
-            }
-
-            int[] baked = new int[width * height];
-            if (processAlpha)
-            {
-                for (int r = 0; r < height; r++)
-                {
-                    int srcBase = offset + r * scanlength;
-                    int dstBase = r * width;
-                    for (int c = 0; c < width; c++)
-                    {
-                        int src = rgbData[srcBase + c];
-                        baked[dstBase + c] = ((src >> 24) & 0xFF) == 0 ? 0 : src;
-                    }
-                }
-            }
-            else
-            {
-                const int Opaque = unchecked((int)0xFF000000);
-                for (int r = 0; r < height; r++)
-                {
-                    int srcBase = offset + r * scanlength;
-                    int dstBase = r * width;
-                    for (int c = 0; c < width; c++)
-                        baked[dstBase + c] = Opaque | (rgbData[srcBase + c] & 0x00FFFFFF);
-                }
-            }
-
-            lock (_rgbCacheLock)
-            {
-                if (_rgbCache.Count >= RgbCacheMax && _rgbCacheOrder.Last != null)
-                {
-                    long evict = _rgbCacheOrder.Last.Value;
-                    _rgbCacheOrder.RemoveLast();
-                    _rgbCache.Remove(evict);
-                }
-                _rgbCache[key] = new RgbCacheEntry { Pixels = baked, Width = width, Height = height };
-                _rgbCacheOrder.Remove(key);
-                _rgbCacheOrder.AddFirst(key);
-            }
-            return baked;
-        }
-
         // Copies ARGB pixels into the target (MIDP drawRGB). processAlpha=false ignores alpha.
         public void DrawRGB(int[] rgbData, int offset, int scanlength, int x, int y, int width, int height, bool processAlpha)
         {
@@ -397,27 +302,30 @@ namespace MicroEmu.Lcdui
             int rowEnd = yEnd - dstY0;
             int colStart = xStart - dstX0;
             int colEnd = xEnd - dstX0;
-
-            int[] cached = GetOrBuildCachedRgb(rgbData, offset, scanlength, width, height, processAlpha);
-            int span = colEnd - colStart;
+            // Hoist the alpha-mode test out of the per-pixel loop: drawRGB is the hot
+            // path for sprite blitting and a branch on every pixel is costly on ARM.
             if (processAlpha)
             {
                 for (int row = rowStart; row < rowEnd; row++)
                 {
-                    int srcBase = row * width + colStart;
-                    int dstRow = (dstY0 + row) * _bufferWidth + xStart;
-                    for (int i = 0; i < span; i++)
+                    int srcBase = offset + row * scanlength;
+                    int dstRow = (dstY0 + row) * _bufferWidth + dstX0;
+                    for (int col = colStart; col < colEnd; col++)
                     {
-                        int src = cached[srcBase + i];
-                        if (((src >> 24) & 0xFF) != 0) _buffer[dstRow + i] = src;
+                        int src = rgbData[srcBase + col];
+                        if (((src >> 24) & 0xFF) != 0) _buffer[dstRow + col] = src;
                     }
                 }
             }
             else
             {
+                const int Opaque = unchecked((int)0xFF000000);
                 for (int row = rowStart; row < rowEnd; row++)
                 {
-                    Array.Copy(cached, row * width + colStart, _buffer, (dstY0 + row) * _bufferWidth + xStart, span);
+                    int srcBase = offset + row * scanlength;
+                    int dstRow = (dstY0 + row) * _bufferWidth + dstX0;
+                    for (int col = colStart; col < colEnd; col++)
+                        _buffer[dstRow + col] = Opaque | (rgbData[srcBase + col] & 0x00FFFFFF);
                 }
             }
         }
