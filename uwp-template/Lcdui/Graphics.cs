@@ -145,6 +145,36 @@ namespace MicroEmu.Lcdui
             _buffer[idx] = unchecked((int)0xFF000000) | (r << 16) | (g << 8) | b;
         }
 
+        private void BlendSpan(int rowStart, int x0, int x1, int argb)
+        {
+            if (x0 >= x1) return;
+            int a = (int)((uint)argb >> 24);
+            if (a == 0) return;
+            if (a == 255)
+            {
+                int first = rowStart + x0;
+                int span = x1 - x0;
+                for (int i = 0; i < span; i++) _buffer[first + i] = argb;
+                return;
+            }
+            int srcR = (argb >> 16) & 0xFF;
+            int srcG = (argb >> 8) & 0xFF;
+            int srcB = argb & 0xFF;
+            int inv = 255 - a;
+            int srcRBase = srcR * a;
+            int srcGBase = srcG * a;
+            int srcBBase = srcB * a;
+            int idx = rowStart + x0;
+            for (int px = x0; px < x1; px++, idx++)
+            {
+                int dst = _buffer[idx];
+                int r = (srcRBase + ((dst >> 16) & 0xFF) * inv) / 255;
+                int g = (srcGBase + ((dst >> 8) & 0xFF) * inv) / 255;
+                int b = (srcBBase + (dst & 0xFF) * inv) / 255;
+                _buffer[idx] = unchecked((int)0xFF000000) | (r << 16) | (g << 8) | b;
+            }
+        }
+
         public void PlotArgb(int x, int y, int argb)
         {
             int px = x + _translateX;
@@ -193,8 +223,7 @@ namespace MicroEmu.Lcdui
             {
                 for (int py = y0; py < y1; py++)
                 {
-                    int row = py * _bufferWidth;
-                    for (int px = x0; px < x1; px++) BlendIdx(row + px, _color);
+                    BlendSpan(py * _bufferWidth, x0, x1, _color);
                 }
             }
         }
@@ -717,8 +746,8 @@ namespace MicroEmu.Lcdui
                 for (int i = 0; i + 1 < count; i += 2)
                 {
                     int x0 = Math.Max(_clipX, nodes[i]);
-                    int x1 = Math.Min(_clipX + _clipW - 1, nodes[i + 1]);
-                    for (int px = x0; px <= x1; px++) BlendIdx(row + px, argbColor);
+                    int x1 = Math.Min(_clipX + _clipW, nodes[i + 1] + 1);
+                    BlendSpan(row, x0, x1, argbColor);
                 }
             }
         }
