@@ -102,6 +102,8 @@
             </Grid>
             <ScrollViewer Grid.Row="1">
                 <StackPanel>
+                    <TextBlock Text="Diagnostics" FontSize="16" FontWeight="SemiBold" Foreground="#CCCCCC" Margin="0,0,0,8"/>
+                    <ToggleSwitch x:Name="TglJitOverlay" Header="JIT status overlay" OnContent="On" OffContent="Off" IsOn="False" Foreground="#FFFFFF" Margin="0,0,0,14" Toggled="TglJitOverlay_Toggled"/>
                     <TextBlock Text="File storage" FontSize="16" FontWeight="SemiBold" Foreground="#CCCCCC" Margin="0,0,0,8"/>
                     <TextBlock Text="C: is the app's internal storage and is always available. E: and F: are folders you choose (for example Downloads). Until you choose one, they use the app's own storage." TextWrapping="Wrap" Foreground="#888888" FontSize="12" Margin="0,0,0,12"/>
                     <TextBlock Text="E:" FontWeight="SemiBold" Foreground="#FFFFFF"/>
@@ -109,7 +111,7 @@
                     <Button x:Name="BtnSetRootE" Content="Set E: folder" HorizontalAlignment="Stretch" Margin="0,0,0,14" Click="BtnSetRootE_Click"/>
                     <TextBlock Text="F:" FontWeight="SemiBold" Foreground="#FFFFFF"/>
                     <TextBlock x:Name="TxtRootF" Foreground="#AAAAAA" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,6"/>
-                    <Button x:Name="BtnSetRootF" Content="Set F: folder" HorizontalAlignment="Stretch" Click="BtnSetRootF_Click"/>
+                    <Button x:Name="BtnSetRootF" Content="Set F: folder" HorizontalAlignment="Stretch" Margin="0,0,0,14" Click="BtnSetRootF_Click"/>
                 </StackPanel>
             </ScrollViewer>
         </Grid>
@@ -180,8 +182,8 @@
             </ScrollViewer>
         </Grid>
         <Grid x:Name="AudioHostGrid" Width="0" Height="0" IsHitTestVisible="False"/>
-        <!-- Always-on JIT status overlay (diagnostic). Does not take input. -->
-        <Border VerticalAlignment="Top" HorizontalAlignment="Left" Background="#B0000000" Padding="6,3" Margin="4,4,0,0" IsHitTestVisible="False">
+        <!-- JIT status overlay (diagnostic). Does not take input. -->
+        <Border x:Name="JitStatusOverlay" VerticalAlignment="Top" HorizontalAlignment="Left" Background="#B0000000" Padding="6,3" Margin="4,4,0,0" IsHitTestVisible="False">
             <TextBlock x:Name="TxtJitStatus" Text="JIT: starting..." Foreground="#FFFF66" FontFamily="Consolas" FontSize="11" TextWrapping="NoWrap"/>
         </Border>
     </Grid>

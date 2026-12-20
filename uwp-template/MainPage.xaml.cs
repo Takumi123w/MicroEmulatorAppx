@@ -107,9 +107,45 @@ namespace LumiaApp
         private readonly List<InputEvent> _inputQueue = new List<InputEvent>();
         private bool _inputWorkerRunning;
 
+        private const string JitOverlaySettingKey = "MicroEmu_JitOverlayEnabled";
+        private bool _jitOverlayEnabled = false;
+        private bool _syncingJitOverlayToggle;
+
+        private void LoadJitOverlaySetting()
+        {
+            try
+            {
+                object val = ApplicationData.Current.LocalSettings.Values[JitOverlaySettingKey];
+                if (val is bool b) _jitOverlayEnabled = b;
+            }
+            catch { }
+            ApplyJitOverlayVisibility();
+        }
+
+        private void ApplyJitOverlayVisibility()
+        {
+            if (JitStatusOverlay != null)
+                JitStatusOverlay.Visibility = _jitOverlayEnabled ? Visibility.Visible : Visibility.Collapsed;
+            if (TglJitOverlay != null)
+            {
+                _syncingJitOverlayToggle = true;
+                TglJitOverlay.IsOn = _jitOverlayEnabled;
+                _syncingJitOverlayToggle = false;
+            }
+        }
+
+        private void TglJitOverlay_Toggled(object sender, RoutedEventArgs e)
+        {
+            if (_syncingJitOverlayToggle || TglJitOverlay == null) return;
+            _jitOverlayEnabled = TglJitOverlay.IsOn;
+            try { ApplicationData.Current.LocalSettings.Values[JitOverlaySettingKey] = _jitOverlayEnabled; }
+            catch { }
+            ApplyJitOverlayVisibility();
+        }
+
         private void UpdateJitStatusOverlay()
         {
-            if (TxtJitStatus == null) return;
+            if (!_jitOverlayEnabled || TxtJitStatus == null) return;
             try
             {
                 bool isNative = NativeThumb2Bridge.IsAvailable;
@@ -183,6 +219,7 @@ namespace LumiaApp
             this.KeyUp += Page_KeyUp;
 
             // Always-on JIT status overlay: refreshed once a second.
+            LoadJitOverlaySetting();
             var jitTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
             jitTimer.Tick += (s, e) => UpdateJitStatusOverlay();
             jitTimer.Start();
@@ -565,6 +602,7 @@ namespace LumiaApp
         private void BtnEmulatorSettings_Click(object sender, RoutedEventArgs e)
         {
             RefreshRootLabels();
+            ApplyJitOverlayVisibility();
             if (EmulatorSettingsOverlay != null) EmulatorSettingsOverlay.Visibility = Visibility.Visible;
         }
 
