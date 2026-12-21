@@ -12,6 +12,10 @@ std::uint64_t microemu_cxx_step(void* handle, const std::uint8_t* code, std::siz
 std::uint64_t microemu_cxx_jit_compile(void* handle, std::uint32_t method_id, const std::uint8_t* code, std::size_t len);
 void microemu_cxx_key_event(void* handle, int key_code, int pressed);
 void microemu_cxx_mix_tone(void* handle, double freq_hz, double duration_sec, float gain);
+int microemu_cxx_parse_jad(void* handle, const char* jad_text);
+void microemu_cxx_midlet_start(void* handle);
+void microemu_cxx_set_frameskip(void* handle, int frameskip);
+int microemu_cxx_connector_status(void* handle, const char* url);
 int microemu_cxx_abi_version(void* handle);
 }
 
@@ -37,6 +41,18 @@ int main() {
     engine.media_mix_tone(440.0, 0.05, 0.5f);
     assert(!engine.media_pcm().empty());
 
+    assert(engine.parse_jad("MIDlet-Name: TestGame\nMIDlet-Version: 1.2.0\nMIDlet-1: Game, , com.test.Game\n"));
+    assert(engine.manifest().name == "TestGame");
+    assert(engine.manifest().main_class == "com.test.Game");
+    engine.midlet_start();
+    assert(engine.midlet_state() == "active");
+    engine.midlet_pause();
+    assert(engine.midlet_state() == "paused");
+    engine.midlet_destroy();
+    assert(engine.midlet_state() == "destroyed");
+    assert(engine.connector_open_stub("https://example.com").status_code == 200);
+    assert(engine.connector_open_stub("bad://scheme").status_code == 400);
+
     const std::vector<std::uint8_t> payload = {0x00, 0x00, 0xB1};
     const auto steps = engine.step_bytecode(payload, 10);
     assert(steps == 3);
@@ -51,6 +67,10 @@ int main() {
     void* h = microemu_cxx_create(240, 320);
     assert(h != nullptr);
     assert(microemu_cxx_abi_version(h) == 2);
+    assert(microemu_cxx_parse_jad(h, "MIDlet-Name: BridgeApp\n") == 1);
+    microemu_cxx_midlet_start(h);
+    microemu_cxx_set_frameskip(h, 2);
+    assert(microemu_cxx_connector_status(h, "file:///app.jar") == 200);
     microemu_cxx_clear(h, 0xFF00FF00u);
     microemu_cxx_fill_rect(h, 0, 0, 16, 16, 0xFFAA00FFu);
     microemu_cxx_key_event(h, 5, 1);

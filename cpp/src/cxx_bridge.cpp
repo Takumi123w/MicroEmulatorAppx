@@ -59,6 +59,37 @@ void microemu_cxx_mix_tone(void* handle, double freq_hz, double duration_sec, fl
     static_cast<microemu::cxx::EmulatorEngine*>(handle)->media_mix_tone(freq_hz, duration_sec, gain);
 }
 
+int microemu_cxx_parse_jad(void* handle, const char* jad_text) {
+    if (!handle || !jad_text) {
+        return 0;
+    }
+    return static_cast<microemu::cxx::EmulatorEngine*>(handle)->parse_jad(jad_text) ? 1 : 0;
+}
+
+void microemu_cxx_midlet_start(void* handle) {
+    if (!handle) {
+        return;
+    }
+    static_cast<microemu::cxx::EmulatorEngine*>(handle)->midlet_start();
+}
+
+void microemu_cxx_set_frameskip(void* handle, int frameskip) {
+    if (!handle) {
+        return;
+    }
+    auto* eng = static_cast<microemu::cxx::EmulatorEngine*>(handle);
+    auto cfg = eng->uwp_config();
+    cfg.frameskip = frameskip;
+    eng->set_uwp_config(cfg);
+}
+
+int microemu_cxx_connector_status(void* handle, const char* url) {
+    if (!handle || !url) {
+        return 0;
+    }
+    return static_cast<microemu::cxx::EmulatorEngine*>(handle)->connector_open_stub(url).status_code;
+}
+
 int microemu_cxx_abi_version(void* handle) {
     if (!handle) {
         return 0;

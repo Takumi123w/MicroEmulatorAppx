@@ -32,6 +32,29 @@ struct AudioSampleSpec {
     int bits_per_sample;
 };
 
+struct MidletManifest {
+    std::string name;
+    std::string vendor;
+    std::string version;
+    std::string main_class;
+    int midlet_width{240};
+    int midlet_height{320};
+};
+
+struct UwpAppConfig {
+    std::string package_family_name{"MicroEmulator.Cxx_1.0.0.0_arm__local"};
+    int frameskip{0};
+    bool jit_enabled{false};
+    bool telemetry_overlay{true};
+    int cpu_throttle_mhz{0};
+};
+
+struct HttpResponse {
+    int status_code{0};
+    std::string content_type;
+    std::vector<std::uint8_t> body;
+};
+
 class EmulatorEngine {
 public:
     EmulatorEngine(int width, int height);
@@ -64,6 +87,19 @@ public:
     void key_release(int key_code);
     bool is_key_down(int key_code) const noexcept;
 
+    // MIDlet lifecycle, JAD/manifest parsing, UWP shell config & IO connector
+    bool parse_jad(const std::string& jad_text);
+    const MidletManifest& manifest() const noexcept { return manifest_; }
+    void midlet_start();
+    void midlet_pause();
+    void midlet_destroy();
+    const std::string& midlet_state() const noexcept { return midlet_state_; }
+
+    void set_uwp_config(const UwpAppConfig& cfg);
+    const UwpAppConfig& uwp_config() const noexcept { return uwp_cfg_; }
+
+    HttpResponse connector_open_stub(const std::string& url) const;
+
     BridgeStatus status() const noexcept;
     const Framebuffer& framebuffer() const noexcept { return fb_; }
 
@@ -73,6 +109,9 @@ private:
     std::vector<std::string> entries_;
     std::vector<std::int16_t> pcm_;
     AudioSampleSpec audio_spec_{44100, 1, 16};
+    MidletManifest manifest_{"MIDlet", "MicroEmulator", "1.0.0", "Main", 240, 320};
+    UwpAppConfig uwp_cfg_{};
+    std::string midlet_state_{"paused"};
     std::uint64_t steps_{0};
     std::uint64_t jit_blocks_{0};
     std::uint32_t active_keys_{0};
