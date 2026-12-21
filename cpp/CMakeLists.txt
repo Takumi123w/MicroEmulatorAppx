@@ -33,5 +33,12 @@ add_executable(microemu_tests
 
 target_link_libraries(microemu_tests PRIVATE microemu_core)
 
+add_executable(microemu_lcdui_leaf_tests
+    tests/lcdui_leaf_test.cpp
+)
+
+target_include_directories(microemu_lcdui_leaf_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+
 enable_testing()
 add_test(NAME microemu_smoke COMMAND microemu_tests)
+add_test(NAME microemu_lcdui_leaf COMMAND microemu_lcdui_leaf_tests)
