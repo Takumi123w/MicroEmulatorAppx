@@ -1,17 +1,35 @@
-name: Build Lumia ARM UWP App
+name: Build C++ / CXX MicroEmulator
 
 on:
   push:
     branches: [ "main" ]
     paths:
-      - "uwp-template/**"
       - "cpp/**"
-      - "tests/**"
-      - ".github/workflows/build-uwp.yml"
+      - "uwp-template/JitBridge/**"
+      - "uwp-template/Package.appxmanifest"
+      - "microemulatornext.png"
+      - "TakuruKagami_TempKey.pfx"
+      - ".github/workflows/**"
   workflow_dispatch:
 
 jobs:
-  build:
+  test-cxx:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure C++/CXX core (Ninja)
+        run: cmake -S cpp -B cpp/build -G Ninja -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build C++/CXX core
+        run: cmake --build cpp/build -j
+
+      - name: Run C++/CXX tests
+        run: ctest --test-dir cpp/build --output-on-failure
+
+  build-arm-uwp-cxx:
     runs-on: windows-2022
 
     steps:
@@ -22,7 +40,7 @@ jobs:
         uses: microsoft/setup-msbuild@v2
 
       - name: Generate exact-size app icon & splash PNGs
-        shell: powershell
+        shell: pwsh
         run: |
           Add-Type -AssemblyName System.Drawing
           New-Item -ItemType Directory -Force -Path "uwp-template\Assets" | Out-Null
@@ -60,53 +78,30 @@ jobs:
           Write-Host "Manifest version set to $($xml.Package.Identity.Version)"
 
       - name: Build native C++ JitBridge (ARM)
-        continue-on-error: true
         shell: pwsh
         run: |
           msbuild uwp-template/JitBridge/JitBridge.vcxproj `
             /p:Configuration=Release `
             /p:Platform=ARM `
             /p:WindowsTargetPlatformVersion=10.0.19041.0
-          if (Test-Path "uwp-template/JitBridge/bin/ARM/Release/JitBridge.dll") {
-            Write-Host "JitBridge.dll built successfully."
-          } else {
-            Write-Warning "JitBridge.dll not produced; falling back to managed RegisterIR."
-          }
 
-      - name: Restore NuGet packages
-        run: msbuild uwp-template/LumiaApp.csproj /t:Restore /p:Configuration=Release /p:Platform=ARM
+      - name: Build C++/CXX core static library (ARM/MSVC)
+        shell: pwsh
+        run: |
+          cmake -S cpp -B cpp/build-arm -A ARM -DCMAKE_BUILD_TYPE=Release
+          cmake --build cpp/build-arm --config Release -j
 
-      - name: Build ARM .appx package
-        run: >
-          msbuild uwp-template/LumiaApp.csproj
-          /p:Configuration=Release
-          /p:Platform=ARM
-          /p:AppxBundle=Never
-          /p:UapAppxPackageBuildMode=SideloadOnly
-          /p:PackageCertificateKeyFile=TakuruKagami_TempKey.pfx
-          /p:PackageCertificatePassword=lumia123
+      - name: Stage ARM C++ / CXX binaries
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "out/arm" | Out-Null
+          Get-ChildItem -Path "uwp-template/JitBridge" -Recurse -Filter "JitBridge.dll" | Copy-Item -Destination "out/arm" -Force
+          Get-ChildItem -Path "cpp/build-arm" -Recurse -Filter "microemu_core.lib" | Copy-Item -Destination "out/arm" -Force
+          Copy-Item -Path "uwp-template/Package.appxmanifest" -Destination "out/arm" -Force
+          if (Test-Path "TakuruKagami_TempKey.cer") { Copy-Item -Path "TakuruKagami_TempKey.cer" -Destination "out/arm" -Force }
 
-      - name: Upload .appx artifact
+      - name: Upload ARM C++ / CXX artifact
         uses: actions/upload-artifact@v4
         with:
-          name: lumia-appx-arm
-          path: |
-            uwp-template/AppPackages/**/*.appx
-            uwp-template/AppPackages/**/*.cer
-            uwp-template/TakuruKagami_TempKey.cer
-
-  test:
-    runs-on: ubuntu-24.04
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Build and test C++/CXX core
-        run: |
-          cmake -S cpp -B cpp/build -G Ninja
-          cmake --build cpp/build -j
-          ctest --test-dir cpp/build --output-on-failure
-
-      - name: Run C# port tests
-        run: bash tests/run-tests.sh
+          name: microemu-cxx-arm
+          path: out/arm/**
