@@ -87,6 +87,7 @@ namespace MicroEmu.Interp
         private int _priority = 5;
         private bool _daemon;
         private volatile bool _interrupted;
+        private readonly object _sleepLock = new object();
         [ThreadStatic] private static JThread _current;
 
         public JThread(Vm vm) { _vm = vm; }
@@ -100,7 +101,11 @@ namespace MicroEmu.Interp
         public string Name { get { return _name; } set { _name = value ?? "Thread"; } }
         public int Priority { get { return _priority; } set { _priority = value; } }
         public bool Daemon { get { return _daemon; } set { _daemon = value; } }
-        public void Interrupt() { _interrupted = true; }
+        public void Interrupt()
+        {
+            _interrupted = true;
+            lock (_sleepLock) { Monitor.PulseAll(_sleepLock); }
+        }
         public bool IsInterrupted() { return _interrupted; }
         public static bool ClearInterrupted()
         {
@@ -132,9 +137,10 @@ namespace MicroEmu.Interp
             object target = _target ?? (object)_self;
             if (target == null) return;
             string owner = target is JObject ? ((JObject)target).Cls.Name : "java/lang/Runnable";
-            Vm.Log("[Thread] Start " + _name + " -> " + owner + ".run()");
-            // UWP has no System.Threading.Thread, so the MIDlet thread runs on the thread pool.
-            _task = System.Threading.Tasks.Task.Run(() =>
+            Vm.Log("[Thread] Start " + _name + " -> " + owner + ".run() (cores=" + Environment.ProcessorCount + ", multicore=" + Vm.MultiCore + ")");
+            // Use LongRunning so each Java thread gets its own dedicated OS thread across all
+            // phone CPU cores instead of starving the small CLR ThreadPool.
+            _task = System.Threading.Tasks.Task.Factory.StartNew(() =>
             {
                 _current = this;
                 try
@@ -154,15 +160,17 @@ namespace MicroEmu.Interp
                 {
                     Vm.Log("[Thread] Exit " + _name + " (" + owner + ")");
                 }
-            });
+            }, CancellationToken.None, System.Threading.Tasks.TaskCreationOptions.LongRunning, System.Threading.Tasks.TaskScheduler.Default);
         }
 
-        // Thread.sleep: the interpreter lock is free while this thread waits.
+        // Thread.sleep: releases the interpreter lock while waiting, uses Monitor.Wait to avoid
+        // per-slice Task.Delay timer allocations, and wakes immediately on interrupt.
         public static void Sleep(long ms)
         {
             JThread cur = _current;
             Vm ownerVm = cur != null ? cur._vm : Vm.Current;
             if (ownerVm != null && ownerVm.Stopped) throw new VmStoppedException();
+            object sleepLock = cur != null ? cur._sleepLock : new object();
             Vm.ReleaseGilWhileBlocked();
             try
             {
@@ -170,8 +178,12 @@ namespace MicroEmu.Interp
                 while (remaining > 0)
                 {
                     if (ownerVm != null && ownerVm.Stopped) throw new VmStoppedException();
+                    if (cur != null && cur._interrupted) break;
                     int slice = (int)Math.Min(remaining, 100L);
-                    System.Threading.Tasks.Task.Delay(slice).Wait();
+                    lock (sleepLock)
+                    {
+                        Monitor.Wait(sleepLock, slice);
+                    }
                     remaining -= slice;
                 }
                 if (ownerVm != null && ownerVm.Stopped) throw new VmStoppedException();

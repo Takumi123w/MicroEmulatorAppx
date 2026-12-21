@@ -131,6 +131,12 @@ namespace MicroEmu.Lcdui
             _translateY += y;
         }
 
+        // Exact integer division by 255 for 0 <= t <= 65535 (zero division instructions on ARM).
+        private static int Div255(int t)
+        {
+            return (t + 1 + (t >> 8)) >> 8;
+        }
+
         private void BlendIdx(int idx, int argb)
         {
             int a = (int)((uint)argb >> 24);
@@ -138,10 +144,10 @@ namespace MicroEmu.Lcdui
             if (a == 255) { _buffer[idx] = argb; return; }
             int dst = _buffer[idx];
             int inv = 255 - a;
-            // Exact /255 (not >>8): a 50% white-over-green blend must land on exactly 255.
-            int r = (((argb >> 16) & 0xFF) * a + ((dst >> 16) & 0xFF) * inv) / 255;
-            int g = (((argb >> 8) & 0xFF) * a + ((dst >> 8) & 0xFF) * inv) / 255;
-            int b = ((argb & 0xFF) * a + (dst & 0xFF) * inv) / 255;
+            // Exact /255 via shift-add: a 50% white-over-green blend lands on exactly 255.
+            int r = Div255(((argb >> 16) & 0xFF) * a + ((dst >> 16) & 0xFF) * inv);
+            int g = Div255(((argb >> 8) & 0xFF) * a + ((dst >> 8) & 0xFF) * inv);
+            int b = Div255((argb & 0xFF) * a + (dst & 0xFF) * inv);
             _buffer[idx] = unchecked((int)0xFF000000) | (r << 16) | (g << 8) | b;
         }
 
@@ -168,9 +174,9 @@ namespace MicroEmu.Lcdui
             for (int px = x0; px < x1; px++, idx++)
             {
                 int dst = _buffer[idx];
-                int r = (srcRBase + ((dst >> 16) & 0xFF) * inv) / 255;
-                int g = (srcGBase + ((dst >> 8) & 0xFF) * inv) / 255;
-                int b = (srcBBase + (dst & 0xFF) * inv) / 255;
+                int r = Div255(srcRBase + ((dst >> 16) & 0xFF) * inv);
+                int g = Div255(srcGBase + ((dst >> 8) & 0xFF) * inv);
+                int b = Div255(srcBBase + (dst & 0xFF) * inv);
                 _buffer[idx] = unchecked((int)0xFF000000) | (r << 16) | (g << 8) | b;
             }
         }
@@ -313,7 +319,7 @@ namespace MicroEmu.Lcdui
                     for (int col = colStart; col < colEnd; col++)
                     {
                         int src = rgbData[srcBase + col];
-                        if (((src >> 24) & 0xFF) != 0) _buffer[dstRow + col] = src;
+                        if (((uint)src >> 24) != 0) _buffer[dstRow + col] = src;
                     }
                 }
             }
@@ -521,6 +527,22 @@ namespace MicroEmu.Lcdui
             }
             int srcRowBase = sy0 * rotStride + sx0 + dyStart * stepY + dxStart * stepX;
 
+            if (img.IsOpaque)
+            {
+                for (int dy = dyStart; dy < dyEnd; dy++)
+                {
+                    int dstRow = (baseDestY + dy) * _bufferWidth + baseDestX;
+                    int srcIdx = srcRowBase;
+                    for (int dx = dxStart; dx < dxEnd; dx++)
+                    {
+                        _buffer[dstRow + dx] = rotSrc[srcIdx];
+                        srcIdx += stepX;
+                    }
+                    srcRowBase += stepY;
+                }
+                return;
+            }
+
             for (int dy = dyStart; dy < dyEnd; dy++)
             {
                 int dstRow = (baseDestY + dy) * _bufferWidth + baseDestX;
@@ -529,7 +551,7 @@ namespace MicroEmu.Lcdui
                 {
                     int src = rotSrc[srcIdx];
                     srcIdx += stepX;
-                    int sa = (src >> 24) & 0xFF;
+                    uint sa = (uint)src >> 24;
                     if (sa == 0) continue;
                     int idx = dstRow + dx;
                     // Rotated/mirrored sprites are almost entirely opaque; handle that
@@ -542,36 +564,36 @@ namespace MicroEmu.Lcdui
         }
 
         // Source-over blending; fully transparent pixels are skipped and opaque ones are copied.
-        // Uses 32-bit integer math (no 64-bit divisions) to stay fast on 32-bit ARM.
+        // Uses 32-bit integer shift-add math (zero divisions) to stay fast on 32-bit ARM.
         private void Blend(int src, int index)
         {
-            int sa = (src >> 24) & 0xFF;
+            int sa = (int)((uint)src >> 24);
             if (sa == 0) return;
             int dst = _buffer[index];
-            int da = (dst >> 24) & 0xFF;
+            int da = (int)((uint)dst >> 24);
             if (da == 0 || sa == 255)
             {
                 _buffer[index] = unchecked((int)0xFF000000) | (src & 0x00FFFFFF);
                 return;
             }
             int inv = 255 - sa;
-            // All divisions are exact (/255 and /na), matching the reference per-channel math.
             if (da == 255)
             {
-                int r = (((src >> 16) & 0xFF) * sa + ((dst >> 16) & 0xFF) * inv) / 255;
-                int g = (((src >> 8) & 0xFF) * sa + ((dst >> 8) & 0xFF) * inv) / 255;
-                int b = ((src & 0xFF) * sa + (dst & 0xFF) * inv) / 255;
+                int r = Div255(((src >> 16) & 0xFF) * sa + ((dst >> 16) & 0xFF) * inv);
+                int g = Div255(((src >> 8) & 0xFF) * sa + ((dst >> 8) & 0xFF) * inv);
+                int b = Div255((src & 0xFF) * sa + (dst & 0xFF) * inv);
                 _buffer[index] = unchecked((int)0xFF000000) | (r << 16) | (g << 8) | b;
                 return;
             }
-            int na = sa + (da * inv) / 255;
+            int na = sa + Div255(da * inv);
             if (na == 0) { _buffer[index] = 0; return; }
             int sr = (src >> 16) & 0xFF, sg = (src >> 8) & 0xFF, sb = src & 0xFF;
             int dr = (dst >> 16) & 0xFF, dg = (dst >> 8) & 0xFF, db = dst & 0xFF;
             int w2 = da * inv; // dst weight, scaled by 255
-            int rr = (sr * sa * 255 + dr * w2) / (na * 255);
-            int rg = (sg * sa * 255 + dg * w2) / (na * 255);
-            int rb = (sb * sa * 255 + db * w2) / (na * 255);
+            int denom = na * 255;
+            int rr = (sr * sa * 255 + dr * w2) / denom;
+            int rg = (sg * sa * 255 + dg * w2) / denom;
+            int rb = (sb * sa * 255 + db * w2) / denom;
             _buffer[index] = (na << 24) | (rr << 16) | (rg << 8) | rb;
         }
 
@@ -709,6 +731,8 @@ namespace MicroEmu.Lcdui
             _color = prev;
         }
 
+        [ThreadStatic] private static int[] _polyNodes;
+
         public void FillPolygonArgb(int[] xPoints, int xOffset, int[] yPoints, int yOffset, int nPoints, int argbColor)
         {
             if (xPoints == null || yPoints == null || nPoints < 3) return;
@@ -724,7 +748,12 @@ namespace MicroEmu.Lcdui
             int y0 = Math.Max(_clipY, minY);
             int y1 = Math.Min(_clipY + _clipH - 1, maxY);
             if (y0 > y1) return;
-            int[] nodes = new int[nPoints];
+            int[] nodes = _polyNodes;
+            if (nodes == null || nodes.Length < nPoints)
+            {
+                nodes = new int[nPoints];
+                _polyNodes = nodes;
+            }
             for (int py = y0; py <= y1; py++)
             {
                 int count = 0;

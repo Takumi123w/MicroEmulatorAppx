@@ -27,12 +27,15 @@ namespace LumiaApp
     public sealed partial class MainPage : Page
     {
         private WriteableBitmap _bitmap;
+        private Stream _bitmapPixelStream;
         private long _framesPresented;
         // Per-second timing sums for the overlay (UI thread only).
         private double _tickLogicMs, _tickRenderMs, _copyMs;
         private int _tickCount;
         private long _statFrames, _statNative, _statCallbacks, _statFramesAtCopyReset;
         private System.Diagnostics.Stopwatch _statClock;
+        private readonly System.Diagnostics.Stopwatch _tickSw = new System.Diagnostics.Stopwatch();
+        private readonly System.Diagnostics.Stopwatch _copySw = new System.Diagnostics.Stopwatch();
         private DispatcherTimer _tickTimer;
         // Presentation clock. Ticker/alert time must follow real elapsed time, not a
         // hardcoded per-tick value, now that the display is refreshed far more often.
@@ -174,7 +177,8 @@ namespace LumiaApp
                     _statFramesAtCopyReset = frames;
                 }
                 TxtJitStatus.Text =
-                    "JIT native: " + (isNative ? "ON" : "OFF") + "  [" + NativeThumb2Bridge.Status + "]\n" +
+                    "JIT native: " + (isNative ? "ON" : "OFF") + "  [" + NativeThumb2Bridge.Status + "]" +
+                    "  cores=" + Environment.ProcessorCount + " threads=" + (Vm.MultiCore ? "ON" : "OFF") + "\n" +
                     "backend=" + Jit.ActiveBackend +
                     "  compiled=" + Jit.CompiledCount +
                     " thumb2=" + Jit.Thumb2CompiledCount +
@@ -426,19 +430,25 @@ namespace LumiaApp
             try
             {
                 long ms = _tickClock != null ? _tickClock.ElapsedMilliseconds : 16;
-                if (_tickClock != null) { _tickClock.Reset(); _tickClock.Start(); }
+                if (_tickClock != null) { _tickClock.Restart(); }
                 // Clamp after a suspend/resume so tickers and alerts don't jump.
                 if (ms < 0) ms = 0;
                 else if (ms > 100) ms = 100;
-                var swLogic = System.Diagnostics.Stopwatch.StartNew();
-                Javax.LcduiDisplay.Tick(ms);
-                swLogic.Stop();
-                var swRender = System.Diagnostics.Stopwatch.StartNew();
-                RenderScreen();
-                swRender.Stop();
-                _tickLogicMs += swLogic.Elapsed.TotalMilliseconds;
-                _tickRenderMs += swRender.Elapsed.TotalMilliseconds;
-                _tickCount++;
+                if (_jitOverlayEnabled)
+                {
+                    _tickSw.Restart();
+                    Javax.LcduiDisplay.Tick(ms);
+                    _tickLogicMs += _tickSw.Elapsed.TotalMilliseconds;
+                    _tickSw.Restart();
+                    RenderScreen();
+                    _tickRenderMs += _tickSw.Elapsed.TotalMilliseconds;
+                    _tickCount++;
+                }
+                else
+                {
+                    Javax.LcduiDisplay.Tick(ms);
+                    RenderScreen();
+                }
             }
             catch (Exception ex)
             {
@@ -518,10 +528,16 @@ namespace LumiaApp
         // Frame is ARGB ints (0xAARRGGBB). Little-endian bytes are B,G,R,A, which is the bitmap's BGRA order.
         private void CopyFrameToBitmap()
         {
-            var swCopy = System.Diagnostics.Stopwatch.StartNew();
-            CopyFrameToBitmapCore();
-            swCopy.Stop();
-            _copyMs += swCopy.Elapsed.TotalMilliseconds;
+            if (_jitOverlayEnabled)
+            {
+                _copySw.Restart();
+                CopyFrameToBitmapCore();
+                _copyMs += _copySw.Elapsed.TotalMilliseconds;
+            }
+            else
+            {
+                CopyFrameToBitmapCore();
+            }
         }
 
         private void CopyFrameToBitmapCore()
@@ -530,7 +546,9 @@ namespace LumiaApp
             int h = MicroEmu.Lcdui.Displayable.ScreenHeight;
             if (_bitmap == null || _bitmap.PixelWidth != w || _bitmap.PixelHeight != h)
             {
+                if (_bitmapPixelStream != null) { _bitmapPixelStream.Dispose(); _bitmapPixelStream = null; }
                 _bitmap = new WriteableBitmap(w, h);
+                _bitmapPixelStream = _bitmap.PixelBuffer.AsStream();
                 if (ScreenImage != null) ScreenImage.Source = _bitmap;
             }
             int[] frame = Javax.LcduiDisplay.Frame;
@@ -539,11 +557,10 @@ namespace LumiaApp
             if (_frameBytes == null || _frameBytes.Length != byteCount)
                 _frameBytes = new byte[byteCount];
             System.Buffer.BlockCopy(frame, 0, _frameBytes, 0, byteCount);
-            using (Stream s = _bitmap.PixelBuffer.AsStream())
-            {
-                s.Seek(0, SeekOrigin.Begin);
-                s.Write(_frameBytes, 0, byteCount);
-            }
+            if (_bitmapPixelStream == null)
+                _bitmapPixelStream = _bitmap.PixelBuffer.AsStream();
+            _bitmapPixelStream.Seek(0, SeekOrigin.Begin);
+            _bitmapPixelStream.Write(_frameBytes, 0, byteCount);
             _bitmap.Invalidate();
             System.Threading.Interlocked.Increment(ref _framesPresented);
         }
@@ -759,10 +776,10 @@ namespace LumiaApp
                 {
                     int clearLen = _bitmap.PixelWidth * _bitmap.PixelHeight * 4;
                     var blank = new byte[clearLen];
-                    using (var s = _bitmap.PixelBuffer.AsStream())
-                    {
-                        s.Write(blank, 0, blank.Length);
-                    }
+                    if (_bitmapPixelStream == null)
+                        _bitmapPixelStream = _bitmap.PixelBuffer.AsStream();
+                    _bitmapPixelStream.Seek(0, SeekOrigin.Begin);
+                    _bitmapPixelStream.Write(blank, 0, blank.Length);
                     _bitmap.Invalidate();
                 }
                 catch { }

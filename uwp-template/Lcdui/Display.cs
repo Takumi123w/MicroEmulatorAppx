@@ -164,6 +164,7 @@ namespace MicroEmu.Lcdui
 
             int top = _current.ContentTop;
             var gc = _current as GameCanvas;
+            bool skipDecorations = false;
             if (gc != null && gc.ShowsFrontBuffer)
             {
                 // A GameCanvas shows the last frame it flushed.
@@ -178,6 +179,7 @@ namespace MicroEmu.Lcdui
                         // The front buffer fills the whole screen, so the white clear would
                         // only be overwritten immediately. The decoration pass is a no-op here.
                         Array.Copy(front, 0, Frame, 0, w * h);
+                        skipDecorations = _current.IsFullScreenMode && _current.Ticker == null;
                     }
                     else
                     {
@@ -203,7 +205,8 @@ namespace MicroEmu.Lcdui
                 _paintedOnce = true;
             }
 
-            _current.PaintDecorations(new Graphics(Frame, w, h));
+            if (!skipDecorations)
+                _current.PaintDecorations(new Graphics(Frame, w, h));
 
             var handler = FrameReady;
             if (handler != null) handler();

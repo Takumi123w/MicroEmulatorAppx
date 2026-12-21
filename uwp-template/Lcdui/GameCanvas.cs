@@ -58,10 +58,20 @@ namespace MicroEmu.Lcdui
         {
             int x0 = Math.Max(0, x), y0 = Math.Max(0, y);
             int x1 = Math.Min(ScreenWidth, x + width), y1 = Math.Min(ScreenHeight, y + height);
+            if (x0 >= x1 || y0 >= y1) return;
             lock (FrameLock.Sync)
             {
-                for (int row = y0; row < y1; row++)
-                    Array.Copy(_buffer.Pixels, row * ScreenWidth + x0, _front.Pixels, row * ScreenWidth + x0, x1 - x0);
+                if (x0 == 0 && x1 == ScreenWidth)
+                {
+                    int start = y0 * ScreenWidth;
+                    Array.Copy(_buffer.Pixels, start, _front.Pixels, start, (y1 - y0) * ScreenWidth);
+                }
+                else
+                {
+                    int span = x1 - x0;
+                    for (int row = y0; row < y1; row++)
+                        Array.Copy(_buffer.Pixels, row * ScreenWidth + x0, _front.Pixels, row * ScreenWidth + x0, span);
+                }
             }
             Repaint();
         }
