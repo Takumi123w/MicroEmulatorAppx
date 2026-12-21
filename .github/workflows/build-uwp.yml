@@ -5,6 +5,7 @@ on:
     branches: [ "main" ]
     paths:
       - "uwp-template/**"
+      - "cpp/**"
       - "tests/**"
       - ".github/workflows/build-uwp.yml"
   workflow_dispatch:
@@ -100,6 +101,12 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Build and test C++/CXX core
+        run: |
+          cmake -S cpp -B cpp/build -G Ninja
+          cmake --build cpp/build -j
+          ctest --test-dir cpp/build --output-on-failure
 
       - name: Run C# port tests
         run: bash tests/run-tests.sh
