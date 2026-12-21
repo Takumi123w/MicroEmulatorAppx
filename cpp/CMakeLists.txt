@@ -9,6 +9,8 @@ add_library(microemu_core STATIC
     src/jar_reader.cpp
     src/rms_store.cpp
     src/lcdui_canvas.cpp
+    src/m3g_rasterizer.cpp
+    src/media_audio.cpp
     src/vm_interp.cpp
     src/cxx_bridge.cpp
 )
