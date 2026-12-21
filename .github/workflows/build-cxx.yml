@@ -88,7 +88,15 @@ jobs:
       - name: Build C++/CXX core static library (ARM/MSVC)
         shell: pwsh
         run: |
-          cmake -S cpp -B cpp/build-arm -A ARM -DCMAKE_BUILD_TYPE=Release
+          $sdk = "10.0.19041.0"
+          if (-not (Test-Path "C:\Program Files (x86)\Windows Kits\10\Include\$sdk")) {
+            $found = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\Include" -Directory |
+              Where-Object { $_.Name -like "10.0.*" -and $_.Name -ne "10.0.26100.0" } |
+              Sort-Object Name -Descending | Select-Object -First 1
+            if ($found) { $sdk = $found.Name }
+          }
+          Write-Host "Using Windows SDK for ARM: $sdk"
+          cmake -S cpp -B cpp/build-arm -A ARM -DCMAKE_SYSTEM_VERSION=$sdk -DCMAKE_BUILD_TYPE=Release
           cmake --build cpp/build-arm --config Release -j
 
       - name: Stage ARM C++ / CXX binaries
