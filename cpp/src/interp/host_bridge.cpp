@@ -343,7 +343,7 @@ void HostLibrary::init_library_super(Vm& vm, JObject& obj, const std::string& ow
         return;
     }
     if (owner == "javax/microedition/midlet/MIDlet") {
-        obj.host = std::make_shared<Object>();
+        obj.host = Javax::new_midlet_host().as_ref();
         return;
     }
     Libraries::init_super(vm, obj, owner, desc, args);
@@ -399,7 +399,15 @@ Value HostLibrary::invoke_virtual(Vm& vm, const Value& recv, const std::string& 
                                  const std::vector<Value>& args) {
     if (recv.is_null()) throw JavaThrow("java/lang/NullPointerException", owner + "." + name);
     const std::string sig = name + desc;
-    if (auto* cls = dynamic_cast<JClassObj*>(recv.as_ref().get())) {
+    std::shared_ptr<JClassObj> cls_holder;
+    JClassObj* cls = dynamic_cast<JClassObj*>(recv.as_ref().get());
+    if (!cls) {
+        if (auto* co = dynamic_cast<ClassObj*>(recv.as_ref().get())) {
+            cls_holder = JClassObj::of(co->name, co->is_interface);
+            cls = cls_holder.get();
+        }
+    }
+    if (cls) {
         if (sig == "getName()Ljava/lang/String;") return make_jstring(java_format::from_utf8(cls->dotted_name()));
         if (sig == "toString()Ljava/lang/String;") {
             auto jc = vm.class_table().get(cls->name);
@@ -408,8 +416,13 @@ Value HostLibrary::invoke_virtual(Vm& vm, const Value& recv, const std::string& 
         }
         if (sig == "hashCode()I") return Value(java_format::string_hash(java_format::from_utf8(cls->dotted_name())));
         if (sig == "equals(Ljava/lang/Object;)Z") {
-            auto* o = !args.empty() && args[0].is_ref() ? dynamic_cast<JClassObj*>(args[0].as_ref().get()) : nullptr;
-            return Value(static_cast<std::int32_t>((o && o->name == cls->name) || recv.as_ref() == args[0].as_ref()));
+            std::string other_name;
+            bool has_other = false;
+            if (!args.empty() && args[0].is_ref() && args[0].as_ref()) {
+                if (auto* o = dynamic_cast<JClassObj*>(args[0].as_ref().get())) { other_name = o->name; has_other = true; }
+                else if (auto* o2 = dynamic_cast<ClassObj*>(args[0].as_ref().get())) { other_name = o2->name; has_other = true; }
+            }
+            return Value(static_cast<std::int32_t>((has_other && other_name == cls->name) || recv.as_ref() == args[0].as_ref()));
         }
         if (sig == "getSimpleName()Ljava/lang/String;") {
             std::string dn = cls->dotted_name();
@@ -420,6 +433,16 @@ Value HostLibrary::invoke_virtual(Vm& vm, const Value& recv, const std::string& 
             std::string rn = java_format::to_utf8(jstring_value(args.at(0)));
             const auto& loader = Javax::resource_loader();
             if (loader) {
+                if (!rn.empty() && rn[0] != '/') {
+                    auto slash = cls->name.rfind('/');
+                    if (slash != std::string::npos) {
+                        std::string pkg_rn = "/" + cls->name.substr(0, slash + 1) + rn;
+                        if (auto bytes = loader(pkg_rn)) {
+                            return Value(std::make_shared<HostObj>("java/io/InputStream",
+                                                                   std::make_shared<JStreamObj>(false, std::move(*bytes))));
+                        }
+                    }
+                }
                 if (auto bytes = loader(rn)) {
                     return Value(std::make_shared<HostObj>("java/io/InputStream",
                                                            std::make_shared<JStreamObj>(false, std::move(*bytes))));
@@ -444,12 +467,17 @@ Value HostLibrary::invoke_virtual(Vm& vm, const Value& recv, const std::string& 
             return Value(JClassObj::of(it == throwable_parent().end() ? "java/lang/Object" : it->second));
         }
         if (sig == "isAssignableFrom(Ljava/lang/Class;)Z") {
-            auto* o = !args.empty() && args[0].is_ref() ? dynamic_cast<JClassObj*>(args[0].as_ref().get()) : nullptr;
-            if (!o) throw JavaThrow("java/lang/NullPointerException", "isAssignableFrom");
-            if (cls->name == "java/lang/Object" || o->name == cls->name) return Value(static_cast<std::int32_t>(1));
-            auto oc = vm.class_table().get(o->name);
+            std::string other_name;
+            bool has_other = false;
+            if (!args.empty() && args[0].is_ref() && args[0].as_ref()) {
+                if (auto* o = dynamic_cast<JClassObj*>(args[0].as_ref().get())) { other_name = o->name; has_other = true; }
+                else if (auto* o2 = dynamic_cast<ClassObj*>(args[0].as_ref().get())) { other_name = o2->name; has_other = true; }
+            }
+            if (!has_other) throw JavaThrow("java/lang/NullPointerException", "isAssignableFrom");
+            if (cls->name == "java/lang/Object" || other_name == cls->name) return Value(static_cast<std::int32_t>(1));
+            auto oc = vm.class_table().get(other_name);
             return Value(static_cast<std::int32_t>(oc ? vm.is_subclass_name(*oc, cls->name)
-                                                      : library_is_a(o->name, cls->name)));
+                                                      : library_is_a(other_name, cls->name)));
         }
         if (sig == "newInstance()Ljava/lang/Object;") {
             auto jc = vm.class_table().get(cls->name);

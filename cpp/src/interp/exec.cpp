@@ -10,6 +10,7 @@
 #include "interp/java_throw.hpp"
 #include "interp/monitors.hpp"
 #include "interp/object_model.hpp"
+#include "interp/runtime_objects.hpp"
 #include "interp/vm.hpp"
 
 namespace microemu::interp {
@@ -372,16 +373,28 @@ Value run(Vm& vm, JMethod& m, std::vector<Value> locals) {
     std::size_t sp = 0;
     std::size_t pc = 0;  // byte pc of the current instruction; it only advances when an instruction completes
 
-    auto push = [&](Value v) { stack[sp++] = std::move(v); };
-    auto pop = [&]() -> Value { return std::move(stack[--sp]); };
-    auto pop_i = [&]() { return to_i32(stack[--sp]); };
-    auto pop_l = [&]() { return to_i64(stack[--sp]); };
-    auto pop_f = [&]() { return to_f32(stack[--sp]); };
-    auto pop_d = [&]() { return to_f64(stack[--sp]); };
-    auto push_i = [&](std::int32_t v) { stack[sp++] = Value(v); };
-    auto push_l = [&](std::int64_t v) { stack[sp++] = Value(v); };
-    auto push_f = [&](float v) { stack[sp++] = Value(v); };
-    auto push_d = [&](double v) { stack[sp++] = Value(v); };
+    auto check_sp_pop = [&]() {
+        if (sp == 0) {
+            throw std::runtime_error("stack underflow in " + (m.owner ? m.owner->name : "?") + "." + m.name +
+                                     m.desc + " at pc=" + std::to_string(pc));
+        }
+    };
+    auto check_sp_push = [&]() {
+        if (sp >= stack.size()) {
+            throw std::runtime_error("stack overflow in " + (m.owner ? m.owner->name : "?") + "." + m.name +
+                                     m.desc + " at pc=" + std::to_string(pc));
+        }
+    };
+    auto push = [&](Value v) { check_sp_push(); stack[sp++] = std::move(v); };
+    auto pop = [&]() -> Value { check_sp_pop(); return std::move(stack[--sp]); };
+    auto pop_i = [&]() { check_sp_pop(); return to_i32(stack[--sp]); };
+    auto pop_l = [&]() { check_sp_pop(); return to_i64(stack[--sp]); };
+    auto pop_f = [&]() { check_sp_pop(); return to_f32(stack[--sp]); };
+    auto pop_d = [&]() { check_sp_pop(); return to_f64(stack[--sp]); };
+    auto push_i = [&](std::int32_t v) { check_sp_push(); stack[sp++] = Value(v); };
+    auto push_l = [&](std::int64_t v) { check_sp_push(); stack[sp++] = Value(v); };
+    auto push_f = [&](float v) { check_sp_push(); stack[sp++] = Value(v); };
+    auto push_d = [&](double v) { check_sp_push(); stack[sp++] = Value(v); };
     auto local_i = [&](std::size_t idx) { return to_i32(locals.at(idx)); };
 
     for (;;) {
@@ -423,20 +436,21 @@ Value run(Vm& vm, JMethod& m, std::vector<Value> locals) {
                     case 34: case 35: case 36: case 37: push(locals.at(op - 34)); break;
                     case 38: case 39: case 40: case 41: push(locals.at(op - 38)); break;
                     case 42: case 43: case 44: case 45: push(locals.at(op - 42)); break;
-                    case 46: { const std::int32_t i = pop_i(); auto& a = array_as<IntArray>(pop()); check_index(a, i); push_i(a.data[i]); break; }
-                    case 47: { const std::int32_t i = pop_i(); auto& a = array_as<LongArray>(pop()); check_index(a, i); push_l(a.data[i]); break; }
-                    case 48: { const std::int32_t i = pop_i(); auto& a = array_as<FloatArray>(pop()); check_index(a, i); push_f(a.data[i]); break; }
-                    case 49: { const std::int32_t i = pop_i(); auto& a = array_as<DoubleArray>(pop()); check_index(a, i); push_d(a.data[i]); break; }
+                    case 46: { const std::int32_t i = pop_i(); const Value av = pop(); auto& a = array_as<IntArray>(av); check_index(a, i); push_i(a.data[i]); break; }
+                    case 47: { const std::int32_t i = pop_i(); const Value av = pop(); auto& a = array_as<LongArray>(av); check_index(a, i); push_l(a.data[i]); break; }
+                    case 48: { const std::int32_t i = pop_i(); const Value av = pop(); auto& a = array_as<FloatArray>(av); check_index(a, i); push_f(a.data[i]); break; }
+                    case 49: { const std::int32_t i = pop_i(); const Value av = pop(); auto& a = array_as<DoubleArray>(av); check_index(a, i); push_d(a.data[i]); break; }
                     case 50: {
                         const std::int32_t i = pop_i();
-                        auto& a = array_as<RefArray>(pop());
+                        const Value av = pop();
+                        auto& a = array_as<RefArray>(av);
                         check_index(a, i);
                         push(a.data[i]);
                         break;
                     }
-                    case 51: { const std::int32_t i = pop_i(); auto& a = array_as<ByteArray>(pop()); check_index(a, i); push_i(a.data[i]); break; }
-                    case 52: { const std::int32_t i = pop_i(); auto& a = array_as<CharArray>(pop()); check_index(a, i); push_i(a.data[i]); break; }
-                    case 53: { const std::int32_t i = pop_i(); auto& a = array_as<ShortArray>(pop()); check_index(a, i); push_i(a.data[i]); break; }
+                    case 51: { const std::int32_t i = pop_i(); const Value av = pop(); auto& a = array_as<ByteArray>(av); check_index(a, i); push_i(a.data[i]); break; }
+                    case 52: { const std::int32_t i = pop_i(); const Value av = pop(); auto& a = array_as<CharArray>(av); check_index(a, i); push_i(a.data[i]); break; }
+                    case 53: { const std::int32_t i = pop_i(); const Value av = pop(); auto& a = array_as<ShortArray>(av); check_index(a, i); push_i(a.data[i]); break; }
                     case 54: case 55: case 56: case 57: case 58:  // istore..astore
                         locals.at(code.at(at + 1)) = pop();
                         next = at + 2;
@@ -446,25 +460,26 @@ Value run(Vm& vm, JMethod& m, std::vector<Value> locals) {
                     case 67: case 68: case 69: case 70: locals.at(op - 67) = pop(); break;
                     case 71: case 72: case 73: case 74: locals.at(op - 71) = pop(); break;
                     case 75: case 76: case 77: case 78: locals.at(op - 75) = pop(); break;
-                    case 79: { const std::int32_t v = pop_i(); const std::int32_t i = pop_i(); auto& a = array_as<IntArray>(pop()); check_index(a, i); a.data[i] = v; break; }
-                    case 80: { const std::int64_t v = pop_l(); const std::int32_t i = pop_i(); auto& a = array_as<LongArray>(pop()); check_index(a, i); a.data[i] = v; break; }
-                    case 81: { const float v = pop_f(); const std::int32_t i = pop_i(); auto& a = array_as<FloatArray>(pop()); check_index(a, i); a.data[i] = v; break; }
-                    case 82: { const double v = pop_d(); const std::int32_t i = pop_i(); auto& a = array_as<DoubleArray>(pop()); check_index(a, i); a.data[i] = v; break; }
+                    case 79: { const std::int32_t v = pop_i(); const std::int32_t i = pop_i(); const Value av = pop(); auto& a = array_as<IntArray>(av); check_index(a, i); a.data[i] = v; break; }
+                    case 80: { const std::int64_t v = pop_l(); const std::int32_t i = pop_i(); const Value av = pop(); auto& a = array_as<LongArray>(av); check_index(a, i); a.data[i] = v; break; }
+                    case 81: { const float v = pop_f(); const std::int32_t i = pop_i(); const Value av = pop(); auto& a = array_as<FloatArray>(av); check_index(a, i); a.data[i] = v; break; }
+                    case 82: { const double v = pop_d(); const std::int32_t i = pop_i(); const Value av = pop(); auto& a = array_as<DoubleArray>(av); check_index(a, i); a.data[i] = v; break; }
                     case 83: {
                         Value v = pop();
                         const std::int32_t i = pop_i();
-                        auto& a = array_as<RefArray>(pop());
+                        const Value av = pop();
+                        auto& a = array_as<RefArray>(av);
                         check_index(a, i);
                         a.data[i] = std::move(v);
                         break;
                     }
-                    case 84: { const std::int32_t v = pop_i(); const std::int32_t i = pop_i(); auto& a = array_as<ByteArray>(pop()); check_index(a, i); a.data[i] = static_cast<std::int8_t>(v); break; }
-                    case 85: { const std::int32_t v = pop_i(); const std::int32_t i = pop_i(); auto& a = array_as<CharArray>(pop()); check_index(a, i); a.data[i] = static_cast<std::uint16_t>(v); break; }
-                    case 86: { const std::int32_t v = pop_i(); const std::int32_t i = pop_i(); auto& a = array_as<ShortArray>(pop()); check_index(a, i); a.data[i] = static_cast<std::int16_t>(v); break; }
-                    case 87: sp--; break;  // pop
+                    case 84: { const std::int32_t v = pop_i(); const std::int32_t i = pop_i(); const Value av = pop(); auto& a = array_as<ByteArray>(av); check_index(a, i); a.data[i] = static_cast<std::int8_t>(v); break; }
+                    case 85: { const std::int32_t v = pop_i(); const std::int32_t i = pop_i(); const Value av = pop(); auto& a = array_as<CharArray>(av); check_index(a, i); a.data[i] = static_cast<std::uint16_t>(v); break; }
+                    case 86: { const std::int32_t v = pop_i(); const std::int32_t i = pop_i(); const Value av = pop(); auto& a = array_as<ShortArray>(av); check_index(a, i); a.data[i] = static_cast<std::int16_t>(v); break; }
+                    case 87: check_sp_pop(); sp--; break;  // pop
                     case 88: {  // pop2
                         Value v = pop();
-                        if (!is_cat2(v)) sp--;
+                        if (!is_cat2(v)) { check_sp_pop(); sp--; }
                         break;
                     }
                     case 89: stack[sp] = stack[sp - 1]; sp++; break;  // dup
@@ -782,6 +797,7 @@ Value run(Vm& vm, JMethod& m, std::vector<Value> locals) {
                         else if (auto* x6 = dynamic_cast<const FloatArray*>(obj)) n = static_cast<std::int32_t>(x6->data.size());
                         else if (auto* x7 = dynamic_cast<const DoubleArray*>(obj)) n = static_cast<std::int32_t>(x7->data.size());
                         else if (auto* x8 = dynamic_cast<const RefArray*>(obj)) n = static_cast<std::int32_t>(x8->data.size());
+                        else if (auto* x9 = dynamic_cast<const ArrayObj*>(obj)) n = static_cast<std::int32_t>(x9->elements.size());
                         else throw_cce("arraylength on non-array");
                         push_i(n);
                         break;

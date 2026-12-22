@@ -17,6 +17,7 @@
 #include "interp/java_format.hpp"
 #include "interp/java_throw.hpp"
 #include "interp/libraries.hpp"
+#include "interp/object_model.hpp"
 #include "interp/rms.hpp"
 #include "interp/vm.hpp"
 #include "lcdui/alert.hpp"
@@ -65,6 +66,16 @@ std::u16string jstr_arg(const Value& v) { return jstring_value(v); }
 std::string ascii_arg(const Value& v) { return java_format::to_utf8(jstring_value(v)); }
 
 std::vector<std::uint8_t> bytes_from_value(const Value& v, int off, int len) {
+    if (!v.is_ref() || !v.as_ref()) return {};
+    if (auto* ba = dynamic_cast<ByteArray*>(v.as_ref().get())) {
+        int n = static_cast<int>(ba->data.size());
+        if (off < 0 || len < 0 || off > n - len) {
+            throw JavaThrow("java/lang/ArrayIndexOutOfBoundsException", "bytes");
+        }
+        std::vector<std::uint8_t> out(static_cast<std::size_t>(len));
+        for (int i = 0; i < len; ++i) out[static_cast<std::size_t>(i)] = static_cast<std::uint8_t>(ba->data[static_cast<std::size_t>(off + i)]);
+        return out;
+    }
     auto* a = dynamic_cast<ArrayObj*>(v.as_ref().get());
     if (!a || a->component != 'B') return {};
     int n = static_cast<int>(a->length());
@@ -77,6 +88,16 @@ std::vector<std::uint8_t> bytes_from_value(const Value& v, int off, int len) {
 }
 
 std::vector<char16_t> chars_from_value(const Value& v, int off, int len) {
+    if (!v.is_ref() || !v.as_ref()) return {};
+    if (auto* ca = dynamic_cast<CharArray*>(v.as_ref().get())) {
+        int n = static_cast<int>(ca->data.size());
+        if (off < 0 || len < 0 || off > n - len) {
+            throw JavaThrow("java/lang/ArrayIndexOutOfBoundsException", "chars");
+        }
+        std::vector<char16_t> out(static_cast<std::size_t>(len));
+        for (int i = 0; i < len; ++i) out[static_cast<std::size_t>(i)] = static_cast<char16_t>(ca->data[static_cast<std::size_t>(off + i)]);
+        return out;
+    }
     auto* a = dynamic_cast<ArrayObj*>(v.as_ref().get());
     if (!a || a->component != 'C') return {};
     int n = static_cast<int>(a->length());
@@ -89,6 +110,16 @@ std::vector<char16_t> chars_from_value(const Value& v, int off, int len) {
 }
 
 std::vector<std::uint32_t> argb_from_value(const Value& v, int off, int len) {
+    if (!v.is_ref() || !v.as_ref()) return {};
+    if (auto* ia = dynamic_cast<IntArray*>(v.as_ref().get())) {
+        int n = static_cast<int>(ia->data.size());
+        if (off < 0 || len < 0 || off > n - len) {
+            throw JavaThrow("java/lang/ArrayIndexOutOfBoundsException", "rgb");
+        }
+        std::vector<std::uint32_t> out(static_cast<std::size_t>(len));
+        for (int i = 0; i < len; ++i) out[static_cast<std::size_t>(i)] = static_cast<std::uint32_t>(ia->data[static_cast<std::size_t>(off + i)]);
+        return out;
+    }
     auto* a = dynamic_cast<ArrayObj*>(v.as_ref().get());
     if (!a || a->component != 'I') return {};
     int n = static_cast<int>(a->length());
@@ -159,6 +190,7 @@ public:
         return game_ && (flushed_ || !overrides_paint_);
     }
     void mark_flushed() { flushed_ = true; }
+    Graphics& graphics() { return get_graphics(); }
 
     void paint(Graphics& g) override {
         bool prev = Vm::suppress_yield;
@@ -218,10 +250,26 @@ std::optional<Value> image_call(const std::shared_ptr<Image>& img, const std::st
                     std::make_shared<JGraphicsHost>(JGraphicsHost{std::shared_ptr<Graphics>(&img->get_graphics(), [](Graphics*) {})}));
     }
     if (sig == "getRGB([IIIIIII)V" && a.size() >= 7) {
-        auto* dst = dynamic_cast<ArrayObj*>(a[0].as_ref().get());
-        if (!dst || dst->component != 'I') return std::nullopt;
+        if (!a[0].is_ref() || !a[0].as_ref()) throw JavaThrow("java/lang/NullPointerException", "getRGB");
         int off = as_int(a[1]), scan = as_int(a[2]), x = as_int(a[3]), y = as_int(a[4]);
         int w = as_int(a[5]), h = as_int(a[6]);
+        if (auto* ia = dynamic_cast<IntArray*>(a[0].as_ref().get())) {
+            for (int row = 0; row < h; ++row) {
+                for (int col = 0; col < w; ++col) {
+                    int di = off + row * scan + col;
+                    int sx = x + col, sy = y + row;
+                    std::uint32_t px = (sx >= 0 && sx < img->width() && sy >= 0 && sy < img->height())
+                                           ? img->pixels()[static_cast<std::size_t>(sy) * static_cast<std::size_t>(img->width()) + static_cast<std::size_t>(sx)]
+                                           : 0;
+                    if (di >= 0 && static_cast<std::size_t>(di) < ia->data.size()) {
+                        ia->data[static_cast<std::size_t>(di)] = static_cast<std::int32_t>(px);
+                    }
+                }
+            }
+            return Value::null();
+        }
+        auto* dst = dynamic_cast<ArrayObj*>(a[0].as_ref().get());
+        if (!dst || dst->component != 'I') return std::nullopt;
         for (int row = 0; row < h; ++row) {
             for (int col = 0; col < w; ++col) {
                 int di = off + row * scan + col;
@@ -545,16 +593,38 @@ std::optional<Value> Javax::invoke_static(Vm& vm, const std::string& owner, cons
     }
     if (owner == "javax/microedition/lcdui/Image" && name == "createImage") {
         if (desc == "(Ljava/lang/String;)Ljavax/microedition/lcdui/Image;") {
-            auto res = Image::from_resource(ascii_arg(a[0]));
-            return res ? wrap("javax/microedition/lcdui/Image", std::const_pointer_cast<Image>(res)) : Value::null();
+            try {
+                auto res = Image::from_resource(ascii_arg(a[0]));
+                return res ? wrap("javax/microedition/lcdui/Image", std::const_pointer_cast<Image>(res)) : Value::null();
+            } catch (const std::exception& e) {
+                throw JavaThrow("java/io/IOException", e.what());
+            }
         }
         if (desc == "([B)Ljavax/microedition/lcdui/Image;") {
-            auto bytes = bytes_from_value(a[0], 0, static_cast<int>(static_cast<ArrayObj*>(a[0].as_ref().get())->length()));
-            return wrap("javax/microedition/lcdui/Image", std::make_shared<Image>(Image::from_bytes(bytes.data(), bytes.size())));
+            try {
+                int len = -1;
+                if (a[0].is_ref() && a[0].as_ref()) {
+                    if (auto* ba = dynamic_cast<ByteArray*>(a[0].as_ref().get())) len = static_cast<int>(ba->data.size());
+                    else if (auto* ao = dynamic_cast<ArrayObj*>(a[0].as_ref().get())) len = static_cast<int>(ao->length());
+                }
+                if (len < 0) throw JavaThrow("java/lang/NullPointerException", "createImage");
+                auto bytes = bytes_from_value(a[0], 0, len);
+                return wrap("javax/microedition/lcdui/Image", std::make_shared<Image>(Image::from_bytes(bytes.data(), bytes.size())));
+            } catch (const JavaThrow&) {
+                throw;
+            } catch (const std::exception& e) {
+                throw JavaThrow("java/lang/IllegalArgumentException", e.what());
+            }
         }
         if (desc == "([BII)Ljavax/microedition/lcdui/Image;") {
-            auto bytes = bytes_from_value(a[0], as_int(a[1]), as_int(a[2]));
-            return wrap("javax/microedition/lcdui/Image", std::make_shared<Image>(Image::from_bytes(bytes.data(), bytes.size())));
+            try {
+                auto bytes = bytes_from_value(a[0], as_int(a[1]), as_int(a[2]));
+                return wrap("javax/microedition/lcdui/Image", std::make_shared<Image>(Image::from_bytes(bytes.data(), bytes.size())));
+            } catch (const JavaThrow&) {
+                throw;
+            } catch (const std::exception& e) {
+                throw JavaThrow("java/lang/IllegalArgumentException", e.what());
+            }
         }
         if (desc == "(II)Ljavax/microedition/lcdui/Image;") {
             return wrap("javax/microedition/lcdui/Image", std::make_shared<Image>(Image::create_mutable(as_int(a[0]), as_int(a[1]))));
@@ -582,7 +652,7 @@ std::optional<Value> Javax::invoke_static(Vm& vm, const std::string& owner, cons
         std::string store = ascii_arg(a[0]);
         bool create = desc.find("Z") != std::string::npos && !a.empty() && as_int(a.back()) != 0;
         return wrap("javax/microedition/rms/RecordStore",
-                    std::static_pointer_cast<void>(RecordStores::instance().open(store, create)));
+                    RecordStores::instance().open(store, create));
     }
     if (owner == "javax/microedition/rms/RecordStore" && name == "deleteRecordStore") {
         RecordStores::instance().remove(ascii_arg(a[0]));
@@ -590,17 +660,17 @@ std::optional<Value> Javax::invoke_static(Vm& vm, const std::string& owner, cons
     }
     if (owner == "javax/microedition/rms/RecordStore" && name == "listRecordStores") {
         auto names = RecordStores::instance().list();
-        auto arr = std::make_shared<ArrayObj>('L', names.size());
+        auto arr = std::make_shared<RefArray>(names.size());
         for (std::size_t i = 0; i < names.size(); ++i) {
-            arr->elements[i] = make_jstring(java_format::from_utf8(names[i]));
+            arr->data[i] = make_jstring(java_format::from_utf8(names[i]));
         }
-        return Value(arr);
+        return Value(Ref(arr));
     }
     if (owner == "javax/microedition/media/Manager" && name == "getSupportedContentTypes") {
-        auto arr = std::make_shared<ArrayObj>('L', 5);
+        auto arr = std::make_shared<RefArray>(5);
         const char* types[] = {"audio/midi", "audio/wav", "audio/amr", "audio/mp3", "audio/ogg"};
-        for (std::size_t i = 0; i < 5; ++i) arr->elements[i] = make_jstring(java_format::from_utf8(types[i]));
-        return Value(arr);
+        for (std::size_t i = 0; i < 5; ++i) arr->data[i] = make_jstring(java_format::from_utf8(types[i]));
+        return Value(Ref(arr));
     }
     if (owner == "javax/microedition/media/Manager" && name == "createPlayer") {
         return wrap("javax/microedition/media/Player", std::make_shared<JStreamObj>(false));
@@ -713,6 +783,10 @@ Value Javax::new_interp_canvas(Vm& vm, const std::shared_ptr<JObject>& self,
     return wrap("javax/microedition/lcdui/GameCanvas", std::static_pointer_cast<GameCanvas>(canvas));
 }
 
+Value Javax::new_midlet_host() {
+    return wrap("javax/microedition/midlet/MIDlet", std::make_shared<MidletStateHost>());
+}
+
 std::optional<Value> Javax::invoke_on_host(Vm& vm, const Value& recv, const std::string& owner,
                                            const std::string& name, const std::string& desc,
                                            const std::vector<Value>& a) {
@@ -751,6 +825,9 @@ std::optional<Value> Javax::invoke_on_host(Vm& vm, const Value& recv, const std:
             }
             return Value::null();
         }
+        if (sig == "setCurrentItem(Ljavax/microedition/lcdui/Item;)V") {
+            return Value::null();
+        }
         if (sig == "getCurrent()Ljavax/microedition/lcdui/Displayable;") {
             return session_display().current()
                        ? wrap("javax/microedition/lcdui/Displayable",
@@ -786,6 +863,11 @@ std::optional<Value> Javax::invoke_on_host(Vm& vm, const Value& recv, const std:
         }
         if (auto* ic = dynamic_cast<InterpCanvas*>(gc)) {
             if (sig == "flushGraphics()V") ic->mark_flushed();
+            if (sig == "getGraphics()Ljavax/microedition/lcdui/Graphics;") {
+                Graphics& g = ic->graphics();
+                return wrap("javax/microedition/lcdui/Graphics",
+                            std::make_shared<JGraphicsHost>(JGraphicsHost{std::shared_ptr<Graphics>(&g, [](Graphics*) {})}));
+            }
         }
     }
     if (auto* it = ho->as<Item>()) {
@@ -952,7 +1034,9 @@ std::optional<Value> Javax::invoke_on_host(Vm& vm, const Value& recv, const std:
         if (sig == "getSize()I") return Value(lm->size());
     }
     if (cls == "javax/microedition/rms/RecordStore") {
-        auto store = std::static_pointer_cast<JRecordStore>(ho->payload);
+        auto* store = ho->as<JRecordStore>();
+        if (!store) return std::nullopt;
+        auto store_ptr = std::static_pointer_cast<JRecordStore>(ho->payload);
         if (sig == "getNumRecords()I") return Value(store->num_records());
         if (sig == "getSize()I") return Value(store->size());
         if (sig == "getSizeAvailable()I") return Value(store->size_available());
@@ -978,13 +1062,14 @@ std::optional<Value> Javax::invoke_on_host(Vm& vm, const Value& recv, const std:
         if (sig == "getName()Ljava/lang/String;") return make_jstring(java_format::from_utf8(store->name()));
         if (sig == "enumerateRecords(Ljavax/microedition/rms/RecordFilter;Ljavax/microedition/rms/RecordComparator;Z)Ljavax/microedition/rms/RecordEnumeration;") {
             return wrap("javax/microedition/rms/RecordEnumeration",
-                        std::make_shared<JRecordEnumeration>(std::static_pointer_cast<const JRecordStore>(store),
+                        std::make_shared<JRecordEnumeration>(std::static_pointer_cast<const JRecordStore>(store_ptr),
                                                              JRecordEnumeration::Filter{},
                                                              JRecordEnumeration::Comparator{}));
         }
     }
     if (cls == "javax/microedition/rms/RecordEnumeration") {
-        auto en = std::static_pointer_cast<JRecordEnumeration>(ho->payload);
+        auto* en = ho->as<JRecordEnumeration>();
+        if (!en) return std::nullopt;
         if (sig == "hasNextElement()Z") return int_v(en->has_next());
         if (sig == "nextRecordId()I") return Value(en->next_record_id());
         if (sig == "nextRecord()[B") {
@@ -997,7 +1082,8 @@ std::optional<Value> Javax::invoke_on_host(Vm& vm, const Value& recv, const std:
         if (sig == "reset()V") { en->reset(); return Value::null(); }
         if (sig == "destroy()V") { en->destroy(); return Value::null(); }
     }
-    if (ho->as<JConnectionObj>() || ho->as<JStreamObj>()) {
+    if ((cls.rfind("javax/microedition/io/", 0) == 0 || cls.rfind("java/io/", 0) == 0) &&
+        (ho->as<JConnectionObj>() || ho->as<JStreamObj>())) {
         Value r;
         if (Libraries::try_invoke_virtual(recv, owner, name, desc, a, r)) return r;
     }

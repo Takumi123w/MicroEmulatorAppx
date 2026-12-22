@@ -12,6 +12,7 @@
 #include "interp/java_format.hpp"
 #include "interp/java_throw.hpp"
 #include "interp/java_util.hpp"
+#include "interp/object_model.hpp"
 #include "interp/vm.hpp"
 
 namespace microemu::interp {
@@ -39,8 +40,169 @@ std::shared_ptr<ArrayObj> char_array(const std::u16string& s) {
     return a;
 }
 
+int any_array_length(const Value& v) {
+    if (!v.is_ref() || !v.as_ref()) return -1;
+    Object* p = v.as_ref().get();
+    if (auto* a = dynamic_cast<ArrayObj*>(p)) return static_cast<int>(a->length());
+    if (auto* a = dynamic_cast<ByteArray*>(p)) return static_cast<int>(a->data.size());
+    if (auto* a = dynamic_cast<CharArray*>(p)) return static_cast<int>(a->data.size());
+    if (auto* a = dynamic_cast<ShortArray*>(p)) return static_cast<int>(a->data.size());
+    if (auto* a = dynamic_cast<IntArray*>(p)) return static_cast<int>(a->data.size());
+    if (auto* a = dynamic_cast<LongArray*>(p)) return static_cast<int>(a->data.size());
+    if (auto* a = dynamic_cast<FloatArray*>(p)) return static_cast<int>(a->data.size());
+    if (auto* a = dynamic_cast<DoubleArray*>(p)) return static_cast<int>(a->data.size());
+    if (auto* a = dynamic_cast<RefArray*>(p)) return static_cast<int>(a->data.size());
+    return -1;
+}
+
+template <typename T>
+void copy_prim_range(PrimArray<T>& src, int sp, PrimArray<T>& dst, int dp, int n) {
+    if (&src == &dst && dp > sp) {
+        for (int i = n - 1; i >= 0; --i) {
+            dst.data[static_cast<std::size_t>(dp + i)] = src.data[static_cast<std::size_t>(sp + i)];
+        }
+    } else {
+        for (int i = 0; i < n; ++i) {
+            dst.data[static_cast<std::size_t>(dp + i)] = src.data[static_cast<std::size_t>(sp + i)];
+        }
+    }
+}
+
+void do_arraycopy(const Value& src_v, int sp, const Value& dst_v, int dp, int n) {
+    if (!src_v.is_ref() || !src_v.as_ref() || !dst_v.is_ref() || !dst_v.as_ref()) {
+        throw JavaThrow("java/lang/NullPointerException", "arraycopy");
+    }
+    const int src_len = any_array_length(src_v);
+    const int dst_len = any_array_length(dst_v);
+    if (src_len < 0 || dst_len < 0) {
+        throw JavaThrow("java/lang/ArrayStoreException", "arraycopy");
+    }
+    if (sp < 0 || dp < 0 || n < 0 || sp > src_len - n || dp > dst_len - n) {
+        throw JavaThrow("java/lang/ArrayIndexOutOfBoundsException", "arraycopy");
+    }
+    if (n == 0) return;
+    Object* s = src_v.as_ref().get();
+    Object* d = dst_v.as_ref().get();
+    if (auto* sa = dynamic_cast<ArrayObj*>(s)) {
+        if (auto* da = dynamic_cast<ArrayObj*>(d)) {
+            if (sa == da && dp > sp) {
+                for (int i = n - 1; i >= 0; --i) da->elements[static_cast<std::size_t>(dp + i)] = sa->elements[static_cast<std::size_t>(sp + i)];
+            } else {
+                for (int i = 0; i < n; ++i) da->elements[static_cast<std::size_t>(dp + i)] = sa->elements[static_cast<std::size_t>(sp + i)];
+            }
+            return;
+        }
+        if (auto* da = dynamic_cast<ByteArray*>(d)) {
+            for (int i = 0; i < n; ++i) da->data[static_cast<std::size_t>(dp + i)] = static_cast<std::int8_t>(as_int(sa->elements[static_cast<std::size_t>(sp + i)]));
+            return;
+        }
+        if (auto* da = dynamic_cast<CharArray*>(d)) {
+            for (int i = 0; i < n; ++i) da->data[static_cast<std::size_t>(dp + i)] = static_cast<std::uint16_t>(as_int(sa->elements[static_cast<std::size_t>(sp + i)]));
+            return;
+        }
+        if (auto* da = dynamic_cast<ShortArray*>(d)) {
+            for (int i = 0; i < n; ++i) da->data[static_cast<std::size_t>(dp + i)] = static_cast<std::int16_t>(as_int(sa->elements[static_cast<std::size_t>(sp + i)]));
+            return;
+        }
+        if (auto* da = dynamic_cast<IntArray*>(d)) {
+            for (int i = 0; i < n; ++i) da->data[static_cast<std::size_t>(dp + i)] = as_int(sa->elements[static_cast<std::size_t>(sp + i)]);
+            return;
+        }
+        if (auto* da = dynamic_cast<LongArray*>(d)) {
+            for (int i = 0; i < n; ++i) da->data[static_cast<std::size_t>(dp + i)] = as_long(sa->elements[static_cast<std::size_t>(sp + i)]);
+            return;
+        }
+        if (auto* da = dynamic_cast<FloatArray*>(d)) {
+            for (int i = 0; i < n; ++i) da->data[static_cast<std::size_t>(dp + i)] = as_float(sa->elements[static_cast<std::size_t>(sp + i)]);
+            return;
+        }
+        if (auto* da = dynamic_cast<DoubleArray*>(d)) {
+            for (int i = 0; i < n; ++i) da->data[static_cast<std::size_t>(dp + i)] = as_double(sa->elements[static_cast<std::size_t>(sp + i)]);
+            return;
+        }
+        if (auto* da = dynamic_cast<RefArray*>(d)) {
+            for (int i = 0; i < n; ++i) da->data[static_cast<std::size_t>(dp + i)] = sa->elements[static_cast<std::size_t>(sp + i)];
+            return;
+        }
+    }
+    if (auto* sa = dynamic_cast<ByteArray*>(s)) {
+        if (auto* da = dynamic_cast<ByteArray*>(d)) { copy_prim_range(*sa, sp, *da, dp, n); return; }
+        if (auto* da = dynamic_cast<ArrayObj*>(d)) {
+            for (int i = 0; i < n; ++i) da->elements[static_cast<std::size_t>(dp + i)] = Value(static_cast<std::int32_t>(sa->data[static_cast<std::size_t>(sp + i)]));
+            return;
+        }
+    }
+    if (auto* sa = dynamic_cast<CharArray*>(s)) {
+        if (auto* da = dynamic_cast<CharArray*>(d)) { copy_prim_range(*sa, sp, *da, dp, n); return; }
+        if (auto* da = dynamic_cast<ArrayObj*>(d)) {
+            for (int i = 0; i < n; ++i) da->elements[static_cast<std::size_t>(dp + i)] = Value(static_cast<std::int32_t>(sa->data[static_cast<std::size_t>(sp + i)]));
+            return;
+        }
+    }
+    if (auto* sa = dynamic_cast<ShortArray*>(s)) {
+        if (auto* da = dynamic_cast<ShortArray*>(d)) { copy_prim_range(*sa, sp, *da, dp, n); return; }
+        if (auto* da = dynamic_cast<ArrayObj*>(d)) {
+            for (int i = 0; i < n; ++i) da->elements[static_cast<std::size_t>(dp + i)] = Value(static_cast<std::int32_t>(sa->data[static_cast<std::size_t>(sp + i)]));
+            return;
+        }
+    }
+    if (auto* sa = dynamic_cast<IntArray*>(s)) {
+        if (auto* da = dynamic_cast<IntArray*>(d)) { copy_prim_range(*sa, sp, *da, dp, n); return; }
+        if (auto* da = dynamic_cast<ArrayObj*>(d)) {
+            for (int i = 0; i < n; ++i) da->elements[static_cast<std::size_t>(dp + i)] = Value(sa->data[static_cast<std::size_t>(sp + i)]);
+            return;
+        }
+    }
+    if (auto* sa = dynamic_cast<LongArray*>(s)) {
+        if (auto* da = dynamic_cast<LongArray*>(d)) { copy_prim_range(*sa, sp, *da, dp, n); return; }
+        if (auto* da = dynamic_cast<ArrayObj*>(d)) {
+            for (int i = 0; i < n; ++i) da->elements[static_cast<std::size_t>(dp + i)] = Value(sa->data[static_cast<std::size_t>(sp + i)]);
+            return;
+        }
+    }
+    if (auto* sa = dynamic_cast<FloatArray*>(s)) {
+        if (auto* da = dynamic_cast<FloatArray*>(d)) { copy_prim_range(*sa, sp, *da, dp, n); return; }
+        if (auto* da = dynamic_cast<ArrayObj*>(d)) {
+            for (int i = 0; i < n; ++i) da->elements[static_cast<std::size_t>(dp + i)] = Value(sa->data[static_cast<std::size_t>(sp + i)]);
+            return;
+        }
+    }
+    if (auto* sa = dynamic_cast<DoubleArray*>(s)) {
+        if (auto* da = dynamic_cast<DoubleArray*>(d)) { copy_prim_range(*sa, sp, *da, dp, n); return; }
+        if (auto* da = dynamic_cast<ArrayObj*>(d)) {
+            for (int i = 0; i < n; ++i) da->elements[static_cast<std::size_t>(dp + i)] = Value(sa->data[static_cast<std::size_t>(sp + i)]);
+            return;
+        }
+    }
+    if (auto* sa = dynamic_cast<RefArray*>(s)) {
+        if (auto* da = dynamic_cast<RefArray*>(d)) {
+            if (sa == da && dp > sp) {
+                for (int i = n - 1; i >= 0; --i) da->data[static_cast<std::size_t>(dp + i)] = sa->data[static_cast<std::size_t>(sp + i)];
+            } else {
+                for (int i = 0; i < n; ++i) da->data[static_cast<std::size_t>(dp + i)] = sa->data[static_cast<std::size_t>(sp + i)];
+            }
+            return;
+        }
+        if (auto* da = dynamic_cast<ArrayObj*>(d)) {
+            for (int i = 0; i < n; ++i) da->elements[static_cast<std::size_t>(dp + i)] = sa->data[static_cast<std::size_t>(sp + i)];
+            return;
+        }
+    }
+    throw JavaThrow("java/lang/ArrayStoreException", "arraycopy");
+}
+
 bool char_array_to_u16(const Value& v, std::u16string& out, int off, int len) {
-    if (!v.is_ref()) return false;
+    if (!v.is_ref() || !v.as_ref()) return false;
+    if (auto* ca = dynamic_cast<CharArray*>(v.as_ref().get())) {
+        int n = static_cast<int>(ca->data.size());
+        if (off < 0 || len < 0 || off > n - len) {
+            throw JavaThrow("java/lang/StringIndexOutOfBoundsException", "offset " + std::to_string(off));
+        }
+        out.clear();
+        out.reserve(static_cast<std::size_t>(len));
+        for (int i = off; i < off + len; ++i) out.push_back(static_cast<char16_t>(ca->data[static_cast<std::size_t>(i)]));
+        return true;
+    }
     auto* a = dynamic_cast<ArrayObj*>(v.as_ref().get());
     if (!a || a->component != 'C') return false;
     int n = static_cast<int>(a->length());
@@ -54,7 +216,16 @@ bool char_array_to_u16(const Value& v, std::u16string& out, int off, int len) {
 }
 
 bool byte_array_to_bytes(const Value& v, std::vector<std::uint8_t>& out, int off, int len) {
-    if (!v.is_ref()) return false;
+    if (!v.is_ref() || !v.as_ref()) return false;
+    if (auto* ba = dynamic_cast<ByteArray*>(v.as_ref().get())) {
+        int n = static_cast<int>(ba->data.size());
+        if (off < 0 || len < 0 || off > n - len) {
+            throw JavaThrow("java/lang/ArrayIndexOutOfBoundsException", "offset " + std::to_string(off));
+        }
+        out.resize(static_cast<std::size_t>(len));
+        for (int i = 0; i < len; ++i) out[static_cast<std::size_t>(i)] = static_cast<std::uint8_t>(ba->data[static_cast<std::size_t>(off + i)]);
+        return true;
+    }
     auto* a = dynamic_cast<ArrayObj*>(v.as_ref().get());
     if (!a || a->component != 'B') return false;
     int n = static_cast<int>(a->length());
@@ -137,6 +308,62 @@ bool math_call(const std::string& name, const std::vector<Value>& a, Value& resu
 
 bool integer_call(const std::string& owner, const std::string& name, const std::vector<Value>& a,
                   Value& result) {
+    if (owner == "java/lang/Short") {
+        if (name == "parseShort") {
+            const int radix = a.size() >= 2 ? as_int(a[1]) : 10;
+            const std::int32_t v = java_format::parse_int(jstring_value(a.at(0)), radix);
+            if (v < -32768 || v > 32767) throw JavaThrow("java/lang/NumberFormatException", "out of range");
+            result = Value(static_cast<std::int32_t>(static_cast<std::int16_t>(v)));
+            return true;
+        }
+        if (name == "valueOf" && !a.empty()) {
+            if (is_string(a[0])) {
+                const int radix = a.size() >= 2 ? as_int(a[1]) : 10;
+                const std::int32_t v = java_format::parse_int(jstring_value(a[0]), radix);
+                if (v < -32768 || v > 32767) throw JavaThrow("java/lang/NumberFormatException", "out of range");
+                result = Value(std::make_shared<JBoxedObj>("short", static_cast<std::int16_t>(v)));
+                return true;
+            }
+            result = Value(std::make_shared<JBoxedObj>("short", static_cast<std::int16_t>(as_int(a[0]))));
+            return true;
+        }
+        if (name == "toString" && !a.empty()) {
+            result = jstr(std::to_string(static_cast<std::int16_t>(as_int(a[0]))));
+            return true;
+        }
+        if (name == "compare" && a.size() >= 2) {
+            result = Value(static_cast<std::int32_t>(static_cast<std::int16_t>(as_int(a[0])) - static_cast<std::int16_t>(as_int(a[1]))));
+            return true;
+        }
+    }
+    if (owner == "java/lang/Byte") {
+        if (name == "parseByte") {
+            const int radix = a.size() >= 2 ? as_int(a[1]) : 10;
+            const std::int32_t v = java_format::parse_int(jstring_value(a.at(0)), radix);
+            if (v < -128 || v > 127) throw JavaThrow("java/lang/NumberFormatException", "out of range");
+            result = Value(static_cast<std::int32_t>(static_cast<std::int8_t>(v)));
+            return true;
+        }
+        if (name == "valueOf" && !a.empty()) {
+            if (is_string(a[0])) {
+                const int radix = a.size() >= 2 ? as_int(a[1]) : 10;
+                const std::int32_t v = java_format::parse_int(jstring_value(a[0]), radix);
+                if (v < -128 || v > 127) throw JavaThrow("java/lang/NumberFormatException", "out of range");
+                result = Value(std::make_shared<JBoxedObj>("byte", static_cast<std::int8_t>(v)));
+                return true;
+            }
+            result = Value(std::make_shared<JBoxedObj>("byte", static_cast<std::int8_t>(as_int(a[0]))));
+            return true;
+        }
+        if (name == "toString" && !a.empty()) {
+            result = jstr(std::to_string(static_cast<std::int8_t>(as_int(a[0]))));
+            return true;
+        }
+        if (name == "compare" && a.size() >= 2) {
+            result = Value(static_cast<std::int32_t>(static_cast<std::int8_t>(as_int(a[0])) - static_cast<std::int8_t>(as_int(a[1]))));
+            return true;
+        }
+    }
     if (owner == "java/lang/Integer") {
         if (name == "parseInt") {
             if (a.size() == 1) { result = Value(java_format::parse_int(jstring_value(a[0]), 10)); return true; }
@@ -538,6 +765,22 @@ bool stream_call(const std::shared_ptr<JStreamObj>& st, const std::string& name,
             result = Value(static_cast<std::int32_t>(st->data[st->pos++]));
             return true;
         }
+        if (!a[0].is_ref() || !a[0].as_ref()) throw JavaThrow("java/lang/NullPointerException", "InputStream.read");
+        if (auto* ba = dynamic_cast<ByteArray*>(a[0].as_ref().get())) {
+            int off = a.size() > 1 ? as_int(a[1]) : 0;
+            int len = a.size() > 2 ? as_int(a[2]) : static_cast<int>(ba->data.size()) - off;
+            if (off < 0 || len < 0 || off > static_cast<int>(ba->data.size()) - len) {
+                throw JavaThrow("java/lang/IndexOutOfBoundsException", "InputStream.read");
+            }
+            if (len == 0) { result = Value(static_cast<std::int32_t>(0)); return true; }
+            int n = static_cast<int>(std::min<std::size_t>(static_cast<std::size_t>(len), st->data.size() - st->pos));
+            for (int i = 0; i < n; ++i) {
+                ba->data[static_cast<std::size_t>(off + i)] = static_cast<std::int8_t>(st->data[st->pos + static_cast<std::size_t>(i)]);
+            }
+            st->pos += static_cast<std::size_t>(n);
+            result = Value(static_cast<std::int32_t>(n));
+            return true;
+        }
         auto* dst = dynamic_cast<ArrayObj*>(a[0].as_ref().get());
         if (!dst) return false;
         int off = a.size() > 1 ? as_int(a[1]) : 0;
@@ -560,6 +803,20 @@ bool stream_call(const std::shared_ptr<JStreamObj>& st, const std::string& name,
         if (a[0].is_int()) {
             if (st->is_output) {
                 st->data.push_back(static_cast<std::uint8_t>(as_int(a[0])));
+            }
+            return true;
+        }
+        if (!a[0].is_ref() || !a[0].as_ref()) throw JavaThrow("java/lang/NullPointerException", "OutputStream.write");
+        if (auto* ba = dynamic_cast<ByteArray*>(a[0].as_ref().get())) {
+            int off = a.size() > 1 ? as_int(a[1]) : 0;
+            int len = a.size() > 2 ? as_int(a[2]) : static_cast<int>(ba->data.size()) - off;
+            if (st->is_output) {
+                for (int i = 0; i < len; ++i) {
+                    int si = off + i;
+                    if (si >= 0 && static_cast<std::size_t>(si) < ba->data.size()) {
+                        st->data.push_back(static_cast<std::uint8_t>(ba->data[static_cast<std::size_t>(si)]));
+                    }
+                }
             }
             return true;
         }
@@ -992,17 +1249,18 @@ Value Libraries::new_instance(Vm& vm, const std::string& cls, const std::string&
     if (cls == "java/lang/Object") return Value(std::make_shared<Object>());
     if (cls == "java/lang/String") {
         if (a.empty()) return jstr(u"");
-        std::u16string chars;
-        if (char_array_to_u16(a[0], chars, a.size() >= 3 ? as_int(a[1]) : 0,
-                              a.size() >= 3 ? as_int(a[2])
-                                            : static_cast<int>(static_cast<ArrayObj*>(a[0].as_ref().get())->length()))) {
-            return jstr(chars);
-        }
-        std::vector<std::uint8_t> bytes;
-        if (byte_array_to_bytes(a[0], bytes, a.size() >= 3 ? as_int(a[1]) : 0,
-                                a.size() >= 3 ? as_int(a[2])
-                                              : static_cast<int>(static_cast<ArrayObj*>(a[0].as_ref().get())->length()))) {
-            return jstr(std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
+        const int alen = any_array_length(a[0]);
+        if (alen >= 0) {
+            const int off = a.size() >= 3 ? as_int(a[1]) : 0;
+            const int len = a.size() >= 3 ? as_int(a[2]) : alen;
+            std::u16string chars;
+            if (char_array_to_u16(a[0], chars, off, len)) {
+                return jstr(chars);
+            }
+            std::vector<std::uint8_t> bytes;
+            if (byte_array_to_bytes(a[0], bytes, off, len)) {
+                return jstr(std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
+            }
         }
         return jstr(str(a[0]));
     }
@@ -1029,7 +1287,8 @@ bool Libraries::try_invoke_static(const std::string& owner, const std::string& n
                                   Value& result) {
     if (owner == "java/lang/Math") return math_call(name, a, result);
     if (owner == "java/lang/Integer" || owner == "java/lang/Long" || owner == "java/lang/Double" ||
-        owner == "java/lang/Float" || owner == "java/lang/Boolean" || owner == "java/lang/Character") {
+        owner == "java/lang/Float" || owner == "java/lang/Boolean" || owner == "java/lang/Character" ||
+        owner == "java/lang/Short" || owner == "java/lang/Byte") {
         return integer_call(owner, name, a, result);
     }
     if (owner == "java/lang/String" && name == "valueOf") {
@@ -1038,15 +1297,7 @@ bool Libraries::try_invoke_static(const std::string& owner, const std::string& n
     }
     if (owner == "java/lang/System") {
         if (name == "arraycopy" && a.size() >= 5) {
-            auto* src = dynamic_cast<ArrayObj*>(a[0].as_ref().get());
-            auto* dst = dynamic_cast<ArrayObj*>(a[2].as_ref().get());
-            if (!src || !dst) throw JavaThrow("java/lang/NullPointerException", "arraycopy");
-            int sp = as_int(a[1]), dp = as_int(a[3]), n = as_int(a[4]);
-            if (sp < 0 || dp < 0 || n < 0 || sp > static_cast<int>(src->length()) - n ||
-                dp > static_cast<int>(dst->length()) - n) {
-                throw JavaThrow("java/lang/ArrayIndexOutOfBoundsException", "arraycopy");
-            }
-            for (int i = 0; i < n; ++i) dst->elements[static_cast<std::size_t>(dp + i)] = src->elements[static_cast<std::size_t>(sp + i)];
+            do_arraycopy(a[0], as_int(a[1]), a[2], as_int(a[3]), as_int(a[4]));
             return true;
         }
         if (name == "currentTimeMillis") {
@@ -1059,8 +1310,24 @@ bool Libraries::try_invoke_static(const std::string& owner, const std::string& n
                                std::chrono::steady_clock::now().time_since_epoch()).count());
             return true;
         }
+        if (name == "identityHashCode") {
+            result = Value(a.empty() || !a[0].is_ref() || !a[0].as_ref()
+                               ? static_cast<std::int32_t>(0)
+                               : static_cast<std::int32_t>(reinterpret_cast<std::uintptr_t>(a[0].as_ref().get()) & 0x7FFFFFFF));
+            return true;
+        }
         if (name == "gc" || name == "exit") { return true; }
-        if (name == "getProperty") { result = jstr(a.size() > 1 ? jstring_value(a[1]) : u""); return true; }
+        if (name == "getProperty") {
+            const std::string key = !a.empty() ? to_ascii(jstring_value(a[0])) : std::string();
+            if (key == "microedition.platform") { result = jstr("Lumia_J2ME"); return true; }
+            if (key == "microedition.configuration") { result = jstr("CLDC-1.1"); return true; }
+            if (key == "microedition.profiles") { result = jstr("MIDP-2.1"); return true; }
+            if (key == "microedition.encoding") { result = jstr("UTF-8"); return true; }
+            if (key == "microedition.locale") { result = jstr("en-US"); return true; }
+            if (key == "java.version") { result = jstr("1.8.0"); return true; }
+            result = a.size() > 1 ? a[1] : Value::null();
+            return true;
+        }
     }
     if (owner == "java/lang/Runtime" && name == "getRuntime") {
         static auto rt = std::make_shared<JRuntimeObj>();
@@ -1524,8 +1791,9 @@ bool Libraries::try_invoke_virtual(const Value& recv, const std::string& owner,
     }
     if (auto* rt = dynamic_cast<JRuntimeObj*>(obj.get())) {
         (void)rt;
-        if (name == "freeMemory") { result = Value(std::numeric_limits<std::int32_t>::max() / 4); return true; }
-        if (name == "totalMemory") { result = Value(std::numeric_limits<std::int32_t>::max() / 2); return true; }
+        if (name == "freeMemory") { result = Value(static_cast<std::int64_t>(std::numeric_limits<std::int32_t>::max() / 4)); return true; }
+        if (name == "totalMemory") { result = Value(static_cast<std::int64_t>(std::numeric_limits<std::int32_t>::max() / 2)); return true; }
+        if (name == "maxMemory") { result = Value(static_cast<std::int64_t>(std::numeric_limits<std::int32_t>::max())); return true; }
         if (name == "gc") { return true; }
         return false;
     }
@@ -1552,11 +1820,23 @@ bool Libraries::try_invoke_virtual(const Value& recv, const std::string& owner,
         if (name == "isDaemon") { result = Value(bool_v(t->daemon)); return true; }
         return false;
     }
-    if (auto* st = dynamic_cast<JStreamObj*>(obj.get())) {
+    if (dynamic_cast<JStreamObj*>(obj.get())) {
         return stream_call(std::static_pointer_cast<JStreamObj>(obj), name, a, result);
     }
-    if (auto* c = dynamic_cast<JConnectionObj*>(obj.get())) {
+    if (dynamic_cast<JConnectionObj*>(obj.get())) {
         return connection_call(std::static_pointer_cast<JConnectionObj>(obj), name, a, result);
+    }
+    if (auto* ho = dynamic_cast<HostObj*>(obj.get())) {
+        if (ho->runtime_class == "java/io/InputStream" || ho->runtime_class == "java/io/OutputStream") {
+            return stream_call(std::static_pointer_cast<JStreamObj>(ho->payload), name, a, result);
+        }
+        if (ho->runtime_class == "javax/microedition/io/Connection") {
+            return connection_call(std::static_pointer_cast<JConnectionObj>(ho->payload), name, a, result);
+        }
+        if (ho->runtime_class == "java/lang/Thread" && ho->payload) {
+            return try_invoke_virtual(Value(std::static_pointer_cast<Object>(ho->payload)),
+                                      owner, name, desc, a, result);
+        }
     }
     (void)owner;
     return JavaUtil::try_invoke_virtual(recv, name, desc, a, result) ||

@@ -99,6 +99,12 @@ add_executable(microemu_tests
 
 target_link_libraries(microemu_tests PRIVATE microemu_core)
 
+add_executable(microemu_jar_runner
+    tools/jar_runner.cpp
+)
+
+target_link_libraries(microemu_jar_runner PRIVATE microemu_core)
+
 add_executable(microemu_lcdui_leaf_tests
     tests/lcdui_leaf_test.cpp
 )

@@ -42,6 +42,8 @@ public:
     // Native peer for an interpreted Canvas / GameCanvas subclass.
     static Value new_interp_canvas(Vm& vm, const std::shared_ptr<JObject>& self,
                                    const std::string& owner);
+    // Native peer for an interpreted MIDlet subclass.
+    static Value new_midlet_host();
     static std::optional<Value> invoke_on_host(Vm& vm, const Value& recv, const std::string& owner,
                                                const std::string& name, const std::string& desc,
                                                const std::vector<Value>& args);
