@@ -10,6 +10,10 @@
 
 #include "interp/runtime_objects.hpp"
 
+namespace microemu::lcdui {
+class Display;
+}
+
 namespace microemu::interp {
 
 class Vm;
@@ -18,6 +22,7 @@ class Javax {
 public:
     static bool is_host_class(const std::string& cls);
     static bool is_host(const Value& v);
+    static microemu::lcdui::Display& display();
 
     // Installs the resource loader for the active jar (wired to Image::set_resource_loader too).
     using ResourceLoader = std::function<std::optional<std::vector<std::uint8_t>>(std::string_view)>;

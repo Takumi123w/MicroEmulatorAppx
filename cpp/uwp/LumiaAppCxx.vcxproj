@@ -76,6 +76,9 @@
     <Image Include="Assets\Square150x150Logo.png" />
     <Image Include="Assets\Wide310x150Logo.png" />
     <Image Include="Assets\SplashScreen.png" />
+    <Content Include="Runtime\rt.jar">
+      <DeploymentContent>true</DeploymentContent>
+    </Content>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />

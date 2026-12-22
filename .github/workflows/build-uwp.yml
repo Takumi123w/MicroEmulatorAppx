@@ -76,6 +76,8 @@ jobs:
             $g.Dispose(); $bmp.Dispose()
           }
           $src.Dispose()
+          New-Item -ItemType Directory -Force -Path "cpp\uwp\Runtime" | Out-Null
+          Copy-Item -Path "uwp-template\Runtime\rt.jar" -Destination "cpp\uwp\Runtime\rt.jar" -Force
 
       - name: Bump manifest version
         shell: pwsh

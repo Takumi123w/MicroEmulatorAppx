@@ -400,6 +400,10 @@ const Javax::ResourceLoader& Javax::resource_loader() {
     return active_resource_loader();
 }
 
+microemu::lcdui::Display& Javax::display() {
+    return session_display();
+}
+
 bool Javax::is_host_class(const std::string& cls) {
     return cls.rfind("javax/", 0) == 0 || cls.rfind("com/nokia/", 0) == 0;
 }

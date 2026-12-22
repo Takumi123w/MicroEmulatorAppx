@@ -1,10 +1,13 @@
 // C++/CX start page and emulator shell. Port of uwp-template/MainPage.xaml.cs.
-// Logic lives in the portable models under cpp/include/shell/; this file is the view.
 #pragma once
 
 #include "MainPage.g.h"
 
+#include <memory>
+
 namespace LumiaApp {
+
+struct EmulatorSession;
 
 public ref class MainPage sealed {
 public:
@@ -15,12 +18,22 @@ public:
     void HandleActivatedFile(Windows::Storage::StorageFile^ file);
 
 private:
-    // Full-log buffer, appended by AppendLog (the view side of the C# log).
+    // Full-log buffer, appended by AppendLog (thread-safe via UI dispatcher).
     void AppendLog(Platform::String^ line);
     void ShowOverlay(Windows::UI::Xaml::UIElement^ overlay, bool visible);
     void ShowStartPage();
     void ShowEmulatorPanel();
     void NotPortedYet(Platform::String^ what);
+
+    // JAR loading and MIDlet execution.
+    void OpenJarFile(Windows::Storage::StorageFile^ file);
+    void PopulateJarSettings();
+    void LaunchCurrentJar();
+    void StopEmulator();
+    void ReadSelectedResolution(int* out_w, int* out_h);
+    bool MapPointerToScreen(Windows::UI::Xaml::Input::PointerRoutedEventArgs^ e, int* out_x, int* out_y);
+    void PresentFramebuffer();
+    void OnRenderTick(Platform::Object^ sender, Platform::Object^ e);
 
     // Start page and emulator panel.
     void BtnOpenJar_Click(Platform::Object^ sender, Windows::UI::Xaml::RoutedEventArgs^ e);
@@ -29,7 +42,7 @@ private:
     void BtnBackToStart_Click(Platform::Object^ sender, Windows::UI::Xaml::RoutedEventArgs^ e);
     void BtnSwitchCamera_Click(Platform::Object^ sender, Windows::UI::Xaml::RoutedEventArgs^ e);
 
-    // Pointer input on the game screen. Mapped to MIDP pointer events by the input model (not yet ported).
+    // Pointer input on the game screen.
     void ScreenImage_PointerPressed(Platform::Object^ sender, Windows::UI::Xaml::Input::PointerRoutedEventArgs^ e);
     void ScreenImage_PointerMoved(Platform::Object^ sender, Windows::UI::Xaml::Input::PointerRoutedEventArgs^ e);
     void ScreenImage_PointerReleased(Platform::Object^ sender, Windows::UI::Xaml::Input::PointerRoutedEventArgs^ e);
@@ -55,6 +68,13 @@ private:
     void BtnSettingsSaveLaunch_Click(Platform::Object^ sender, Windows::UI::Xaml::RoutedEventArgs^ e);
 
     Platform::String^ log_text_;
+    Windows::UI::Xaml::Media::Imaging::WriteableBitmap^ frame_bitmap_;
+    Windows::UI::Xaml::DispatcherTimer^ render_timer_;
+    int frame_width_;
+    int frame_height_;
+    bool pointer_down_;
+    unsigned int active_pointer_id_;
+    Platform::Object^ session_holder_;
 };
 
 }  // namespace LumiaApp
