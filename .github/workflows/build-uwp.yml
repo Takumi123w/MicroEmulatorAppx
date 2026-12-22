@@ -1,15 +1,18 @@
-name: Build UWP GUI appx
+name: Build UWP C++/CX appx
 
 on:
   push:
     branches: [ "port/cxx-combined", "main" ]
     paths:
-      - "uwp-template/**"
+      - "cpp/**"
+      - "uwp-template/Assets/**"
+      - "uwp-template/Package.appxmanifest"
+      - "cpp/uwp/**"
       - ".github/workflows/build-uwp.yml"
   workflow_dispatch:
 
 jobs:
-  build-uwp-appx:
+  build-uwp-cxx-appx:
     runs-on: windows-2022
 
     steps:
@@ -19,14 +22,65 @@ jobs:
       - name: Setup MSBuild
         uses: microsoft/setup-msbuild@v2
 
-      - name: Restore NuGet packages
-        shell: pwsh
-        run: nuget restore uwp-template\LumiaApp.csproj
-
-      - name: Set app version from run number
+      - name: Build C++/CX core static library (ARM/MSVC)
         shell: pwsh
         run: |
-          $manifestPath = (Resolve-Path "uwp-template/Package.appxmanifest").Path
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.ARM -property installationPath
+          if (-not $vsPath) {
+            $vsPath = & $vswhere -latest -products * -property installationPath
+          }
+          $vcvars = Join-Path $vsPath "VC\Auxiliary\Build\vcvarsall.bat"
+          New-Item -ItemType Directory -Force -Path "cpp/build-arm" | Out-Null
+          $objDir = (Resolve-Path "cpp/build-arm").Path
+          $srcRoot = (Resolve-Path "cpp/src").Path
+          $objs = @()
+          foreach ($src in (Get-ChildItem -Path $srcRoot -Recurse -Filter "*.cpp")) {
+            $rel = $src.FullName.Substring($srcRoot.Length + 1).Replace('\', '_').Replace('/', '_')
+            $obj = Join-Path $objDir ($rel -replace '\.cpp$', '.obj')
+            $cmd = "`"$vcvars`" x86_arm && cl.exe /nologo /c /O2 /std:c++20 /EHsc /Icpp/include /Fo`"$obj`" `"$($src.FullName)`""
+            cmd.exe /c $cmd
+            if ($LASTEXITCODE -ne 0) { throw "cl failed for $($src.FullName)" }
+            $objs += $obj
+          }
+          $objList = ($objs | ForEach-Object { "`"$_`"" }) -join " "
+          $cmd = "`"$vcvars`" x86_arm && lib.exe /nologo /out:cpp/build-arm/microemu_core.lib $objList"
+          cmd.exe /c $cmd
+          if ($LASTEXITCODE -ne 0) { throw "lib failed" }
+
+      - name: Generate exact-size app icon & splash PNGs
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          New-Item -ItemType Directory -Force -Path "cpp\uwp\Assets" | Out-Null
+          $src = [System.Drawing.Image]::FromFile((Resolve-Path "microemulatornext.png").Path)
+          $assets = @{
+            "cpp\uwp\Assets\StoreLogo.png" = @(50, 50, 50, "transparent")
+            "cpp\uwp\Assets\Square44x44Logo.png" = @(44, 44, 44, "transparent")
+            "cpp\uwp\Assets\Square150x150Logo.png" = @(150, 150, 150, "transparent")
+            "cpp\uwp\Assets\Wide310x150Logo.png" = @(310, 150, 128, "transparent")
+            "cpp\uwp\Assets\SplashScreen.png" = @(620, 300, 200, "dark")
+          }
+          foreach ($k in $assets.Keys) {
+            $w = $assets[$k][0]; $h = $assets[$k][1]; $iconSize = $assets[$k][2]; $bg = $assets[$k][3]
+            $bmp = New-Object System.Drawing.Bitmap($w, $h, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+            $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
+            $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+            if ($bg -eq "dark") { $g.Clear([System.Drawing.Color]::FromArgb(255, 17, 17, 17)) }
+            else { $g.Clear([System.Drawing.Color]::Transparent) }
+            $x = [int](($w - $iconSize) / 2); $y = [int](($h - $iconSize) / 2)
+            $g.DrawImage($src, $x, $y, $iconSize, $iconSize)
+            $bmp.Save($k, [System.Drawing.Imaging.ImageFormat]::Png)
+            $g.Dispose(); $bmp.Dispose()
+          }
+          $src.Dispose()
+
+      - name: Bump manifest version
+        shell: pwsh
+        run: |
+          $manifestPath = (Resolve-Path "cpp/uwp/Package.appxmanifest").Path
           [xml]$xml = Get-Content -Path $manifestPath -Raw -Encoding UTF8
           $xml.Package.Identity.Version = "1.0.${{ github.run_number }}.0"
           $xml.Save($manifestPath)
@@ -35,7 +89,7 @@ jobs:
       - name: Build and package appx (ARM, Release)
         shell: pwsh
         run: |
-          msbuild uwp-template\LumiaApp.csproj `
+          msbuild cpp\uwp\LumiaAppCxx.vcxproj `
             /p:Configuration=Release `
             /p:Platform=ARM `
             /p:UapAppxPackageBuildMode=SideloadOnly `
@@ -55,5 +109,5 @@ jobs:
       - name: Upload UWP appx artifact
         uses: actions/upload-artifact@v4
         with:
-          name: microemu-uwp-appx
+          name: microemu-uwp-cxx-appx
           path: out/appx/**
