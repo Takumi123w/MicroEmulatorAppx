@@ -7,3 +7,4 @@ uwp-template/AppPackages/
 # Locally supplied corpus of real NetBeans J2ME projects/jars (not part of this repository)
 NetBeansProjects/
 cpp/build
+.claude/

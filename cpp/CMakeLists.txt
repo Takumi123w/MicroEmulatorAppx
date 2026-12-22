@@ -14,6 +14,43 @@ add_library(microemu_core STATIC
     src/midlet_runtime.cpp
     src/vm_interp.cpp
     src/cxx_bridge.cpp
+    src/lcdui/font.cpp
+    src/lcdui/graphics.cpp
+    src/lcdui/png.cpp
+    src/lcdui/text_layout.cpp
+    src/lcdui/item.cpp
+    src/lcdui/displayable.cpp
+    src/lcdui/form.cpp
+    src/lcdui/alert.cpp
+    src/lcdui/canvas.cpp
+    src/lcdui/display.cpp
+    src/lcdui/gauge.cpp
+    src/lcdui/image_item.cpp
+    src/lcdui/custom_item.cpp
+    src/lcdui/text_editor.cpp
+    src/lcdui/text_field.cpp
+    src/lcdui/text_box.cpp
+    src/lcdui/choice_group.cpp
+    src/lcdui/date_field.cpp
+    src/lcdui/image.cpp
+    src/lcdui/list.cpp
+    src/lcdui/game_canvas.cpp
+    src/lcdui/font_atlas.cpp
+    src/lcdui/glyph_font_renderer.cpp
+    src/lcdui/game/layer.cpp
+    src/lcdui/game/layer_manager.cpp
+    src/lcdui/game/sprite.cpp
+    src/lcdui/game/tiled_layer.cpp
+    src/interp/thumb2_assembler.cpp
+    src/interp/thumb2_disasm.cpp
+    src/media/audio_format_scanner.cpp
+    src/media/amr_3gp_muxer.cpp
+    src/media/wav_writer.cpp
+    src/media/adts_mp4_muxer.cpp
+    src/media/midi_stream.cpp
+    src/media/media_common.cpp
+    src/media/audio_converter.cpp
+    src/media/midi_synth.cpp
 )
 
 target_include_directories(microemu_core
@@ -33,5 +70,22 @@ add_executable(microemu_tests
 
 target_link_libraries(microemu_tests PRIVATE microemu_core)
 
+add_executable(microemu_lcdui_leaf_tests
+    tests/lcdui_leaf_test.cpp
+)
+
+target_include_directories(microemu_lcdui_leaf_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+
 enable_testing()
 add_test(NAME microemu_smoke COMMAND microemu_tests)
+add_test(NAME microemu_lcdui_leaf COMMAND microemu_lcdui_leaf_tests)
+
+foreach(t lcdui_leaf_test:tests/lcdui_leaf_test.cpp png_test:tests/png_test.cpp thumb2_test:tests/thumb2_test.cpp media_test:tests/media_test.cpp lcdui_core_test:tests/lcdui_core_test.cpp lcdui_items_test:tests/lcdui_items_test.cpp lcdui_input_test:tests/lcdui_input_test.cpp lcdui_game_test:tests/lcdui_game_test.cpp glyph_font_test:tests/glyph_font_test.cpp)
+    string(REPLACE ":" ";" parts ${t})
+    list(GET parts 0 name)
+    list(GET parts 1 src)
+    add_executable(microemu_${name} ${src})
+    target_include_directories(microemu_${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    target_link_libraries(microemu_${name} PRIVATE microemu_core)
+    add_test(NAME microemu_${name} COMMAND microemu_${name})
+endforeach()
