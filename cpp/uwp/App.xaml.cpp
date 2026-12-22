@@ -1,13 +1,5 @@
 // C++/CX application shell. Port of uwp-template/App.xaml.cs.
 #include "pch.h"
-#if __has_include("App.g.hpp")
-#pragma message("DIAG: App.g.hpp found")
-#else
-#pragma message("DIAG: App.g.hpp NOT found")
-#endif
-#if __has_include("App.g.hpp")
-#include "App.g.hpp"
-#endif
 #include "App.xaml.h"
 #include "MainPage.xaml.h"
 

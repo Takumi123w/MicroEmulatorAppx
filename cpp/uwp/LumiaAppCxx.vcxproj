@@ -58,7 +58,7 @@
     <Link>
       <SubSystem>Windows</SubSystem>
       <GenerateWindowsMetadata>false</GenerateWindowsMetadata>
-      <AdditionalDependencies>$(ProjectDir)..\build-arm\microemu_core.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>$(ProjectDir)..\build-arm\microemu_core.lib;$(IntDir)xaml_defs.obj;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
@@ -82,8 +82,13 @@
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
+    <ClInclude Include="xaml_defs.cpp" Condition="false" />
     <ClCompile Include="App.xaml.cpp" />
     <ClCompile Include="MainPage.xaml.cpp" />
   </ItemGroup>
+  <Target Name="CompileXamlDefinitions" AfterTargets="MarkupCompilePass2" BeforeTargets="Link">
+    <MakeDir Directories="$(IntDir)" />
+    <Exec Command="&quot;$(VC_ExecutablePath_x86_arm)CL.exe&quot; /nologo /c /MD /EHsc /std:c++17 /ZW /D WINAPI_FAMILY=WINAPI_FAMILY_APP /D _UNICODE /D UNICODE /D __WRL_NO_DEFAULT_LIB__ /I&quot;$(ProjectDir)..\include&quot; /I&quot;$(ProjectDir)&quot; /I&quot;$(ProjectDir)Generated Files&quot; /Fo&quot;$(IntDir)xaml_defs.obj&quot; &quot;$(ProjectDir)xaml_defs.cpp&quot;" />
+  </Target>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>
