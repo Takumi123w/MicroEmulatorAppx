@@ -1,4 +1,0 @@
-<resources>
-    <!-- Must equal ApkPackager.IDE_APP_NAME: "Build APK" replaces it with the project name. -->
-    <string name="app_name">IDE J2ME CODE BY TK</string>
-</resources>

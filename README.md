@@ -14,8 +14,6 @@ Goal: run J2ME (MIDlet) games in a Windows Phone / Lumia UWP app, built by GitHu
   removed.
 - `VirtualKeypad.cs`: on-screen keypad under the screen (soft keys, D-pad with fire, 1-9, *, 0, #), like J2ME Loader. Hardware keys still work; F1/F2 act as the soft keys.
 - `.github/workflows/build-uwp.yml`: builds the ARM `.appx` on `windows-2022` and uploads it as an artifact.
-- `reference/playeride/`: the PlayerIDE Android J2ME runtime source (Java `javax.microedition`,
-  `org.microemu`, `interp`, `nanoxml`; Kotlin splash). Read-only reference for the C# port.
 
 ## Status
 

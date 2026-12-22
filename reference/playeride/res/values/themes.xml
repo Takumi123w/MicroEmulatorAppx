@@ -1,9 +1,0 @@
-<resources>
-    <!-- Plain framework theme: the player has no Material Components library. -->
-    <style name="Theme.MyApplication" parent="android:Theme.Material">
-        <item name="android:colorPrimary">#FF6750A4</item>
-        <item name="android:colorPrimaryDark">#FF3F2B6B</item>
-        <item name="android:colorAccent">#FF03DAC6</item>
-        <item name="android:windowBackground">@android:color/black</item>
-    </style>
-</resources>
