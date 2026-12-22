@@ -29,6 +29,22 @@ jobs:
       - name: Run C++/CXX tests
         run: ctest --test-dir cpp/build --output-on-failure
 
+  test-cxx-msvc:
+    runs-on: windows-2022
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure C++/CXX core (MSVC x64)
+        run: cmake -S cpp -B cpp/build-msvc -G "Visual Studio 17 2022" -A x64
+
+      - name: Build C++/CXX core and tests (MSVC)
+        run: cmake --build cpp/build-msvc --config Release --parallel
+
+      - name: Run C++/CXX tests (MSVC)
+        run: ctest --test-dir cpp/build-msvc -C Release --output-on-failure
+
   build-arm-uwp-cxx:
     runs-on: windows-2022
 
@@ -94,20 +110,23 @@ jobs:
             $vsPath = & $vswhere -latest -products * -property installationPath
           }
           $vcvars = Join-Path $vsPath "VC\Auxiliary\Build\vcvarsall.bat"
-          $sources = @(
-            "cpp/src/jar_reader.cpp",
-            "cpp/src/rms_store.cpp",
-            "cpp/src/lcdui_canvas.cpp",
-            "cpp/src/m3g_rasterizer.cpp",
-            "cpp/src/media_audio.cpp",
-            "cpp/src/midlet_runtime.cpp",
-            "cpp/src/vm_interp.cpp",
-            "cpp/src/cxx_bridge.cpp"
-          ) -join " "
           New-Item -ItemType Directory -Force -Path "cpp/build-arm" | Out-Null
-          $cmd = "`"$vcvars`" x86_arm && cl.exe /nologo /c /O2 /std:c++20 /EHsc /Icpp/include /Focpp/build-arm/ $sources && lib.exe /nologo /out:cpp/build-arm/microemu_core.lib cpp/build-arm/*.obj"
+          $objDir = (Resolve-Path "cpp/build-arm").Path
+          $srcRoot = (Resolve-Path "cpp/src").Path
+          $objs = @()
+          foreach ($src in (Get-ChildItem -Path $srcRoot -Recurse -Filter "*.cpp")) {
+            # Keep the relative path in the object name so files with the same basename do not clash.
+            $rel = $src.FullName.Substring($srcRoot.Length + 1).Replace('\', '_').Replace('/', '_')
+            $obj = Join-Path $objDir ($rel -replace '\.cpp$', '.obj')
+            $cmd = "`"$vcvars`" x86_arm && cl.exe /nologo /c /O2 /std:c++20 /EHsc /Icpp/include /Fo`"$obj`" `"$($src.FullName)`""
+            cmd.exe /c $cmd
+            if ($LASTEXITCODE -ne 0) { throw "cl failed for $($src.FullName)" }
+            $objs += $obj
+          }
+          $objList = ($objs | ForEach-Object { "`"$_`"" }) -join " "
+          $cmd = "`"$vcvars`" x86_arm && lib.exe /nologo /out:cpp/build-arm/microemu_core.lib $objList"
           cmd.exe /c $cmd
-
+          if ($LASTEXITCODE -ne 0) { throw "lib failed" }
       - name: Stage ARM C++ / CXX binaries
         shell: pwsh
         run: |
