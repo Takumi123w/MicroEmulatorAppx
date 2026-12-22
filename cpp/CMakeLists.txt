@@ -27,6 +27,11 @@ add_library(microemu_core STATIC
     src/lcdui/gauge.cpp
     src/lcdui/image_item.cpp
     src/lcdui/custom_item.cpp
+    src/lcdui/text_editor.cpp
+    src/lcdui/text_field.cpp
+    src/lcdui/text_box.cpp
+    src/lcdui/choice_group.cpp
+    src/lcdui/date_field.cpp
     src/interp/thumb2_assembler.cpp
     src/interp/thumb2_disasm.cpp
     src/media/audio_format_scanner.cpp
@@ -66,7 +71,7 @@ enable_testing()
 add_test(NAME microemu_smoke COMMAND microemu_tests)
 add_test(NAME microemu_lcdui_leaf COMMAND microemu_lcdui_leaf_tests)
 
-foreach(t lcdui_leaf_test:tests/lcdui_leaf_test.cpp png_test:tests/png_test.cpp thumb2_test:tests/thumb2_test.cpp media_test:tests/media_test.cpp lcdui_core_test:tests/lcdui_core_test.cpp lcdui_items_test:tests/lcdui_items_test.cpp)
+foreach(t lcdui_leaf_test:tests/lcdui_leaf_test.cpp png_test:tests/png_test.cpp thumb2_test:tests/thumb2_test.cpp media_test:tests/media_test.cpp lcdui_core_test:tests/lcdui_core_test.cpp lcdui_items_test:tests/lcdui_items_test.cpp lcdui_input_test:tests/lcdui_input_test.cpp)
     string(REPLACE ":" ";" parts ${t})
     list(GET parts 0 name)
     list(GET parts 1 src)
