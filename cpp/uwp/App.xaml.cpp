@@ -52,13 +52,3 @@ void App::OnFileActivated(FileActivatedEventArgs^ args) {
     }
     Window::Current->Activate();
 }
-
-// C++/CX entry point: starts the XAML application with App as its instance.
-[Platform::MTAThread]
-int main(Platform::Array<Platform::String^>^) {
-    Windows::UI::Xaml::Application::Start(ref new Windows::UI::Xaml::ApplicationInitializationCallback(
-        [](Windows::UI::Xaml::ApplicationInitializationCallbackParams^) {
-            ref new LumiaApp::App();
-        }));
-    return 0;
-}
