@@ -25,23 +25,23 @@ void MainPage::AppendLog(String^ line) {
     }
     text += line->Data();
     log_text_ = ref new String(text.c_str());
-    if (LogOverlay->Visibility == Visibility::Visible) {
+    if (LogOverlay->Visibility == Windows::UI::Xaml::Visibility::Visible) {
         TxtFullLog->Text = log_text_;
     }
 }
 
 void MainPage::ShowOverlay(UIElement^ overlay, bool visible) {
-    overlay->Visibility = visible ? Visibility::Visible : Visibility::Collapsed;
+    overlay->Visibility = visible ? Windows::UI::Xaml::Visibility::Visible : Windows::UI::Xaml::Visibility::Collapsed;
 }
 
 void MainPage::ShowStartPage() {
-    StartPagePanel->Visibility = Visibility::Visible;
-    EmulatorPanel->Visibility = Visibility::Collapsed;
+    StartPagePanel->Visibility = Windows::UI::Xaml::Visibility::Visible;
+    EmulatorPanel->Visibility = Windows::UI::Xaml::Visibility::Collapsed;
 }
 
 void MainPage::ShowEmulatorPanel() {
-    StartPagePanel->Visibility = Visibility::Collapsed;
-    EmulatorPanel->Visibility = Visibility::Visible;
+    StartPagePanel->Visibility = Windows::UI::Xaml::Visibility::Collapsed;
+    EmulatorPanel->Visibility = Windows::UI::Xaml::Visibility::Visible;
 }
 
 void MainPage::NotPortedYet(String^ what) {
@@ -137,7 +137,7 @@ void MainPage::CmbSettingsResolution_SelectionChanged(Object^ sender, SelectionC
         auto tag = dynamic_cast<String^>(item->Tag);
         custom = tag != nullptr && std::wstring(tag->Data()) == L"custom";
     }
-    CustomResolutionPanel->Visibility = custom ? Visibility::Visible : Visibility::Collapsed;
+    CustomResolutionPanel->Visibility = custom ? Windows::UI::Xaml::Visibility::Visible : Windows::UI::Xaml::Visibility::Collapsed;
 }
 
 void MainPage::BtnSettingsClearRms_Click(Object^ sender, RoutedEventArgs^ e) {

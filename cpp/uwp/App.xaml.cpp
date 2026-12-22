@@ -14,17 +14,17 @@ App::App() {
     InitializeComponent();
 }
 
-void App::EnsureRootFrame(Frame^% frame) {
-    frame = dynamic_cast<Frame^>(Window::Current->Content);
+Frame^ App::EnsureRootFrame() {
+    auto frame = dynamic_cast<Frame^>(Window::Current->Content);
     if (frame == nullptr) {
         frame = ref new Frame();
         Window::Current->Content = frame;
     }
+    return frame;
 }
 
 void App::OnLaunched(LaunchActivatedEventArgs^ e) {
-    Frame^ rootFrame = nullptr;
-    EnsureRootFrame(rootFrame);
+    Frame^ rootFrame = EnsureRootFrame();
 
     if (rootFrame->Content == nullptr) {
         rootFrame->Navigate(MainPage::typeid, e->Arguments);
@@ -38,8 +38,7 @@ void App::OnLaunched(LaunchActivatedEventArgs^ e) {
 }
 
 void App::OnFileActivated(FileActivatedEventArgs^ args) {
-    Frame^ rootFrame = nullptr;
-    EnsureRootFrame(rootFrame);
+    Frame^ rootFrame = EnsureRootFrame();
 
     if (rootFrame->Content == nullptr) {
         rootFrame->Navigate(MainPage::typeid);

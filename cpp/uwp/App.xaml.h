@@ -14,7 +14,7 @@ protected:
     virtual void OnFileActivated(Windows::ApplicationModel::Activation::FileActivatedEventArgs^ args) override;
 
 private:
-    void EnsureRootFrame(Windows::UI::Xaml::Controls::Frame^% frame);
+    Windows::UI::Xaml::Controls::Frame^ EnsureRootFrame();
 };
 
 }  // namespace LumiaApp
