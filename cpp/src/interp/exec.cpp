@@ -8,6 +8,7 @@
 #include "interp/class_model.hpp"
 #include "interp/java_format.hpp"
 #include "interp/java_throw.hpp"
+#include "interp/monitors.hpp"
 #include "interp/object_model.hpp"
 #include "interp/vm.hpp"
 
@@ -347,6 +348,27 @@ std::int64_t java_d2l(double x) {
 
 Value run(Vm& vm, JMethod& m, std::vector<Value> locals) {
     if (vm.stopped()) throw VmStoppedException();
+
+    // synchronized methods hold the receiver's monitor (or the Class object's, for static methods)
+    // for the whole call, including when an exception leaves the frame.
+    struct SyncGuard {
+        Ref obj;
+        ~SyncGuard() {
+            if (!obj) return;
+            try {
+                Monitors::exit(obj);
+            } catch (...) {
+            }
+        }
+    } sync_guard;
+    if (m.is_synchronized) {
+        Ref lock_obj = m.is_static ? Ref(ClassObj::of(m.owner->name, m.owner->is_interface))
+                                   : (locals.empty() ? Ref() : locals[0].is_ref() ? locals[0].as_ref() : Ref());
+        if (lock_obj) {
+            Monitors::enter(lock_obj);
+            sync_guard.obj = lock_obj;
+        }
+    }
     const std::vector<std::uint8_t>& code = m.code;
     const auto& cp = m.owner->cp;
     std::vector<Value> stack(static_cast<std::size_t>(m.max_stack) + 4);
@@ -787,12 +809,18 @@ Value run(Vm& vm, JMethod& m, std::vector<Value> locals) {
                         next = at + 3;
                         break;
                     }
-                    case 194:  // monitorenter (single-threaded: null check only)
-                        if (pop().is_null()) throw_npe("monitorenter");
+                    case 194: {  // monitorenter
+                        Value o = pop();
+                        if (o.is_null()) throw_npe("monitorenter");
+                        Monitors::enter(o.as_ref());
                         break;
-                    case 195:  // monitorexit
-                        if (pop().is_null()) throw_npe("monitorexit");
+                    }
+                    case 195: {  // monitorexit
+                        Value o = pop();
+                        if (o.is_null()) throw_npe("monitorexit");
+                        Monitors::exit(o.as_ref());
                         break;
+                    }
                     case 196: {  // wide
                         const int op2 = code.at(at + 1);
                         const std::size_t idx = u16(code, at + 2);

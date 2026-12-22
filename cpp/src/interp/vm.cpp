@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "interp/exec.hpp"
+#include "interp/monitors.hpp"
 
 namespace microemu::interp {
 namespace {
@@ -26,11 +27,6 @@ const typename Map::key_type* find_key_prefix(const Map& map, const std::string&
         if (kv.first.compare(0, prefix.size(), prefix) == 0) return &kv.first;
     }
     return nullptr;
-}
-
-bool is_monitor_call(const std::string& name, const std::string& desc) {
-    const std::string sig = name + desc;
-    return sig == "wait()V" || sig == "wait(J)V" || sig == "wait(JI)V" || sig == "notify()V" || sig == "notifyAll()V";
 }
 
 // Checks an array value against a JVM array descriptor such as "[I" or "[Ljava/lang/String;".
@@ -364,8 +360,7 @@ Value Vm::invoke_virtual_internal(int op, const Value& recv, const std::string& 
         auto rc = classes_.get(rcn);
         return Value(Ref(ClassObj::of(rcn, rc && rc->is_interface)));
     }
-    // Single-threaded port: no other thread can notify, so monitor calls return at once.
-    if (is_monitor_call(name, desc)) return Value();
+    if (Monitors::is_monitor_call(name, desc)) return Monitors::call(recv.as_ref(), name, args);
 
     const Object* target = recv.is_ref() ? recv.as_ref().get() : nullptr;
     if (const auto* lam = dynamic_cast<const JLambda*>(target)) {
