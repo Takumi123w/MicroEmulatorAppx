@@ -16,22 +16,29 @@
 #include <unordered_map>
 #include <vector>
 
+#include "interp/java_collections.hpp"
 #include "interp/runtime_objects.hpp"
 
 namespace microemu::interp {
 
 class Vm;
 
-class JVectorObj final : public Object {
+class JVectorObj : public Object {
 public:
     const char* java_class_name() const noexcept override { return "java/util/Vector"; }
     std::vector<Value> items;
 };
 
+class JStackObj final : public JVectorObj {
+public:
+    const char* java_class_name() const noexcept override { return "java/util/Stack"; }
+};
+
 class JRandomObj final : public Object {
 public:
     const char* java_class_name() const noexcept override { return "java/util/Random"; }
-    explicit JRandomObj(std::int64_t seed = -1);
+    JRandomObj();
+    explicit JRandomObj(std::int64_t seed);
     std::int32_t next_int();
     std::int32_t next_int(std::int32_t bound);
     std::int64_t next_long();
@@ -49,7 +56,7 @@ private:
 class JHashtableObj final : public Object {
 public:
     const char* java_class_name() const noexcept override { return "java/util/Hashtable"; }
-    std::unordered_map<std::u16string, Value> entries;
+    std::unordered_map<Value, Value, ValueHash, ValueEqual> entries;
 };
 
 class JPrintStreamObj final : public Object {

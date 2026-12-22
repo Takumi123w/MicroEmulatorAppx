@@ -5,6 +5,7 @@
 #include <mutex>
 
 #include "interp/java_format.hpp"
+#include "interp/libraries.hpp"
 
 namespace microemu::interp {
 
@@ -31,6 +32,14 @@ std::size_t value_hash(const Value& v) {
     if (v.is_ref()) {
         if (auto* s = dynamic_cast<StringObj*>(v.as_ref().get())) {
             return static_cast<std::size_t>(java_format::string_hash(s->value));
+        }
+        if (auto* b = dynamic_cast<JBoxedObj*>(v.as_ref().get())) {
+            return static_cast<std::size_t>(static_cast<std::uint32_t>(b->value())) ^
+                   std::hash<std::string>{}(b->kind());
+        }
+        if (auto* d = dynamic_cast<JDateObj*>(v.as_ref().get())) {
+            auto x = static_cast<std::uint64_t>(d->time_millis);
+            return static_cast<std::size_t>(x ^ (x >> 32));
         }
         return std::hash<const void*>{}(v.as_ref().get());
     }
@@ -62,6 +71,12 @@ bool value_equal(const Value& a, const Value& b) {
         auto* sa = dynamic_cast<StringObj*>(a.as_ref().get());
         auto* sb = dynamic_cast<StringObj*>(b.as_ref().get());
         if (sa && sb) return sa->value == sb->value;
+        auto* ba = dynamic_cast<JBoxedObj*>(a.as_ref().get());
+        auto* bb = dynamic_cast<JBoxedObj*>(b.as_ref().get());
+        if (ba && bb) return ba->kind() == bb->kind() && ba->value() == bb->value();
+        auto* da = dynamic_cast<JDateObj*>(a.as_ref().get());
+        auto* db = dynamic_cast<JDateObj*>(b.as_ref().get());
+        if (da && db) return da->time_millis == db->time_millis;
         return false;
     }
     return a == b;

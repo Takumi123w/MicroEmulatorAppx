@@ -50,6 +50,9 @@ const std::map<std::string, std::string>& throwable_parent() {
         {"java/lang/EnumConstantNotPresentException", "java/lang/RuntimeException"},
         {"java/lang/TypeNotPresentException", "java/lang/RuntimeException"},
         {"java/util/ConcurrentModificationException", "java/lang/RuntimeException"},
+        {"java/util/NoSuchElementException", "java/lang/RuntimeException"},
+        {"java/util/EmptyStackException", "java/lang/RuntimeException"},
+        {"java/util/MissingResourceException", "java/lang/RuntimeException"},
         {"java/lang/InterruptedException", "java/lang/Exception"},
         {"java/lang/ClassNotFoundException", "java/lang/Exception"},
         {"java/lang/InstantiationException", "java/lang/Exception"},
@@ -231,12 +234,39 @@ bool HostLibrary::is_host_instance(const Value& v, const std::string& cn) {
             return cn == "java/io/PrintStream" || cn == "java/io/OutputStream" || cn == "java/lang/Object";
         }
         if (rc == "java/util/Vector") {
-            return cn == "java/util/Vector" || cn == "java/util/List" || cn == "java/util/Collection";
+            return cn == "java/util/Vector" || cn == "java/util/List" || cn == "java/util/Collection" ||
+                   cn == "java/lang/Cloneable" || cn == "java/io/Serializable";
         }
-        if (rc == "java/util/Hashtable") return cn == "java/util/Hashtable" || cn == "java/util/Map";
+        if (rc == "java/util/Stack") {
+            return cn == "java/util/Stack" || cn == "java/util/Vector" || cn == "java/util/List" ||
+                   cn == "java/util/Collection" || cn == "java/lang/Cloneable" || cn == "java/io/Serializable";
+        }
+        if (rc == "java/util/ArrayList" || rc == "java/util/LinkedList") {
+            return cn == rc || cn == "java/util/List" || cn == "java/util/Collection" ||
+                   cn == "java/lang/Cloneable" || cn == "java/io/Serializable";
+        }
+        if (rc == "java/util/HashSet") {
+            return cn == "java/util/HashSet" || cn == "java/util/Set" || cn == "java/util/Collection" ||
+                   cn == "java/lang/Cloneable" || cn == "java/io/Serializable";
+        }
+        if (rc == "java/util/HashMap") {
+            return cn == "java/util/HashMap" || cn == "java/util/Map" ||
+                   cn == "java/lang/Cloneable" || cn == "java/io/Serializable";
+        }
+        if (rc == "java/util/Hashtable") {
+            return cn == "java/util/Hashtable" || cn == "java/util/Dictionary" || cn == "java/util/Map" ||
+                   cn == "java/lang/Cloneable" || cn == "java/io/Serializable";
+        }
         if (rc == "java/util/Properties") {
             return cn == "java/util/Properties" || cn == "java/util/Hashtable" ||
                    cn == "java/util/Dictionary" || cn == "java/util/Map";
+        }
+        if (rc == "java/util/GregorianCalendar" || rc == "java/util/Calendar") {
+            return cn == "java/util/GregorianCalendar" || cn == "java/util/Calendar" ||
+                   cn == "java/lang/Comparable" || cn == "java/lang/Cloneable";
+        }
+        if (rc == "java/util/Date") {
+            return cn == "java/util/Date" || cn == "java/lang/Comparable" || cn == "java/lang/Cloneable";
         }
         if (rc == "java/util/StringTokenizer") return cn == "java/util/StringTokenizer" || cn == "java/util/Enumeration";
         if (cn == rc || cn == "java/lang/Object") return true;

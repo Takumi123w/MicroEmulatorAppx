@@ -7,6 +7,7 @@
 #include "interp/class_table.hpp"
 #include "interp/host_bridge.hpp"
 #include "interp/java_throw.hpp"
+#include "interp/libraries.hpp"
 #include "interp/vm.hpp"
 
 using namespace microemu::interp;
@@ -126,6 +127,154 @@ int main() {
     CHECK(class_of_throw([&] {
               st("java/lang/Integer", "parseInt", "(Ljava/lang/String;)I", {S(u"nope")});
           }) == "java/lang/NumberFormatException");
+    });
+
+    run("vector_and_stack", [&] {
+        Value v = neu("java/util/Vector", "()V", {});
+        CHECK(class_of_throw([&] { vc(v, "java/util/Vector", "firstElement", "()Ljava/lang/Object;", {}); }) ==
+              "java/util/NoSuchElementException");
+        CHECK(class_of_throw([&] { vc(v, "java/util/Vector", "lastElement", "()Ljava/lang/Object;", {}); }) ==
+              "java/util/NoSuchElementException");
+        CHECK(class_of_throw([&] { vc(v, "java/util/Vector", "elementAt", "(I)Ljava/lang/Object;", {I(0)}); }) ==
+              "java/lang/ArrayIndexOutOfBoundsException");
+        CHECK(class_of_throw([&] { vc(v, "java/util/Vector", "insertElementAt", "(Ljava/lang/Object;I)V", {S(u"a"), I(5)}); }) ==
+              "java/lang/ArrayIndexOutOfBoundsException");
+        vc(v, "java/util/Vector", "addElement", "(Ljava/lang/Object;)V", {S(u"a")});
+        vc(v, "java/util/Vector", "addElement", "(Ljava/lang/Object;)V", {S(u"b")});
+        Value it = vc(v, "java/util/Vector", "iterator", "()Ljava/util/Iterator;", {});
+        CHECK(class_of_throw([&] { vc(it, "java/util/Iterator", "remove", "()V", {}); }) ==
+              "java/lang/IllegalStateException");
+        CHECK(jstring_value(vc(it, "java/util/Iterator", "next", "()Ljava/lang/Object;", {})) == u"a");
+        vc(it, "java/util/Iterator", "remove", "()V", {});
+        CHECK(vc(v, "java/util/Vector", "size", "()I", {}).as_int() == 1);
+        CHECK(jstring_value(vc(v, "java/util/Vector", "elementAt", "(I)Ljava/lang/Object;", {I(0)})) == u"b");
+
+        Value stk = neu("java/util/Stack", "()V", {});
+        CHECK(vc(stk, "java/util/Stack", "empty", "()Z", {}).as_int() == 1);
+        CHECK(class_of_throw([&] { vc(stk, "java/util/Stack", "pop", "()Ljava/lang/Object;", {}); }) ==
+              "java/util/EmptyStackException");
+        vc(stk, "java/util/Stack", "push", "(Ljava/lang/Object;)Ljava/lang/Object;", {S(u"first")});
+        vc(stk, "java/util/Stack", "push", "(Ljava/lang/Object;)Ljava/lang/Object;", {S(u"second")});
+        CHECK(vc(stk, "java/util/Stack", "search", "(Ljava/lang/Object;)I", {S(u"first")}).as_int() == 2);
+        CHECK(jstring_value(vc(stk, "java/util/Stack", "peek", "()Ljava/lang/Object;", {})) == u"second");
+        CHECK(jstring_value(vc(stk, "java/util/Stack", "pop", "()Ljava/lang/Object;", {})) == u"second");
+        CHECK(vc(stk, "java/util/Stack", "size", "()I", {}).as_int() == 1);
+    });
+
+    run("hashtable_typed_keys", [&] {
+        Value h = neu("java/util/Hashtable", "()V", {});
+        CHECK(class_of_throw([&] {
+                  vc(h, "java/util/Hashtable", "put", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;",
+                     {Value::null(), S(u"v")});
+              }) == "java/lang/NullPointerException");
+        vc(h, "java/util/Hashtable", "put", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;",
+           {I(1), S(u"one-int")});
+        vc(h, "java/util/Hashtable", "put", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;",
+           {S(u"1"), S(u"one-str")});
+        CHECK(vc(h, "java/util/Hashtable", "size", "()I", {}).as_int() == 2);
+        CHECK(jstring_value(vc(h, "java/util/Hashtable", "get", "(Ljava/lang/Object;)Ljava/lang/Object;", {I(1)})) == u"one-int");
+        CHECK(jstring_value(vc(h, "java/util/Hashtable", "get", "(Ljava/lang/Object;)Ljava/lang/Object;", {S(u"1")})) == u"one-str");
+        Value keys = vc(h, "java/util/Hashtable", "keys", "()Ljava/util/Enumeration;", {});
+        bool saw_int = false, saw_str = false;
+        while (vc(keys, "java/util/Enumeration", "hasMoreElements", "()Z", {}).as_int() != 0) {
+            Value k = vc(keys, "java/util/Enumeration", "nextElement", "()Ljava/lang/Object;", {});
+            if (k.is_int() && k.as_int() == 1) saw_int = true;
+            if (k.is_ref() && jstring_value(k) == u"1") saw_str = true;
+        }
+        CHECK(saw_int && saw_str);
+    });
+
+    run("date_and_random", [&] {
+        Value now = neu("java/util/Date", "()V", {});
+        CHECK(vc(now, "java/util/Date", "getTime", "()J", {}).as_long() > 0);
+        Value d1 = neu("java/util/Date", "(J)V", {J(1000)});
+        Value d2 = neu("java/util/Date", "(J)V", {J(2000)});
+        CHECK(vc(d1, "java/util/Date", "compareTo", "(Ljava/util/Date;)I", {d2}).as_int() < 0);
+
+        Value r1 = neu("java/util/Random", "(J)V", {J(-1)});
+        Value r2 = neu("java/util/Random", "(J)V", {J(-1)});
+        CHECK(vc(r1, "java/util/Random", "nextInt", "()I", {}).as_int() ==
+              vc(r2, "java/util/Random", "nextInt", "()I", {}).as_int());
+    });
+
+    run("arraylist_and_linkedlist", [&] {
+        Value list = neu("java/util/ArrayList", "()V", {});
+        CHECK(class_of_throw([&] { vc(list, "java/util/ArrayList", "get", "(I)Ljava/lang/Object;", {I(0)}); }) ==
+              "java/lang/IndexOutOfBoundsException");
+        CHECK(class_of_throw([&] { vc(list, "java/util/ArrayList", "add", "(ILjava/lang/Object;)V", {I(3), S(u"x")}); }) ==
+              "java/lang/IndexOutOfBoundsException");
+        vc(list, "java/util/ArrayList", "add", "(Ljava/lang/Object;)Z", {S(u"a")});
+        vc(list, "java/util/ArrayList", "add", "(Ljava/lang/Object;)Z", {S(u"b")});
+        vc(list, "java/util/ArrayList", "add", "(Ljava/lang/Object;)Z", {S(u"a")});
+        CHECK(vc(list, "java/util/ArrayList", "lastIndexOf", "(Ljava/lang/Object;)I", {S(u"a")}).as_int() == 2);
+        Value sub = vc(list, "java/util/ArrayList", "subList", "(II)Ljava/util/List;", {I(1), I(3)});
+        CHECK(vc(sub, "java/util/List", "size", "()I", {}).as_int() == 2);
+        CHECK(jstring_value(vc(list, "java/util/ArrayList", "toString", "()Ljava/lang/String;", {})) == u"[a, b, a]");
+
+        Value ll = neu("java/util/LinkedList", "()V", {});
+        vc(ll, "java/util/LinkedList", "addFirst", "(Ljava/lang/Object;)V", {S(u"head")});
+        vc(ll, "java/util/LinkedList", "addLast", "(Ljava/lang/Object;)V", {S(u"tail")});
+        CHECK(jstring_value(vc(ll, "java/util/LinkedList", "getFirst", "()Ljava/lang/Object;", {})) == u"head");
+        CHECK(jstring_value(vc(ll, "java/util/LinkedList", "getLast", "()Ljava/lang/Object;", {})) == u"tail");
+        CHECK(jstring_value(vc(ll, "java/util/LinkedList", "poll", "()Ljava/lang/Object;", {})) == u"head");
+        CHECK(jstring_value(vc(ll, "java/util/LinkedList", "removeLast", "()Ljava/lang/Object;", {})) == u"tail");
+        CHECK(vc(ll, "java/util/LinkedList", "peek", "()Ljava/lang/Object;", {}).is_null());
+    });
+
+    run("arrays_and_collections", [&] {
+        auto arr = std::make_shared<ArrayObj>('L', 3);
+        arr->elements[0] = S(u"cherry");
+        arr->elements[1] = S(u"apple");
+        arr->elements[2] = S(u"banana");
+        Value av(arr);
+        st("java/util/Arrays", "sort", "([Ljava/lang/Object;)V", {av});
+        CHECK(jstring_value(arr->elements[0]) == u"apple");
+        CHECK(jstring_value(arr->elements[1]) == u"banana");
+        CHECK(jstring_value(arr->elements[2]) == u"cherry");
+        CHECK(st("java/util/Arrays", "binarySearch", "([Ljava/lang/Object;Ljava/lang/Object;)I", {av, S(u"banana")}).as_int() == 1);
+        CHECK(st("java/util/Arrays", "binarySearch", "([Ljava/lang/Object;IILjava/lang/Object;)I", {av, I(0), I(2), S(u"cherry")}).as_int() < 0);
+
+        Value list = st("java/util/Arrays", "asList", "([Ljava/lang/Object;)Ljava/util/List;", {av});
+        CHECK(vc(list, "java/util/List", "size", "()I", {}).as_int() == 3);
+        st("java/util/Collections", "reverse", "(Ljava/util/List;)V", {list});
+        CHECK(jstring_value(vc(list, "java/util/List", "get", "(I)Ljava/lang/Object;", {I(0)})) == u"cherry");
+        st("java/util/Collections", "sort", "(Ljava/util/List;)V", {list});
+        CHECK(jstring_value(vc(list, "java/util/List", "get", "(I)Ljava/lang/Object;", {I(0)})) == u"apple");
+        CHECK(jstring_value(st("java/util/Collections", "min", "(Ljava/util/Collection;)Ljava/lang/Object;", {list})) == u"apple");
+        CHECK(jstring_value(st("java/util/Collections", "max", "(Ljava/util/Collection;)Ljava/lang/Object;", {list})) == u"cherry");
+        st("java/util/Collections", "rotate", "(Ljava/util/List;I)V", {list, I(1)});
+        CHECK(jstring_value(vc(list, "java/util/List", "get", "(I)Ljava/lang/Object;", {I(0)})) == u"cherry");
+        st("java/util/Collections", "swap", "(Ljava/util/List;II)V", {list, I(0), I(1)});
+        CHECK(jstring_value(vc(list, "java/util/List", "get", "(I)Ljava/lang/Object;", {I(0)})) == u"apple");
+    });
+
+    run("calendar_and_properties", [&] {
+        Value tz = st("java/util/TimeZone", "getTimeZone", "(Ljava/lang/String;)Ljava/util/TimeZone;", {S(u"GMT")});
+        Value cal = st("java/util/Calendar", "getInstance", "(Ljava/util/TimeZone;)Ljava/util/Calendar;", {tz});
+        vc(cal, "java/util/Calendar", "set", "(III)V", {I(2024), I(0), I(31)});  // 2024-01-31 (leap year)
+        CHECK(vc(cal, "java/util/Calendar", "get", "(I)I", {I(3)}).as_int() == 5);  // WEEK_OF_YEAR
+        vc(cal, "java/util/Calendar", "add", "(II)V", {I(2), I(1)});  // +1 month -> 2024-02-29
+        CHECK(vc(cal, "java/util/Calendar", "get", "(I)I", {I(2)}).as_int() == 1);
+        CHECK(vc(cal, "java/util/Calendar", "get", "(I)I", {I(5)}).as_int() == 29);
+        CHECK(vc(cal, "java/util/Calendar", "getActualMaximum", "(I)I", {I(5)}).as_int() == 29);
+        vc(cal, "java/util/Calendar", "set", "(II)V", {I(6), I(1)});  // DAY_OF_YEAR = 1 -> Jan 1
+        CHECK(vc(cal, "java/util/Calendar", "get", "(I)I", {I(2)}).as_int() == 0);
+        CHECK(vc(cal, "java/util/Calendar", "get", "(I)I", {I(5)}).as_int() == 1);
+
+        std::string prop_src = "hello = world\\\n continued\nspacekey val\\n2\nuni=\\u0041\\u0042\n";
+        auto stream = std::make_shared<JStreamObj>(
+            false, std::vector<std::uint8_t>(prop_src.begin(), prop_src.end()));
+        Value wrapped(std::make_shared<HostObj>("java/io/InputStream", stream));
+        Value props = neu("java/util/Properties", "()V", {});
+        vc(props, "java/util/Properties", "load", "(Ljava/io/InputStream;)V", {wrapped});
+        CHECK(jstring_value(vc(props, "java/util/Properties", "getProperty", "(Ljava/lang/String;)Ljava/lang/String;", {S(u"hello")})) ==
+              u"worldcontinued");
+        CHECK(jstring_value(vc(props, "java/util/Properties", "getProperty", "(Ljava/lang/String;)Ljava/lang/String;", {S(u"spacekey")})) ==
+              u"val\n2");
+        CHECK(jstring_value(vc(props, "java/util/Properties", "getProperty", "(Ljava/lang/String;)Ljava/lang/String;", {S(u"uni")})) ==
+              u"AB");
+        Value names = vc(props, "java/util/Properties", "stringPropertyNames", "()Ljava/util/Set;", {});
+        CHECK(vc(names, "java/util/Set", "size", "()I", {}).as_int() == 3);
     });
 
     if (failures == 0) {

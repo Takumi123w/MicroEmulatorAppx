@@ -32,6 +32,11 @@ public:
     int get_field(int field) const;
     void set_field(int field, int value);
     void set_fields(int year, int month0, int day, int hour, int minute, int second, int millis = 0);
+    void add(int field, int amount);
+    void roll(int field, int amount);
+    int get_minimum(int field) const;
+    int get_maximum(int field) const;
+    int get_actual_maximum(int field) const;
 
     std::int64_t time_millis;
     std::shared_ptr<JTimeZoneObj> zone;
@@ -66,6 +71,7 @@ public:
                                                const std::optional<std::u16string>& def = std::nullopt) const;
     std::optional<std::u16string> set_property(const std::u16string& key, const std::u16string& value);
     void load(const std::vector<std::uint8_t>& bytes);
+    std::vector<std::uint8_t> store(const std::u16string& comments = u"") const;
 
     std::map<std::u16string, std::u16string> entries;
     std::shared_ptr<JPropertiesObj> defaults;

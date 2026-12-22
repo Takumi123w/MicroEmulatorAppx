@@ -52,6 +52,16 @@ int day_of_year(int y, unsigned m, unsigned d) noexcept {
     return static_cast<int>(days_from_civil(y, m, d) - days_from_civil(y, 1, 1)) + 1;
 }
 
+bool is_leap_year(int y) noexcept {
+    return (y % 4 == 0 && y % 100 != 0) || (y % 400 == 0);
+}
+
+int days_in_month(int y, unsigned m) noexcept {
+    static const int kDays[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    if (m == 2 && is_leap_year(y)) return 29;
+    return (m >= 1 && m <= 12) ? kDays[m - 1] : 30;
+}
+
 std::int64_t current_time_millis() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(
                std::chrono::system_clock::now().time_since_epoch()).count();
@@ -92,14 +102,18 @@ JTimeZoneObj::JTimeZoneObj(std::string tz_id, std::int32_t offset_ms)
     : id(tz_id.empty() ? "UTC" : std::move(tz_id)), raw_offset_ms(offset_ms) {}
 
 std::shared_ptr<JTimeZoneObj> JTimeZoneObj::default_zone() {
-    // UWP/Windows Phone devices run in UTC in the emulator; local offset is read from the CRT.
-    // Portable offset (localtime_r and tm_gmtoff are not available on MSVC): the UTC wall-clock
-    // fields of `now`, read back as local time, differ from `now` by the local UTC offset.
     std::time_t now = std::time(nullptr);
-    std::tm gm = *std::gmtime(&now);
-    const std::tm lt = *std::localtime(&now);
-    gm.tm_isdst = lt.tm_isdst;
-    const std::time_t gm_as_local = std::mktime(&gm);
+    std::tm gm_buf{};
+    std::tm lt_buf{};
+#if defined(_WIN32)
+    gmtime_s(&gm_buf, &now);
+    localtime_s(&lt_buf, &now);
+#else
+    gmtime_r(&now, &gm_buf);
+    localtime_r(&now, &lt_buf);
+#endif
+    gm_buf.tm_isdst = lt_buf.tm_isdst;
+    const std::time_t gm_as_local = std::mktime(&gm_buf);
     std::int32_t offset = static_cast<std::int32_t>(now - gm_as_local) * 1000;
     return std::make_shared<JTimeZoneObj>("UTC", offset);
 }
@@ -141,9 +155,20 @@ int JCalendarObj::get_field(int field) const {
         case 0: return 1;  // ERA = AD
         case 1: return cd.year;
         case 2: return static_cast<int>(cd.month) - 1;
+        case 3: {  // WEEK_OF_YEAR (first day = Sunday, minimal = 1)
+            int doy = day_of_year(cd.year, cd.month, cd.day);
+            int jan1_dow = day_of_week(days_from_civil(cd.year, 1, 1));
+            return (doy + jan1_dow - 2) / 7 + 1;
+        }
+        case 4: {  // WEEK_OF_MONTH
+            int dom = static_cast<int>(cd.day);
+            int first_dow = day_of_week(days_from_civil(cd.year, cd.month, 1));
+            return (dom + first_dow - 2) / 7 + 1;
+        }
         case 5: return static_cast<int>(cd.day);
         case 6: return day_of_year(cd.year, cd.month, cd.day);
         case 7: return day_of_week(days);
+        case 8: return (static_cast<int>(cd.day) - 1) / 7 + 1;  // DAY_OF_WEEK_IN_MONTH
         case 9: return h >= 12 ? 1 : 0;
         case 10: return h % 12;
         case 11: return h;
@@ -171,15 +196,119 @@ void JCalendarObj::set_field(int field, int value) {
         case 1: y = value; break;
         case 2: mo = value + 1; break;
         case 5: d = value; break;
+        case 6: {  // DAY_OF_YEAR
+            CivilDate ncd = civil_from_days(days_from_civil(y, 1, 1) + (value - 1));
+            y = ncd.year; mo = static_cast<int>(ncd.month); d = static_cast<int>(ncd.day);
+            break;
+        }
+        case 7: {  // DAY_OF_WEEK
+            int cur_dow = day_of_week(days);
+            CivilDate ncd = civil_from_days(days + (value - cur_dow));
+            y = ncd.year; mo = static_cast<int>(ncd.month); d = static_cast<int>(ncd.day);
+            break;
+        }
         case 10: h = (h >= 12 ? 12 : 0) + (value % 12); break;
         case 11: h = value; break;
         case 12: mi = value; break;
         case 13: s = value; break;
         case 14: ms = value; break;
         case 9: h = (value == 1 ? 12 : 0) + (h % 12); break;
+        case 15:  // ZONE_OFFSET
+            zone = std::make_shared<JTimeZoneObj>(zone->id, value);
+            return;
         default: break;
     }
     set_fields(y, mo - 1, d, h, mi, s, ms);
+}
+
+void JCalendarObj::add(int field, int amount) {
+    if (amount == 0) return;
+    switch (field) {
+        case 1: {  // YEAR
+            int y = get_field(1) + amount;
+            int mo = get_field(2) + 1;
+            int d = std::min(get_field(5), days_in_month(y, static_cast<unsigned>(mo)));
+            set_fields(y, mo - 1, d, get_field(11), get_field(12), get_field(13), get_field(14));
+            break;
+        }
+        case 2: {  // MONTH
+            int total = get_field(1) * 12 + get_field(2) + amount;
+            int y = total >= 0 ? total / 12 : (total - 11) / 12;
+            int mo0 = total - y * 12;
+            int d = std::min(get_field(5), days_in_month(y, static_cast<unsigned>(mo0 + 1)));
+            set_fields(y, mo0, d, get_field(11), get_field(12), get_field(13), get_field(14));
+            break;
+        }
+        case 3:
+        case 4:
+        case 8: time_millis += static_cast<std::int64_t>(amount) * 7LL * 86400000LL; break;
+        case 5:
+        case 6:
+        case 7: time_millis += static_cast<std::int64_t>(amount) * 86400000LL; break;
+        case 9: time_millis += static_cast<std::int64_t>(amount) * 12LL * 3600000LL; break;
+        case 10:
+        case 11: time_millis += static_cast<std::int64_t>(amount) * 3600000LL; break;
+        case 12: time_millis += static_cast<std::int64_t>(amount) * 60000LL; break;
+        case 13: time_millis += static_cast<std::int64_t>(amount) * 1000LL; break;
+        case 14: time_millis += static_cast<std::int64_t>(amount); break;
+        default: break;
+    }
+}
+
+void JCalendarObj::roll(int field, int amount) {
+    if (amount == 0) return;
+    int min_v = get_minimum(field);
+    int max_v = get_actual_maximum(field);
+    int range = max_v - min_v + 1;
+    if (range <= 0) return;
+    int cur = get_field(field);
+    int next = min_v + (((cur - min_v + amount) % range) + range) % range;
+    set_field(field, next);
+}
+
+int JCalendarObj::get_minimum(int field) const {
+    switch (field) {
+        case 0: return 0;
+        case 1: return 1;
+        case 2: return 0;
+        case 3: case 4: case 5: case 6: case 7: case 8: return 1;
+        case 9: case 10: case 11: case 12: case 13: case 14: return 0;
+        case 15: return -12 * 3600000;
+        case 16: return 0;
+        default: return 0;
+    }
+}
+
+int JCalendarObj::get_maximum(int field) const {
+    switch (field) {
+        case 0: return 1;
+        case 1: return 9999;
+        case 2: return 11;
+        case 3: return 53;
+        case 4: return 6;
+        case 5: return 31;
+        case 6: return 366;
+        case 7: return 7;
+        case 8: return 5;
+        case 9: return 1;
+        case 10: return 11;
+        case 11: return 23;
+        case 12: return 59;
+        case 13: return 59;
+        case 14: return 999;
+        case 15: return 14 * 3600000;
+        case 16: return 3600000;
+        default: return 0;
+    }
+}
+
+int JCalendarObj::get_actual_maximum(int field) const {
+    switch (field) {
+        case 5: return days_in_month(get_field(1), static_cast<unsigned>(get_field(2) + 1));
+        case 6: return is_leap_year(get_field(1)) ? 366 : 365;
+        case 8: return (days_in_month(get_field(1), static_cast<unsigned>(get_field(2) + 1)) - 1) / 7 + 1;
+        default: return get_maximum(field);
+    }
 }
 
 void JCalendarObj::set_fields(int y, int m0, int d, int h, int mi, int s, int ms) {
@@ -262,25 +391,140 @@ std::optional<std::u16string> JPropertiesObj::set_property(const std::u16string&
     return prev;
 }
 
+namespace {
+int hex_digit(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+std::u16string unescape_prop(const std::string& raw) {
+    std::u16string out;
+    out.reserve(raw.size());
+    for (std::size_t i = 0; i < raw.size(); ++i) {
+        char c = raw[i];
+        if (c == '\\' && i + 1 < raw.size()) {
+            char next = raw[++i];
+            switch (next) {
+                case 't': out.push_back(u'\t'); break;
+                case 'r': out.push_back(u'\r'); break;
+                case 'n': out.push_back(u'\n'); break;
+                case 'f': out.push_back(u'\f'); break;
+                case 'u':
+                    if (i + 4 < raw.size()) {
+                        int d0 = hex_digit(raw[i + 1]), d1 = hex_digit(raw[i + 2]);
+                        int d2 = hex_digit(raw[i + 3]), d3 = hex_digit(raw[i + 4]);
+                        if (d0 >= 0 && d1 >= 0 && d2 >= 0 && d3 >= 0) {
+                            out.push_back(static_cast<char16_t>((d0 << 12) | (d1 << 8) | (d2 << 4) | d3));
+                            i += 4;
+                            break;
+                        }
+                    }
+                    out.push_back(u'u');
+                    break;
+                default: out.push_back(static_cast<char16_t>(static_cast<unsigned char>(next))); break;
+            }
+        } else {
+            out.push_back(static_cast<char16_t>(static_cast<unsigned char>(c)));
+        }
+    }
+    return out;
+}
+
+std::string escape_prop(const std::u16string& s, bool escape_space) {
+    std::string out;
+    out.reserve(s.size());
+    for (std::size_t i = 0; i < s.size(); ++i) {
+        char16_t c = s[i];
+        switch (c) {
+            case u'\\': out += "\\\\"; break;
+            case u'\t': out += "\\t"; break;
+            case u'\n': out += "\\n"; break;
+            case u'\r': out += "\\r"; break;
+            case u'\f': out += "\\f"; break;
+            case u'=': out += "\\="; break;
+            case u':': out += "\\:"; break;
+            case u'#': out += "\\#"; break;
+            case u'!': out += "\\!"; break;
+            case u' ':
+                if (escape_space || i == 0) out += "\\ ";
+                else out.push_back(' ');
+                break;
+            default:
+                if (c < 0x20 || c > 0x7E) {
+                    char buf[8];
+                    std::snprintf(buf, sizeof(buf), "\\u%04x", static_cast<unsigned>(c));
+                    out += buf;
+                } else {
+                    out.push_back(static_cast<char>(c));
+                }
+                break;
+        }
+    }
+    return out;
+}
+
+bool ends_with_unescaped_backslash(const std::string& line) {
+    std::size_t bs = 0;
+    for (std::size_t i = line.size(); i > 0 && line[i - 1] == '\\'; --i) ++bs;
+    return (bs % 2) == 1;
+}
+}  // namespace
+
 void JPropertiesObj::load(const std::vector<std::uint8_t>& bytes) {
     std::istringstream iss(std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
     std::string line;
+    std::string logical;
     while (std::getline(iss, line)) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
-        std::size_t a = line.find_first_not_of(" \t\f");
-        if (a == std::string::npos || line[a] == '#' || line[a] == '!') continue;
-        std::size_t eq = line.find_first_of("=:", a);
-        std::string key, val;
-        if (eq == std::string::npos) {
-            key = line.substr(a);
+        if (logical.empty()) {
+            std::size_t a = line.find_first_not_of(" \t\f");
+            if (a == std::string::npos || line[a] == '#' || line[a] == '!') continue;
+            logical = line.substr(a);
         } else {
-            std::size_t b = line.find_last_not_of(" \t\f", eq);
-            key = b == std::string::npos ? "" : line.substr(a, b - a + 1);
-            std::size_t v = line.find_first_not_of(" \t\f", eq + 1);
-            val = v == std::string::npos ? "" : line.substr(v);
+            std::size_t a = line.find_first_not_of(" \t\f");
+            logical += (a == std::string::npos ? "" : line.substr(a));
         }
-        entries[java_format::from_utf8(key)] = java_format::from_utf8(val);
+        if (ends_with_unescaped_backslash(logical)) {
+            logical.pop_back();
+            continue;
+        }
+        std::size_t pos = 0;
+        std::string key, val;
+        bool escaped = false;
+        while (pos < logical.size()) {
+            char c = logical[pos];
+            if (escaped) {
+                escaped = false;
+                ++pos;
+                continue;
+            }
+            if (c == '\\') { escaped = true; ++pos; continue; }
+            if (c == '=' || c == ':' || c == ' ' || c == '\t' || c == '\f') break;
+            ++pos;
+        }
+        key = logical.substr(0, pos);
+        while (pos < logical.size() && (logical[pos] == ' ' || logical[pos] == '\t' || logical[pos] == '\f')) ++pos;
+        if (pos < logical.size() && (logical[pos] == '=' || logical[pos] == ':')) {
+            ++pos;
+            while (pos < logical.size() && (logical[pos] == ' ' || logical[pos] == '\t' || logical[pos] == '\f')) ++pos;
+        }
+        val = pos < logical.size() ? logical.substr(pos) : "";
+        entries[unescape_prop(key)] = unescape_prop(val);
+        logical.clear();
     }
+}
+
+std::vector<std::uint8_t> JPropertiesObj::store(const std::u16string& comments) const {
+    std::string out;
+    if (!comments.empty()) {
+        out += "#" + java_format::to_utf8(comments) + "\n";
+    }
+    for (const auto& kv : entries) {
+        out += escape_prop(kv.first, true) + "=" + escape_prop(kv.second, false) + "\n";
+    }
+    return std::vector<std::uint8_t>(out.begin(), out.end());
 }
 
 std::optional<std::int32_t> JavaUtil::get_static_field(const std::string& owner,
@@ -312,10 +556,53 @@ Value JavaUtil::new_instance(const std::string& cls, const std::vector<Value>& a
 }
 
 namespace {
+int compare_values(const Value& a, const Value& b) {
+    if (a.is_int() && b.is_int()) { auto x = as_int(a), y = as_int(b); return x < y ? -1 : (x > y ? 1 : 0); }
+    if (a.is_long() && b.is_long()) { auto x = as_long(a), y = as_long(b); return x < y ? -1 : (x > y ? 1 : 0); }
+    if (a.is_float() && b.is_float()) {
+        auto x = as_float(a), y = as_float(b);
+        return x < y ? -1 : (x > y ? 1 : 0);
+    }
+    if (a.is_double() && b.is_double()) {
+        auto x = as_double(a), y = as_double(b);
+        return x < y ? -1 : (x > y ? 1 : 0);
+    }
+    if (a.is_ref() && b.is_ref()) {
+        auto* sa = dynamic_cast<StringObj*>(a.as_ref().get());
+        auto* sb = dynamic_cast<StringObj*>(b.as_ref().get());
+        if (sa && sb) return java_format::compare_to(sa->value, sb->value);
+        auto* ba = dynamic_cast<JBoxedObj*>(a.as_ref().get());
+        auto* bb = dynamic_cast<JBoxedObj*>(b.as_ref().get());
+        if (ba && bb && ba->kind() == bb->kind()) {
+            return ba->value() < bb->value() ? -1 : (ba->value() > bb->value() ? 1 : 0);
+        }
+        auto* da = dynamic_cast<JDateObj*>(a.as_ref().get());
+        auto* db = dynamic_cast<JDateObj*>(b.as_ref().get());
+        if (da && db) {
+            return da->time_millis < db->time_millis ? -1 : (da->time_millis > db->time_millis ? 1 : 0);
+        }
+    }
+    if (value_equal(a, b)) return 0;
+    return value_hash(a) < value_hash(b) ? -1 : 1;
+}
+
+std::vector<Value>* mutable_list_items(const Value& v) {
+    if (!v.is_ref()) return nullptr;
+    if (auto* l = dynamic_cast<JArrayListObj*>(v.as_ref().get())) return &l->items;
+    if (auto* vec = dynamic_cast<JVectorObj*>(v.as_ref().get())) return &vec->items;
+    return nullptr;
+}
+
 bool arrays_call(const std::string& name, const std::vector<Value>& args, Value& result) {
     if (args.empty() || !args.at(0).is_ref()) return false;
     auto* arr = dynamic_cast<ArrayObj*>(args.at(0).as_ref().get());
     if (!arr) return false;
+    if (name == "asList") {
+        auto list = std::make_shared<JArrayListObj>();
+        list->items = arr->elements;
+        result = Value(list);
+        return true;
+    }
     if (name == "fill") {
         int off = args.size() == 4 ? as_int(args.at(1)) : 0;
         int end = args.size() == 4 ? as_int(args.at(2)) : static_cast<int>(arr->length());
@@ -333,35 +620,31 @@ bool arrays_call(const std::string& name, const std::vector<Value>& args, Value&
         auto begin = arr->elements.begin() + std::clamp(off, 0, static_cast<int>(arr->length()));
         auto end = arr->elements.begin() + std::clamp(off + len, 0, static_cast<int>(arr->length()));
         std::sort(begin, end, [](const Value& a, const Value& b) {
-            if (a.is_int()) return as_int(a) < as_int(b);
-            if (a.is_long()) return as_long(a) < as_long(b);
-            if (a.is_float()) return as_float(a) < as_float(b);
-            if (a.is_double()) return as_double(a) < as_double(b);
-            return value_equal(a, b) ? false : value_hash(a) < value_hash(b);
+            return compare_values(a, b) < 0;
         });
         return true;
     }
     if (name == "binarySearch") {
         if (args.size() < 2) return false;
-        const Value& key = args.at(1);
-        auto cmp = [](const Value& a, const Value& b) -> int {
-            if (a.is_int()) { auto x = as_int(a), y = as_int(b); return x < y ? -1 : (x > y ? 1 : 0); }
-            if (a.is_long()) { auto x = as_long(a), y = as_long(b); return x < y ? -1 : (x > y ? 1 : 0); }
-            if (a.is_float()) { auto x = as_float(a), y = as_float(b); return x < y ? -1 : (x > y ? 1 : 0); }
-            if (a.is_double()) { auto x = as_double(a), y = as_double(b); return x < y ? -1 : (x > y ? 1 : 0); }
-            if (value_equal(a, b)) return 0;
-            return value_hash(a) < value_hash(b) ? -1 : 1;
-        };
-        int lo = 0;
-        int hi = static_cast<int>(arr->length()) - 1;
+        int lo = args.size() == 4 ? as_int(args.at(1)) : 0;
+        int hi = (args.size() == 4 ? as_int(args.at(2)) : static_cast<int>(arr->length())) - 1;
+        const Value& key = args.size() == 4 ? args.at(3) : args.at(1);
+        lo = std::max(0, lo);
+        hi = std::min(hi, static_cast<int>(arr->length()) - 1);
         while (lo <= hi) {
             int mid = lo + (hi - lo) / 2;
-            int c = cmp(arr->elements[static_cast<std::size_t>(mid)], key);
+            int c = compare_values(arr->elements[static_cast<std::size_t>(mid)], key);
             if (c < 0) lo = mid + 1;
             else if (c > 0) hi = mid - 1;
             else { result = Value(static_cast<std::int32_t>(mid)); return true; }
         }
         result = Value(static_cast<std::int32_t>(-(lo + 1)));
+        return true;
+    }
+    if (name == "hashCode") {
+        std::int32_t h = 1;
+        for (const auto& el : arr->elements) h = 31 * h + static_cast<std::int32_t>(value_hash(el));
+        result = Value(h);
         return true;
     }
     if (name == "toString") {
@@ -410,30 +693,174 @@ bool collections_call(const std::string& name, const std::vector<Value>& args, V
         result = Value(l);
         return true;
     }
-    if (name == "reverse" && !args.empty() && args.at(0).is_ref()) {
-        if (auto* l = dynamic_cast<JArrayListObj*>(args.at(0).as_ref().get())) {
-            std::reverse(l->items.begin(), l->items.end());
+    if (name == "singleton") {
+        auto s = std::make_shared<JHashSetObj>();
+        if (!args.empty()) s->items.insert(args.at(0));
+        result = Value(s);
+        return true;
+    }
+    if (name == "nCopies" && args.size() >= 2) {
+        int n = std::max(0, as_int(args.at(0)));
+        auto l = std::make_shared<JArrayListObj>();
+        l->items.assign(static_cast<std::size_t>(n), args.at(1));
+        result = Value(l);
+        return true;
+    }
+    if (name == "list" && !args.empty() && args.at(0).is_ref()) {
+        auto l = std::make_shared<JArrayListObj>();
+        if (auto* en = dynamic_cast<JEnumerationObj*>(args.at(0).as_ref().get())) {
+            while (en->has_more_elements()) l->items.push_back(en->next_element());
+            result = Value(l);
             return true;
         }
-        if (auto* v = dynamic_cast<JVectorObj*>(args.at(0).as_ref().get())) {
-            std::reverse(v->items.begin(), v->items.end());
+        if (auto* tok = dynamic_cast<JStringTokenizerObj*>(args.at(0).as_ref().get())) {
+            while (tok->has_more_tokens()) l->items.push_back(make_jstring(tok->next_token()));
+            result = Value(l);
             return true;
         }
     }
-    if (name == "sort" && !args.empty() && args.at(0).is_ref()) {
-        auto less = [](const Value& a, const Value& b) {
-            if (a.is_int()) return as_int(a) < as_int(b);
-            if (a.is_long()) return as_long(a) < as_long(b);
-            if (a.is_float()) return as_float(a) < as_float(b);
-            if (a.is_double()) return as_double(a) < as_double(b);
-            return value_equal(a, b) ? false : value_hash(a) < value_hash(b);
-        };
-        if (auto* l = dynamic_cast<JArrayListObj*>(args.at(0).as_ref().get())) {
-            std::sort(l->items.begin(), l->items.end(), less);
+    if (name == "enumeration" && !args.empty() && args.at(0).is_ref()) {
+        if (auto* items = mutable_list_items(args.at(0))) {
+            result = Value(std::make_shared<JEnumerationObj>(*items));
             return true;
         }
-        if (auto* v = dynamic_cast<JVectorObj*>(args.at(0).as_ref().get())) {
-            std::sort(v->items.begin(), v->items.end(), less);
+        if (auto* s = dynamic_cast<JHashSetObj*>(args.at(0).as_ref().get())) {
+            std::vector<Value> vals(s->items.begin(), s->items.end());
+            result = Value(std::make_shared<JEnumerationObj>(std::move(vals)));
+            return true;
+        }
+    }
+    if (name == "reverse" && !args.empty()) {
+        if (auto* items = mutable_list_items(args.at(0))) {
+            std::reverse(items->begin(), items->end());
+            return true;
+        }
+    }
+    if (name == "sort" && !args.empty()) {
+        if (auto* items = mutable_list_items(args.at(0))) {
+            std::sort(items->begin(), items->end(), [](const Value& a, const Value& b) {
+                return compare_values(a, b) < 0;
+            });
+            return true;
+        }
+    }
+    if (name == "binarySearch" && args.size() >= 2) {
+        if (auto* items = mutable_list_items(args.at(0))) {
+            int lo = 0, hi = static_cast<int>(items->size()) - 1;
+            const Value& key = args.at(1);
+            while (lo <= hi) {
+                int mid = lo + (hi - lo) / 2;
+                int c = compare_values((*items)[static_cast<std::size_t>(mid)], key);
+                if (c < 0) lo = mid + 1;
+                else if (c > 0) hi = mid - 1;
+                else { result = Value(static_cast<std::int32_t>(mid)); return true; }
+            }
+            result = Value(static_cast<std::int32_t>(-(lo + 1)));
+            return true;
+        }
+    }
+    if (name == "swap" && args.size() >= 3) {
+        if (auto* items = mutable_list_items(args.at(0))) {
+            int i = as_int(args.at(1)), j = as_int(args.at(2));
+            if (i < 0 || j < 0 || static_cast<std::size_t>(i) >= items->size() ||
+                static_cast<std::size_t>(j) >= items->size()) {
+                throw JavaThrow("java/lang/IndexOutOfBoundsException", "Collections.swap");
+            }
+            std::swap((*items)[static_cast<std::size_t>(i)], (*items)[static_cast<std::size_t>(j)]);
+            return true;
+        }
+    }
+    if (name == "fill" && args.size() >= 2) {
+        if (auto* items = mutable_list_items(args.at(0))) {
+            std::fill(items->begin(), items->end(), args.at(1));
+            return true;
+        }
+    }
+    if (name == "copy" && args.size() >= 2) {
+        auto* dst = mutable_list_items(args.at(0));
+        auto* src = mutable_list_items(args.at(1));
+        if (dst && src) {
+            if (dst->size() < src->size()) {
+                throw JavaThrow("java/lang/IndexOutOfBoundsException", "Source does not fit in dest");
+            }
+            for (std::size_t i = 0; i < src->size(); ++i) (*dst)[i] = (*src)[i];
+            return true;
+        }
+    }
+    if (name == "rotate" && args.size() >= 2) {
+        if (auto* items = mutable_list_items(args.at(0))) {
+            int n = static_cast<int>(items->size());
+            if (n == 0) return true;
+            int dist = as_int(args.at(1)) % n;
+            if (dist < 0) dist += n;
+            std::rotate(items->begin(), items->end() - dist, items->end());
+            return true;
+        }
+    }
+    if ((name == "min" || name == "max") && !args.empty() && args.at(0).is_ref()) {
+        std::vector<Value> vals;
+        if (auto* items = mutable_list_items(args.at(0))) vals = *items;
+        else if (auto* s = dynamic_cast<JHashSetObj*>(args.at(0).as_ref().get())) {
+            vals.assign(s->items.begin(), s->items.end());
+        } else return false;
+        if (vals.empty()) throw JavaThrow("java/util/NoSuchElementException", name);
+        const Value* best = &vals[0];
+        for (std::size_t i = 1; i < vals.size(); ++i) {
+            int c = compare_values(vals[i], *best);
+            if ((name == "min" && c < 0) || (name == "max" && c > 0)) best = &vals[i];
+        }
+        result = *best;
+        return true;
+    }
+    if (name == "replaceAll" && args.size() >= 3) {
+        if (auto* items = mutable_list_items(args.at(0))) {
+            bool changed = false;
+            for (auto& el : *items) {
+                if (value_equal(el, args.at(1))) { el = args.at(2); changed = true; }
+            }
+            result = Value(static_cast<std::int32_t>(changed));
+            return true;
+        }
+    }
+    if (name == "frequency" && args.size() >= 2 && args.at(0).is_ref()) {
+        std::int32_t count = 0;
+        if (auto* items = mutable_list_items(args.at(0))) {
+            for (const auto& el : *items) if (value_equal(el, args.at(1))) ++count;
+            result = Value(count);
+            return true;
+        }
+        if (auto* s = dynamic_cast<JHashSetObj*>(args.at(0).as_ref().get())) {
+            count = s->items.count(args.at(1)) ? 1 : 0;
+            result = Value(count);
+            return true;
+        }
+    }
+    if (name == "disjoint" && args.size() >= 2 && args.at(0).is_ref() && args.at(1).is_ref()) {
+        std::vector<Value> a_vals, b_vals;
+        if (auto* ia = mutable_list_items(args.at(0))) a_vals = *ia;
+        else if (auto* sa = dynamic_cast<JHashSetObj*>(args.at(0).as_ref().get())) a_vals.assign(sa->items.begin(), sa->items.end());
+        else return false;
+        if (auto* ib = mutable_list_items(args.at(1))) b_vals = *ib;
+        else if (auto* sb = dynamic_cast<JHashSetObj*>(args.at(1).as_ref().get())) b_vals.assign(sb->items.begin(), sb->items.end());
+        else return false;
+        std::unordered_set<Value, ValueHash, ValueEqual> seen(a_vals.begin(), a_vals.end());
+        bool disj = true;
+        for (const auto& v : b_vals) if (seen.count(v) != 0) { disj = false; break; }
+        result = Value(static_cast<std::int32_t>(disj));
+        return true;
+    }
+    if (name == "addAll" && args.size() >= 2 && args.at(1).is_ref()) {
+        auto* arr = dynamic_cast<ArrayObj*>(args.at(1).as_ref().get());
+        if (!arr) return false;
+        if (auto* items = mutable_list_items(args.at(0))) {
+            for (const auto& el : arr->elements) items->push_back(el);
+            result = Value(static_cast<std::int32_t>(!arr->elements.empty()));
+            return true;
+        }
+        if (auto* s = dynamic_cast<JHashSetObj*>(args.at(0).as_ref().get())) {
+            bool changed = false;
+            for (const auto& el : arr->elements) changed |= s->items.insert(el).second;
+            result = Value(static_cast<std::int32_t>(changed));
             return true;
         }
     }
@@ -505,8 +932,30 @@ bool JavaUtil::try_invoke_virtual(const Value& recv, const std::string& name, co
             return true;
         }
         if (sig == "clear()V") { cal->time_millis = 0; return true; }
-        if (sig == "clear(I)V") { return true; }
+        if (sig == "clear(I)V") { cal->set_field(as_int(args.at(0)), cal->get_minimum(as_int(args.at(0)))); return true; }
         if (sig == "isSet(I)Z") { result = Value(static_cast<std::int32_t>(1)); return true; }
+        if (sig == "add(II)V") { cal->add(as_int(args.at(0)), as_int(args.at(1))); return true; }
+        if (sig == "roll(IZ)V") { cal->roll(as_int(args.at(0)), as_int(args.at(1)) != 0 ? 1 : -1); return true; }
+        if (sig == "roll(II)V") { cal->roll(as_int(args.at(0)), as_int(args.at(1))); return true; }
+        if (sig == "getMinimum(I)I" || sig == "getActualMinimum(I)I") {
+            result = Value(static_cast<std::int32_t>(cal->get_minimum(as_int(args.at(0)))));
+            return true;
+        }
+        if (sig == "getMaximum(I)I") {
+            result = Value(static_cast<std::int32_t>(cal->get_maximum(as_int(args.at(0)))));
+            return true;
+        }
+        if (sig == "getActualMaximum(I)I") {
+            result = Value(static_cast<std::int32_t>(cal->get_actual_maximum(as_int(args.at(0)))));
+            return true;
+        }
+        if (sig == "compareTo(Ljava/util/Calendar;)I" || sig == "compareTo(Ljava/lang/Object;)I") {
+            auto* o = (!args.empty() && args.at(0).is_ref()) ? dynamic_cast<JCalendarObj*>(args.at(0).as_ref().get()) : nullptr;
+            if (!o) throw JavaThrow("java/lang/NullPointerException", "Calendar.compareTo");
+            result = Value(static_cast<std::int32_t>(
+                cal->time_millis < o->time_millis ? -1 : (cal->time_millis > o->time_millis ? 1 : 0)));
+            return true;
+        }
         if (sig == "before(Ljava/lang/Object;)Z" || sig == "after(Ljava/lang/Object;)Z" ||
             sig == "equals(Ljava/lang/Object;)Z") {
             std::int64_t other_ms = 0;
@@ -566,25 +1015,54 @@ bool JavaUtil::try_invoke_virtual(const Value& recv, const std::string& name, co
     }
     if (auto* pr = dynamic_cast<JPropertiesObj*>(obj.get())) {
         if (sig == "getProperty(Ljava/lang/String;)Ljava/lang/String;") {
+            if (args.empty() || args.at(0).is_null()) { result = Value::null(); return true; }
             auto v = pr->get_property(jstring_value(args.at(0)));
             result = v ? make_jstring(*v) : Value::null();
             return true;
         }
         if (sig == "getProperty(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;") {
-            auto v = pr->get_property(jstring_value(args.at(0)), jstring_value(args.at(1)));
+            if (args.empty() || args.at(0).is_null()) {
+                result = args.size() > 1 ? args.at(1) : Value::null();
+                return true;
+            }
+            auto v = pr->get_property(jstring_value(args.at(0)),
+                                      args.size() > 1 && !args.at(1).is_null()
+                                          ? std::optional<std::u16string>(jstring_value(args.at(1)))
+                                          : std::nullopt);
             result = v ? make_jstring(*v) : Value::null();
             return true;
         }
         if (sig == "setProperty(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/Object;" ||
             sig == "put(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;") {
-            auto prev = pr->set_property(jstring_value(args.at(0)), jstring_value(args.at(1)));
+            if (args.size() < 2 || args.at(0).is_null() || args.at(1).is_null()) {
+                throw JavaThrow("java/lang/NullPointerException", "Properties null key/value");
+            }
+            auto prev = pr->set_property(Libraries::str(args.at(0)), Libraries::str(args.at(1)));
             result = prev ? make_jstring(*prev) : Value::null();
+            return true;
+        }
+        if (sig == "remove(Ljava/lang/Object;)Ljava/lang/Object;") {
+            if (args.empty() || args.at(0).is_null()) { result = Value::null(); return true; }
+            std::u16string key = Libraries::str(args.at(0));
+            auto it = pr->entries.find(key);
+            if (it == pr->entries.end()) { result = Value::null(); return true; }
+            result = make_jstring(it->second);
+            pr->entries.erase(it);
             return true;
         }
         if (sig == "propertyNames()Ljava/util/Enumeration;" || sig == "keys()Ljava/util/Enumeration;") {
             std::vector<Value> keys;
             for (const auto& kv : pr->entries) keys.push_back(make_jstring(kv.first));
             result = Value(std::make_shared<JEnumerationObj>(std::move(keys)));
+            return true;
+        }
+        if (sig == "stringPropertyNames()Ljava/util/Set;") {
+            auto set = std::make_shared<JHashSetObj>();
+            for (const auto& kv : pr->entries) set->items.insert(make_jstring(kv.first));
+            for (auto d = pr->defaults; d; d = d->defaults) {
+                for (const auto& kv : d->entries) set->items.insert(make_jstring(kv.first));
+            }
+            result = Value(set);
             return true;
         }
         if (sig == "elements()Ljava/util/Enumeration;") {
@@ -595,26 +1073,54 @@ bool JavaUtil::try_invoke_virtual(const Value& recv, const std::string& name, co
         }
         if (sig == "load(Ljava/io/InputStream;)V") {
             if (!args.empty() && args.at(0).is_ref()) {
-                if (auto* stream = dynamic_cast<JStreamObj*>(args.at(0).as_ref().get())) {
-                    if (stream->pos < stream->data.size()) {
-                        std::vector<std::uint8_t> rest(stream->data.begin() + static_cast<std::ptrdiff_t>(stream->pos),
-                                                       stream->data.end());
-                        stream->pos = stream->data.size();
-                        pr->load(rest);
+                JStreamObj* stream = dynamic_cast<JStreamObj*>(args.at(0).as_ref().get());
+                if (!stream) {
+                    if (auto* ho = dynamic_cast<HostObj*>(args.at(0).as_ref().get())) {
+                        stream = ho->as<JStreamObj>();
+                        if (!stream) {
+                            if (auto* bytes = ho->as<std::vector<std::uint8_t>>()) {
+                                pr->load(*bytes);
+                                return true;
+                            }
+                        }
                     }
-                } else if (auto* ho = dynamic_cast<HostObj*>(args.at(0).as_ref().get())) {
-                    if (auto* bytes = ho->as<std::vector<std::uint8_t>>()) pr->load(*bytes);
+                }
+                if (stream && stream->pos < stream->data.size()) {
+                    std::vector<std::uint8_t> rest(stream->data.begin() + static_cast<std::ptrdiff_t>(stream->pos),
+                                                   stream->data.end());
+                    stream->pos = stream->data.size();
+                    pr->load(rest);
+                }
+            }
+            return true;
+        }
+        if (sig == "store(Ljava/io/OutputStream;Ljava/lang/String;)V") {
+            if (!args.empty() && args.at(0).is_ref()) {
+                std::u16string comments = (args.size() > 1 && !args.at(1).is_null())
+                                              ? jstring_value(args.at(1))
+                                              : std::u16string();
+                auto bytes = pr->store(comments);
+                JStreamObj* stream = dynamic_cast<JStreamObj*>(args.at(0).as_ref().get());
+                if (!stream) {
+                    if (auto* ho = dynamic_cast<HostObj*>(args.at(0).as_ref().get())) {
+                        stream = ho->as<JStreamObj>();
+                    }
+                }
+                if (stream && stream->is_output) {
+                    stream->data.insert(stream->data.end(), bytes.begin(), bytes.end());
                 }
             }
             return true;
         }
         if (sig == "get(Ljava/lang/Object;)Ljava/lang/Object;") {
-            auto v = pr->get_property(jstring_value(args.at(0)));
+            if (args.empty() || args.at(0).is_null()) { result = Value::null(); return true; }
+            auto v = pr->get_property(Libraries::str(args.at(0)));
             result = v ? make_jstring(*v) : Value::null();
             return true;
         }
         if (sig == "containsKey(Ljava/lang/Object;)Z") {
-            result = Value(static_cast<std::int32_t>(pr->entries.count(jstring_value(args.at(0))) != 0));
+            if (args.empty() || args.at(0).is_null()) { result = Value(static_cast<std::int32_t>(0)); return true; }
+            result = Value(static_cast<std::int32_t>(pr->entries.count(Libraries::str(args.at(0))) != 0));
             return true;
         }
         if (sig == "size()I") { result = Value(static_cast<std::int32_t>(pr->entries.size())); return true; }

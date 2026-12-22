@@ -3,6 +3,7 @@
 #pragma once
 
 #include <cstddef>
+#include <functional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -40,12 +41,17 @@ public:
 class JIteratorObj final : public Object {
 public:
     const char* java_class_name() const noexcept override { return "java/util/Iterator"; }
-    explicit JIteratorObj(std::vector<Value> values) : items(std::move(values)) {}
+    explicit JIteratorObj(std::vector<Value> values,
+                            std::function<void(const Value&)> on_remove = {})
+        : items(std::move(values)), on_remove_(std::move(on_remove)) {}
     std::vector<Value> items;
     std::size_t index = 0;
     std::size_t last = static_cast<std::size_t>(-1);
     Value next();
     void remove();
+
+private:
+    std::function<void(const Value&)> on_remove_;
 };
 
 class JEnumerationObj final : public Object {
