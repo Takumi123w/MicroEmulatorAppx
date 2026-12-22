@@ -383,7 +383,19 @@ bool string_method(const std::u16string& s, const std::string& name, const std::
         return true;
     }
     std::u16string text = jstring_to_string(s, name, a, handled);
-    if (handled) { result = jstr(text); return true; }
+    if (handled) {
+        // The fallback yields text. Methods that return int or boolean get that type back here.
+        const char ret = desc.empty() ? 'L' : desc.back();
+        if (ret == 'Z') {
+            result = Value(bool_v(text == u"true"));
+        } else if (ret == 'I') {
+            std::string ascii(text.begin(), text.end());
+            result = Value(static_cast<std::int32_t>(std::stoi(ascii)));
+        } else {
+            result = jstr(text);
+        }
+        return true;
+    }
     return false;
 }
 
