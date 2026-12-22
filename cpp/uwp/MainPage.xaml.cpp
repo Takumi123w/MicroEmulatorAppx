@@ -3,6 +3,7 @@
 // until their portable model and view code land (see cpp/PORTING.md).
 #include "pch.h"
 #include "MainPage.xaml.h"
+#include "MainPage.g.hpp"
 
 #include <string>
 
