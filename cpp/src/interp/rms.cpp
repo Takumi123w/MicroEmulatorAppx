@@ -197,6 +197,11 @@ RecordBytes JRecordEnumeration::next_record() {
     return store_->raw_record(ids_[pos_++]);
 }
 
+RecordStores& RecordStores::instance() {
+    static RecordStores stores;
+    return stores;
+}
+
 void RecordStores::reset() {
     std::lock_guard<std::mutex> lock(mutex_);
     stores_.clear();

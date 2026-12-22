@@ -66,7 +66,7 @@ struct JMethod {
     int jit_state = 0;
 };
 
-struct JClass {
+struct JClass : public std::enable_shared_from_this<JClass> {
     explicit JClass(std::string n) : name(std::move(n)) {}
 
     std::string name;

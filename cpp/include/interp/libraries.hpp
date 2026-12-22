@@ -1,0 +1,172 @@
+// Port of uwp-template/Interp/Libraries.cs: hand-written host implementations of the CLDC
+// java.lang, java.util and java.io classes used by MIDlets, plus interpreted Java threads.
+#pragma once
+
+#include <chrono>
+#include <condition_variable>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <random>
+#include <string>
+#include <thread>
+#include <unordered_map>
+#include <vector>
+
+#include "interp/runtime_objects.hpp"
+
+namespace microemu::interp {
+
+class Vm;
+
+class JVectorObj final : public Object {
+public:
+    const char* java_class_name() const noexcept override { return "java/util/Vector"; }
+    std::vector<Value> items;
+};
+
+class JRandomObj final : public Object {
+public:
+    const char* java_class_name() const noexcept override { return "java/util/Random"; }
+    explicit JRandomObj(std::int64_t seed = -1);
+    std::int32_t next_int();
+    std::int32_t next_int(std::int32_t bound);
+    std::int64_t next_long();
+    float next_float();
+    double next_double();
+    bool next_boolean();
+
+private:
+    std::mutex mutex_;
+    std::mt19937_64 rng_;
+};
+
+class JHashtableObj final : public Object {
+public:
+    const char* java_class_name() const noexcept override { return "java/util/Hashtable"; }
+    std::unordered_map<std::u16string, Value> entries;
+};
+
+class JPrintStreamObj final : public Object {
+public:
+    const char* java_class_name() const noexcept override { return "java/io/PrintStream"; }
+    void print(const std::u16string& s);
+    void println(const std::u16string& s);
+};
+
+class JRuntimeObj final : public Object {
+public:
+    const char* java_class_name() const noexcept override { return "java/lang/Runtime"; }
+};
+
+class JBoxedObj final : public Object {
+public:
+    JBoxedObj(std::string kind, std::int32_t value);
+    const char* java_class_name() const noexcept override { return class_name_.c_str(); }
+    std::int32_t value() const noexcept { return value_; }
+    const std::string& kind() const noexcept { return kind_; }
+
+private:
+    std::string kind_;
+    std::string class_name_;
+    std::int32_t value_;
+};
+
+class JStringBuilderObj final : public Object {
+public:
+    const char* java_class_name() const noexcept override { return "java/lang/StringBuilder"; }
+    std::u16string value;
+};
+
+// A java.io.InputStream / OutputStream backed by a byte buffer, or an open Connection stream.
+class JStreamObj final : public Object {
+public:
+    const char* java_class_name() const noexcept override {
+        return is_output ? "java/io/OutputStream" : "java/io/InputStream";
+    }
+    JStreamObj(bool is_output, std::vector<std::uint8_t> data = {});
+
+    std::vector<std::uint8_t> data;
+    std::size_t pos = 0;
+    bool is_output;
+    bool closed = false;
+    std::size_t mark_pos = 0;
+};
+
+// java.lang.Thread created or inherited by interpreted code.
+class JThreadObj final : public std::enable_shared_from_this<JThreadObj>, public Object {
+public:
+    const char* java_class_name() const noexcept override { return "java/lang/Thread"; }
+    explicit JThreadObj(Vm* vm);
+
+    static std::shared_ptr<JThreadObj> current();
+    static bool clear_interrupted();
+    void interrupt();
+    bool is_interrupted() const noexcept { return interrupted_.load(std::memory_order_acquire); }
+    bool is_alive() const noexcept;
+    void join(std::int64_t ms);
+    void start(const Value& target, const Value& self);
+    static void sleep(std::int64_t ms);
+
+    std::string name = "Thread";
+    std::int32_t priority = 5;
+    bool daemon = false;
+
+private:
+    Vm* vm_;
+    Value target_;
+    Value self_;
+    std::thread thread_;
+    std::atomic<bool> started_{false};
+    std::atomic<bool> finished_{false};
+    std::atomic<bool> interrupted_{false};
+    std::mutex sleep_mutex_;
+    std::condition_variable sleep_cv_;
+};
+
+// Connector resource / stream handle (javax.microedition.io).
+class JConnectionObj final : public Object {
+public:
+    const char* java_class_name() const noexcept override { return connection_class.c_str(); }
+    JConnectionObj(std::string connection_class, std::vector<std::uint8_t> data,
+                   std::function<void(const std::string&, const std::vector<std::uint8_t>&)> on_flush = {})
+        : connection_class(std::move(connection_class)),
+          input(std::make_shared<JStreamObj>(false, std::move(data))),
+          output(std::make_shared<JStreamObj>(true)),
+          on_flush(std::move(on_flush)) {}
+
+    std::string url;
+    std::string connection_class;
+    std::shared_ptr<JStreamObj> input;
+    std::shared_ptr<JStreamObj> output;
+    std::map<std::string, std::string> headers;
+    int response_code = 200;
+    std::function<void(const std::string&, const std::vector<std::uint8_t>&)> on_flush;
+};
+
+class Libraries {
+public:
+    // String.valueOf(Object) equivalent, returning UTF-16 Java text.
+    static std::u16string str(const Value& v);
+
+    static std::optional<Value> get_static_field(const std::string& owner, const std::string& name);
+    static Value new_instance(Vm& vm, const std::string& cls, const std::string& desc,
+                              const std::vector<Value>& args);
+    static void init_super(Vm& vm, JObject& obj, const std::string& owner,
+                           const std::string& desc, const std::vector<Value>& args);
+    static bool try_invoke_static(const std::string& owner, const std::string& name,
+                                  const std::string& desc, const std::vector<Value>& args,
+                                  Value& result);
+    static bool try_invoke_virtual(const Value& recv, const std::string& owner,
+                                   const std::string& name, const std::string& desc,
+                                   const std::vector<Value>& args, Value& result);
+    static bool try_string(const std::u16string& s, const std::string& name,
+                           const std::string& desc, const std::vector<Value>& args, Value& result);
+
+    static std::shared_ptr<Value> unhandled();
+};
+
+}  // namespace microemu::interp

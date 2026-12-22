@@ -207,6 +207,12 @@ std::optional<std::vector<std::uint8_t>> read_entry(const std::uint8_t* data, st
     return std::nullopt;
 }
 
+std::vector<std::string> entry_names(const std::uint8_t* data, std::size_t size) {
+    std::vector<std::string> names;
+    for (const auto& e : read_central_directory(data, size)) names.push_back(e.name);
+    return names;
+}
+
 Manifest parse_manifest(std::string_view text) {
     // Normalise CRLF and lone CR to LF.
     std::string norm;

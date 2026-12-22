@@ -20,7 +20,7 @@ class Displayable;
 class Item {
 public:
     // Concrete item category, used by Form for the few types it treats specially.
-    enum class Kind { Other, Custom, Gauge, TextField, ChoiceGroup, DateField };
+    enum class Kind { Other, Custom, Gauge, TextField, ChoiceGroup, DateField, Spacer };
 
     static constexpr int LAYOUT_DEFAULT = 0x0000;
     static constexpr int LAYOUT_LEFT = 0x0001;

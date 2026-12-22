@@ -89,6 +89,8 @@ public:
     SaveFn save;
     ListFn list_persisted;
 
+    static RecordStores& instance();
+
     void reset();
     std::shared_ptr<JRecordStore> open(const std::string& name, bool create_if_necessary);
     // Sorted, unique store names (open stores plus persisted ones).

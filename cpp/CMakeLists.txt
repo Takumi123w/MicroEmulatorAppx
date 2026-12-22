@@ -18,6 +18,7 @@ add_library(microemu_core STATIC
     src/lcdui/graphics.cpp
     src/lcdui/png.cpp
     src/lcdui/text_layout.cpp
+    src/lcdui/spacer.cpp
     src/lcdui/item.cpp
     src/lcdui/displayable.cpp
     src/lcdui/form.cpp
@@ -52,6 +53,13 @@ add_library(microemu_core STATIC
     src/media/vorbis/ring_buffer.cpp
     src/media/vorbis/huffman.cpp
     src/media/vorbis/mdct.cpp
+    src/interp/runtime_objects.cpp
+    src/interp/java_collections.cpp
+    src/interp/java_util.cpp
+    src/interp/jar_class_loader.cpp
+    src/interp/libraries.cpp
+    src/interp/javax.cpp
+    src/interp/host_bridge.cpp
     src/lcdui/game/layer.cpp
     src/lcdui/game/layer_manager.cpp
     src/lcdui/game/sprite.cpp

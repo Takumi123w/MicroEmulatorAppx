@@ -26,9 +26,13 @@ int Form::append(Item& item) {
     return static_cast<int>(items_.size()) - 1;
 }
 
-int Form::append(std::u16string str) {
-    owned_.push_back(std::make_unique<StringItem>(u"", std::move(str)));
+int Form::append(std::unique_ptr<Item> item) {
+    owned_.push_back(std::move(item));
     return append(*owned_.back());
+}
+
+int Form::append(std::u16string str) {
+    return append(std::make_unique<StringItem>(u"", std::move(str)));
 }
 
 void Form::insert(int item_num, Item& item) {
