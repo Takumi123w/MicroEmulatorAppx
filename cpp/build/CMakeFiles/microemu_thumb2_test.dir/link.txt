@@ -1,0 +1,1 @@
+/usr/bin/c++ -Wl,--dependency-file=CMakeFiles/microemu_thumb2_test.dir/link.d CMakeFiles/microemu_thumb2_test.dir/tests/thumb2_test.cpp.o -o microemu_thumb2_test  libmicroemu_core.a

@@ -1,0 +1,1 @@
+/usr/bin/c++ -Wl,--dependency-file=CMakeFiles/microemu_shell_jar_settings_test.dir/link.d CMakeFiles/microemu_shell_jar_settings_test.dir/tests/shell_jar_settings_test.cpp.o -o microemu_shell_jar_settings_test  libmicroemu_core.a

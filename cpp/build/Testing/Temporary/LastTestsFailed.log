@@ -1,0 +1,5 @@
+19:microemu_library_vm_test
+21:microemu_shell_key_map_test
+22:microemu_shell_keyboard_test
+23:microemu_shell_jar_settings_test
+24:microemu_shell_recent_jars_test

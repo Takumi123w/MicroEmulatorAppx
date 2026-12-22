@@ -1,0 +1,1 @@
+/usr/bin/c++ -Wl,--dependency-file=CMakeFiles/microemu_interp_format_test.dir/link.d CMakeFiles/microemu_interp_format_test.dir/tests/interp_format_test.cpp.o -o microemu_interp_format_test  libmicroemu_core.a

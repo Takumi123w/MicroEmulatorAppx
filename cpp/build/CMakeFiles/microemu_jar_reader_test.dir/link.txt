@@ -1,0 +1,1 @@
+/usr/bin/c++ -Wl,--dependency-file=CMakeFiles/microemu_jar_reader_test.dir/link.d CMakeFiles/microemu_jar_reader_test.dir/tests/jar_reader_test.cpp.o -o microemu_jar_reader_test  libmicroemu_core.a

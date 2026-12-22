@@ -1,0 +1,1 @@
+/usr/bin/c++ -Wl,--dependency-file=CMakeFiles/microemu_rms_test.dir/link.d CMakeFiles/microemu_rms_test.dir/tests/rms_test.cpp.o -o microemu_rms_test  libmicroemu_core.a

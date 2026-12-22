@@ -1,0 +1,1 @@
+/usr/bin/c++ -Wl,--dependency-file=CMakeFiles/microemu_lcdui_leaf_tests.dir/link.d CMakeFiles/microemu_lcdui_leaf_tests.dir/tests/lcdui_leaf_test.cpp.o -o microemu_lcdui_leaf_tests

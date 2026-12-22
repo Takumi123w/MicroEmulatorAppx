@@ -1,0 +1,1 @@
+/usr/bin/c++ -Wl,--dependency-file=CMakeFiles/microemu_lcdui_core_test.dir/link.d CMakeFiles/microemu_lcdui_core_test.dir/tests/lcdui_core_test.cpp.o -o microemu_lcdui_core_test  libmicroemu_core.a

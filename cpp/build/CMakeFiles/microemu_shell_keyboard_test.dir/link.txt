@@ -1,0 +1,1 @@
+/usr/bin/c++ -Wl,--dependency-file=CMakeFiles/microemu_shell_keyboard_test.dir/link.d CMakeFiles/microemu_shell_keyboard_test.dir/tests/shell_keyboard_test.cpp.o -o microemu_shell_keyboard_test  libmicroemu_core.a

@@ -1,0 +1,1 @@
+/usr/bin/c++ -Wl,--dependency-file=CMakeFiles/microemu_glyph_font_test.dir/link.d CMakeFiles/microemu_glyph_font_test.dir/tests/glyph_font_test.cpp.o -o microemu_glyph_font_test  libmicroemu_core.a

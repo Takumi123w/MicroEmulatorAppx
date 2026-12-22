@@ -1,0 +1,26 @@
+microemu_smoke 4 0.000917672
+microemu_lcdui_leaf 1 0.00295808
+microemu_lcdui_leaf_test 1 0.00240925
+microemu_png_test 1 0.00236064
+microemu_thumb2_test 1 0.00195138
+microemu_media_test 1 0.00585257
+microemu_lcdui_core_test 1 0.00337296
+microemu_lcdui_items_test 1 0.00264162
+microemu_lcdui_input_test 1 0.00266609
+microemu_lcdui_game_test 1 0.00430844
+microemu_glyph_font_test 1 0.00217099
+microemu_jar_reader_test 2 0.00262574
+microemu_rms_test 2 0.00234479
+microemu_interp_format_test 1 0.00329487
+microemu_class_model_test 1 0.0028655
+microemu_library_vm_test 0 0
+microemu_shell_key_map_test 0 0
+microemu_shell_keyboard_test 0 0
+microemu_shell_jar_settings_test 0 0
+microemu_shell_recent_jars_test 0 0
+---
+microemu_library_vm_test
+microemu_shell_key_map_test
+microemu_shell_keyboard_test
+microemu_shell_jar_settings_test
+microemu_shell_recent_jars_test

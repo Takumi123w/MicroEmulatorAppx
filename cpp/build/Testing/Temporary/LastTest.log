@@ -1,0 +1,115 @@
+Start testing: Dec 22 08:03 -07
+----------------------------------------------------------
+12/24 Testing: microemu_jar_reader_test
+12/24 Test: microemu_jar_reader_test
+Command: "/home/takurukagami/Documents/GitHub/MicroEmulatorAppx/cpp/build/microemu_jar_reader_test"
+Directory: /home/takurukagami/Documents/GitHub/MicroEmulatorAppx/cpp/build
+"microemu_jar_reader_test" start time: Dec 22 08:03 -07
+Output:
+----------------------------------------------------------
+jar_reader_test: all checks passed
+<end of output>
+Test time =   0.01 sec
+----------------------------------------------------------
+Test Passed.
+"microemu_jar_reader_test" end time: Dec 22 08:03 -07
+"microemu_jar_reader_test" time elapsed: 00:00:00
+----------------------------------------------------------
+
+13/24 Testing: microemu_rms_test
+13/24 Test: microemu_rms_test
+Command: "/home/takurukagami/Documents/GitHub/MicroEmulatorAppx/cpp/build/microemu_rms_test"
+Directory: /home/takurukagami/Documents/GitHub/MicroEmulatorAppx/cpp/build
+"microemu_rms_test" start time: Dec 22 08:03 -07
+Output:
+----------------------------------------------------------
+rms_test: all checks passed
+<end of output>
+Test time =   0.00 sec
+----------------------------------------------------------
+Test Passed.
+"microemu_rms_test" end time: Dec 22 08:03 -07
+"microemu_rms_test" time elapsed: 00:00:00
+----------------------------------------------------------
+
+Unable to find executable: /home/takurukagami/Documents/GitHub/MicroEmulatorAppx/cpp/build/microemu_library_vm_test
+19/24 Testing: microemu_library_vm_test
+19/24 Test: microemu_library_vm_test
+Command: ""
+Directory: /home/takurukagami/Documents/GitHub/MicroEmulatorAppx/cpp/build
+"microemu_library_vm_test" start time: 
+Output:
+----------------------------------------------------------
+<end of output>
+Test time =   0.00 sec
+----------------------------------------------------------
+Test Passed.
+"microemu_library_vm_test" end time: Dec 22 08:03 -07
+"microemu_library_vm_test" time elapsed: 00:00:00
+----------------------------------------------------------
+
+Unable to find executable: /home/takurukagami/Documents/GitHub/MicroEmulatorAppx/cpp/build/microemu_shell_key_map_test
+21/24 Testing: microemu_shell_key_map_test
+21/24 Test: microemu_shell_key_map_test
+Command: ""
+Directory: /home/takurukagami/Documents/GitHub/MicroEmulatorAppx/cpp/build
+"microemu_shell_key_map_test" start time: 
+Output:
+----------------------------------------------------------
+<end of output>
+Test time =   0.00 sec
+----------------------------------------------------------
+Test Passed.
+"microemu_shell_key_map_test" end time: Dec 22 08:03 -07
+"microemu_shell_key_map_test" time elapsed: 00:00:00
+----------------------------------------------------------
+
+Unable to find executable: /home/takurukagami/Documents/GitHub/MicroEmulatorAppx/cpp/build/microemu_shell_keyboard_test
+22/24 Testing: microemu_shell_keyboard_test
+22/24 Test: microemu_shell_keyboard_test
+Command: ""
+Directory: /home/takurukagami/Documents/GitHub/MicroEmulatorAppx/cpp/build
+"microemu_shell_keyboard_test" start time: 
+Output:
+----------------------------------------------------------
+<end of output>
+Test time =   0.00 sec
+----------------------------------------------------------
+Test Passed.
+"microemu_shell_keyboard_test" end time: Dec 22 08:03 -07
+"microemu_shell_keyboard_test" time elapsed: 00:00:00
+----------------------------------------------------------
+
+Unable to find executable: /home/takurukagami/Documents/GitHub/MicroEmulatorAppx/cpp/build/microemu_shell_jar_settings_test
+23/24 Testing: microemu_shell_jar_settings_test
+23/24 Test: microemu_shell_jar_settings_test
+Command: ""
+Directory: /home/takurukagami/Documents/GitHub/MicroEmulatorAppx/cpp/build
+"microemu_shell_jar_settings_test" start time: 
+Output:
+----------------------------------------------------------
+<end of output>
+Test time =   0.00 sec
+----------------------------------------------------------
+Test Passed.
+"microemu_shell_jar_settings_test" end time: Dec 22 08:03 -07
+"microemu_shell_jar_settings_test" time elapsed: 00:00:00
+----------------------------------------------------------
+
+Unable to find executable: /home/takurukagami/Documents/GitHub/MicroEmulatorAppx/cpp/build/microemu_shell_recent_jars_test
+24/24 Testing: microemu_shell_recent_jars_test
+24/24 Test: microemu_shell_recent_jars_test
+Command: ""
+Directory: /home/takurukagami/Documents/GitHub/MicroEmulatorAppx/cpp/build
+"microemu_shell_recent_jars_test" start time: 
+Output:
+----------------------------------------------------------
+<end of output>
+Test time =   0.00 sec
+----------------------------------------------------------
+Test Passed.
+"microemu_shell_recent_jars_test" end time: Dec 22 08:03 -07
+"microemu_shell_recent_jars_test" time elapsed: 00:00:00
+----------------------------------------------------------
+
+End testing: Dec 22 08:03 -07

@@ -1,0 +1,1 @@
+/usr/bin/c++ -Wl,--dependency-file=CMakeFiles/microemu_shell_key_map_test.dir/link.d CMakeFiles/microemu_shell_key_map_test.dir/tests/shell_key_map_test.cpp.o -o microemu_shell_key_map_test  libmicroemu_core.a
