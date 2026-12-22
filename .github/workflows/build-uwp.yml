@@ -127,10 +127,10 @@ jobs:
         shell: pwsh
         run: |
           $dir = (Resolve-Path "cpp/uwp/Generated Files").Path
-          foreach ($f in @("MainPage.g.hpp", "App.g.hpp")) {
+          foreach ($f in @("XamlBindingInfo.g.hpp", "XamlTypeInfo.Impl.g.cpp", "XamlBindingInfo.g.h")) {
             $p = Join-Path $dir $f
             Write-Host "===== BEGIN $f ====="
-            if (Test-Path $p) { $lines = [System.IO.File]::ReadAllLines($p); $lines | Select-Object -First 60 | ForEach-Object { Write-Host $_ } } else { Write-Host "missing $f" }
+            if (Test-Path $p) { $lines = [System.IO.File]::ReadAllLines($p); $lines | Select-Object -First 45 | ForEach-Object { Write-Host $_ } } else { Write-Host "missing $f" }
             Write-Host "===== END $f ====="
           }
           Write-Host "===== GREP hpp includes ====="
