@@ -77,6 +77,72 @@ public:
     std::shared_ptr<JPropertiesObj> defaults;
 };
 
+class JTimerObj final : public Object {
+public:
+    const char* java_class_name() const noexcept override { return "java/util/Timer"; }
+    explicit JTimerObj(std::string name = "Timer", bool is_daemon = false);
+    ~JTimerObj() override;
+
+    void schedule(const Value& task, std::int64_t delay_ms, std::int64_t period_ms,
+                  bool fixed_rate, Vm* vm);
+    void cancel();
+    int purge();
+
+    std::string name;
+    bool is_daemon = false;
+
+private:
+    struct ScheduledTask {
+        Value task;
+        std::chrono::steady_clock::time_point next_run;
+        std::chrono::milliseconds period{0};
+        bool fixed_rate = false;
+        bool cancelled = false;
+        bool executing = false;
+        std::uint64_t seq = 0;
+    };
+
+    void worker_loop();
+    void invoke_task_run(const Value& task, Vm* vm);
+
+    std::mutex mutex_;
+    std::condition_variable cv_;
+    std::vector<ScheduledTask> tasks_;
+    std::uint64_t next_seq_ = 0;
+    bool cancelled_ = false;
+    bool stopped_ = false;
+    bool thread_started_ = false;
+    std::thread worker_;
+    Vm* vm_ = nullptr;
+};
+
+class JTimerTaskObj final : public Object {
+public:
+    const char* java_class_name() const noexcept override { return "java/util/TimerTask"; }
+    JTimerTaskObj() = default;
+
+    bool cancel();
+    std::int64_t scheduled_execution_time() const noexcept;
+
+    Value runnable;
+    std::int64_t scheduled_time_ms = 0;
+    bool cancelled = false;
+    bool scheduled = false;
+    mutable std::mutex mutex;
+};
+
+class JBitSetObj final : public Object {
+public:
+    const char* java_class_name() const noexcept override { return "java/util/BitSet"; }
+    explicit JBitSetObj(std::size_t nbits = 64) : bits_(nbits, false) {}
+
+    void ensure_bit(std::size_t idx) {
+        if (idx >= bits_.size()) bits_.resize(idx + 1, false);
+    }
+
+    std::vector<bool> bits_;
+};
+
 class JavaUtil {
 public:
     static std::optional<std::int32_t> get_static_field(const std::string& owner, const std::string& name);

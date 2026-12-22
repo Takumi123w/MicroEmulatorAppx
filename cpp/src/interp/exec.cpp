@@ -889,6 +889,10 @@ Value run(Vm& vm, JMethod& m, std::vector<Value> locals) {
             }
         } catch (JavaThrow& t) {
             const Ref ex = t.object();
+            if (t.class_name() == "java/lang/NullPointerException" && t.message() && *t.message() == "array") {
+                Vm::log("[ArrayNPE] " + (m.owner ? m.owner->name : "?") + "." + m.name + m.desc +
+                         " pc=" + std::to_string(pc) + " op=" + std::to_string(code.at(pc)));
+            }
             const int handler = vm.find_handler(m, static_cast<int>(pc), ex);
             if (handler < 0) {
                 t.add_frame(m.owner->name + "." + m.name + m.desc + " (pc=" + std::to_string(pc) + ")");

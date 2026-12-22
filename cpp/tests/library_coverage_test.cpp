@@ -277,6 +277,122 @@ int main() {
         CHECK(vc(names, "java/util/Set", "size", "()I", {}).as_int() == 3);
     });
 
+    run("timer_and_timertask", [&] {
+        Value timer = neu("java/util/Timer", "()V", {});
+        Value task = neu("java/util/TimerTask", "()V", {});
+        CHECK(vc(task, "java/util/TimerTask", "cancel", "()Z", {}).as_int() == 1);
+        CHECK(vc(task, "java/util/TimerTask", "cancel", "()Z", {}).as_int() == 0);
+        CHECK(class_of_throw([&] {
+                  vc(timer, "java/util/Timer", "schedule", "(Ljava/util/TimerTask;J)V", {task, J(10)});
+              }) == "java/lang/IllegalStateException");
+        CHECK(vc(timer, "java/util/Timer", "purge", "()I", {}).as_int() == 0);
+        vc(timer, "java/util/Timer", "cancel", "()V", {});
+    });
+
+    run("timer_fixed_rate_and_date", [&] {
+        Value timer = neu("java/util/Timer", "()V", {});
+        Value rate_task = neu("java/util/TimerTask", "()V", {});
+        vc(timer, "java/util/Timer", "scheduleAtFixedRate", "(Ljava/util/TimerTask;JJ)V",
+           {rate_task, J(0), J(15)});
+        CHECK(vc(rate_task, "java/util/TimerTask", "scheduledExecutionTime", "()J", {}).as_long() >= 0);
+
+        Value past_date = neu("java/util/Date", "(J)V", {J(1)});
+        Value date_task = neu("java/util/TimerTask", "()V", {});
+        vc(timer, "java/util/Timer", "scheduleAtFixedRate", "(Ljava/util/TimerTask;Ljava/util/Date;J)V",
+           {date_task, past_date, J(15)});
+        CHECK(vc(date_task, "java/util/TimerTask", "scheduledExecutionTime", "()J", {}).as_long() >= 0);
+
+        Value once_date = neu("java/util/Date", "(J)V", {J(1)});
+        Value once_task = neu("java/util/TimerTask", "()V", {});
+        vc(timer, "java/util/Timer", "schedule", "(Ljava/util/TimerTask;Ljava/util/Date;)V",
+           {once_task, once_date});
+
+        Value repeat_date = neu("java/util/Date", "(J)V", {J(1)});
+        Value repeat_task = neu("java/util/TimerTask", "()V", {});
+        vc(timer, "java/util/Timer", "schedule", "(Ljava/util/TimerTask;Ljava/util/Date;J)V",
+           {repeat_task, repeat_date, J(15)});
+
+        CHECK(class_of_throw([&] {
+                  vc(timer, "java/util/Timer", "scheduleAtFixedRate", "(Ljava/util/TimerTask;JJ)V",
+                     {rate_task, J(0), J(15)});
+              }) == "java/lang/IllegalStateException");
+
+        vc(timer, "java/util/Timer", "cancel", "()V", {});
+        CHECK(vc(timer, "java/util/Timer", "purge", "()I", {}).as_int() >= 0);
+    });
+
+    run("bitset", [&] {
+        Value a = neu("java/util/BitSet", "()V", {});
+        CHECK(vc(a, "java/util/BitSet", "isEmpty", "()Z", {}).as_int() == 1);
+        CHECK(vc(a, "java/util/BitSet", "cardinality", "()I", {}).as_int() == 0);
+        CHECK(vc(a, "java/util/BitSet", "length", "()I", {}).as_int() == 0);
+
+        vc(a, "java/util/BitSet", "set", "(I)V", {I(1)});
+        vc(a, "java/util/BitSet", "set", "(II)V", {I(3), I(6)});
+        vc(a, "java/util/BitSet", "set", "(IZ)V", {I(4), I(0)});
+        CHECK(vc(a, "java/util/BitSet", "get", "(I)Z", {I(1)}).as_int() == 1);
+        CHECK(vc(a, "java/util/BitSet", "get", "(I)Z", {I(3)}).as_int() == 1);
+        CHECK(vc(a, "java/util/BitSet", "get", "(I)Z", {I(4)}).as_int() == 0);
+        CHECK(vc(a, "java/util/BitSet", "get", "(I)Z", {I(5)}).as_int() == 1);
+        CHECK(vc(a, "java/util/BitSet", "cardinality", "()I", {}).as_int() == 3);
+        CHECK(vc(a, "java/util/BitSet", "length", "()I", {}).as_int() == 6);
+
+        vc(a, "java/util/BitSet", "flip", "(I)V", {I(2)});
+        vc(a, "java/util/BitSet", "flip", "(II)V", {I(1), I(4)});
+        CHECK(vc(a, "java/util/BitSet", "get", "(I)Z", {I(1)}).as_int() == 0);
+        CHECK(vc(a, "java/util/BitSet", "get", "(I)Z", {I(2)}).as_int() == 0);
+        CHECK(vc(a, "java/util/BitSet", "get", "(I)Z", {I(3)}).as_int() == 0);
+
+        Value b = neu("java/util/BitSet", "(I)V", {I(8)});
+        vc(b, "java/util/BitSet", "set", "(I)V", {I(5)});
+        vc(b, "java/util/BitSet", "set", "(I)V", {I(7)});
+        CHECK(vc(a, "java/util/BitSet", "intersects", "(Ljava/util/BitSet;)Z", {b}).as_int() == 1);
+
+        Value c = neu("java/util/BitSet", "()V", {});
+        vc(c, "java/util/BitSet", "set", "(I)V", {I(2)});
+        vc(c, "java/util/BitSet", "set", "(I)V", {I(5)});
+        vc(a, "java/util/BitSet", "and", "(Ljava/util/BitSet;)V", {c});
+        CHECK(vc(a, "java/util/BitSet", "cardinality", "()I", {}).as_int() == 1);
+
+        vc(a, "java/util/BitSet", "or", "(Ljava/util/BitSet;)V", {b});
+        CHECK(vc(a, "java/util/BitSet", "get", "(I)Z", {I(7)}).as_int() == 1);
+
+        vc(a, "java/util/BitSet", "xor", "(Ljava/util/BitSet;)V", {c});
+        CHECK(vc(a, "java/util/BitSet", "get", "(I)Z", {I(5)}).as_int() == 0);
+
+        vc(a, "java/util/BitSet", "andNot", "(Ljava/util/BitSet;)V", {b});
+        CHECK(vc(a, "java/util/BitSet", "get", "(I)Z", {I(7)}).as_int() == 0);
+
+        vc(a, "java/util/BitSet", "clear", "(I)V", {I(2)});
+        vc(a, "java/util/BitSet", "clear", "(II)V", {I(0), I(10)});
+        vc(a, "java/util/BitSet", "clear", "()V", {});
+        CHECK(vc(a, "java/util/BitSet", "isEmpty", "()Z", {}).as_int() == 1);
+
+        Value eq1 = neu("java/util/BitSet", "()V", {});
+        Value eq2 = neu("java/util/BitSet", "(I)V", {I(32)});
+        vc(eq1, "java/util/BitSet", "set", "(I)V", {I(2)});
+        vc(eq1, "java/util/BitSet", "set", "(I)V", {I(5)});
+        vc(eq2, "java/util/BitSet", "set", "(I)V", {I(2)});
+        vc(eq2, "java/util/BitSet", "set", "(I)V", {I(5)});
+        CHECK(vc(eq1, "java/util/BitSet", "equals", "(Ljava/lang/Object;)Z", {eq2}).as_int() == 1);
+        CHECK(vc(eq1, "java/util/BitSet", "hashCode", "()I", {}).as_int() ==
+              vc(eq2, "java/util/BitSet", "hashCode", "()I", {}).as_int());
+        CHECK(jstring_value(vc(eq1, "java/util/BitSet", "toString", "()Ljava/lang/String;", {})) == u"{2, 5}");
+        CHECK(vc(eq1, "java/util/BitSet", "equals", "(Ljava/lang/Object;)Z", {Value::null()}).as_int() == 0);
+        CHECK(vc(eq1, "java/util/BitSet", "equals", "(Ljava/lang/Object;)Z", {S(u"bitset")}).as_int() == 0);
+
+        CHECK(class_of_throw([&] { neu("java/util/BitSet", "(I)V", {I(-1)}); }) ==
+              "java/lang/NegativeArraySizeException");
+        CHECK(class_of_throw([&] { vc(a, "java/util/BitSet", "set", "(I)V", {I(-1)}); }) ==
+              "java/lang/IndexOutOfBoundsException");
+        CHECK(class_of_throw([&] { vc(a, "java/util/BitSet", "set", "(II)V", {I(5), I(2)}); }) ==
+              "java/lang/IndexOutOfBoundsException");
+        CHECK(class_of_throw([&] { vc(a, "java/util/BitSet", "and", "(Ljava/util/BitSet;)V", {Value::null()}); }) ==
+              "java/lang/NullPointerException");
+        CHECK(class_of_throw([&] { vc(a, "java/util/BitSet", "and", "(Ljava/util/BitSet;)V", {S(u"not-bitset")}); }) ==
+              "java/lang/ClassCastException");
+    });
+
     if (failures == 0) {
         std::printf("library_coverage_test: all checks passed\n");
         return 0;

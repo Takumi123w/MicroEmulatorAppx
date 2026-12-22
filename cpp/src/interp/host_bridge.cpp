@@ -269,6 +269,8 @@ bool HostLibrary::is_host_instance(const Value& v, const std::string& cn) {
             return cn == "java/util/Date" || cn == "java/lang/Comparable" || cn == "java/lang/Cloneable";
         }
         if (rc == "java/util/StringTokenizer") return cn == "java/util/StringTokenizer" || cn == "java/util/Enumeration";
+        if (rc == "java/util/Timer") return cn == "java/util/Timer";
+        if (rc == "java/util/TimerTask") return cn == "java/util/TimerTask" || cn == "java/lang/Runnable";
         if (cn == rc || cn == "java/lang/Object") return true;
         if (cn == "java/io/InputStream" || cn == "java/io/OutputStream") {
             return ho->as<JStreamObj>() != nullptr;
@@ -303,6 +305,109 @@ Value HostLibrary::new_library(Vm& vm, const std::string& cls, const std::string
     Value lib = Libraries::new_instance(vm, cls, desc, args);
     if (!lib.is_null()) return lib;
     if (cls == "java/lang/Object") return Value(std::make_shared<Object>());
+    if (cls == "java/io/ByteArrayOutputStream") {
+        std::size_t cap = 32;
+        if (desc == "(I)V" && !args.empty()) {
+            int n = as_int(args[0]);
+            if (n < 0) throw JavaThrow("java/lang/IllegalArgumentException", "negative capacity");
+            cap = static_cast<std::size_t>(n);
+        }
+        auto st = std::make_shared<JStreamObj>(true);
+        st->data.reserve(cap);
+        return Value(std::make_shared<HostObj>("java/io/OutputStream", st));
+    }
+    if (cls == "javax/microedition/m3g/Transform") {
+        auto m = std::make_shared<std::array<float, 16>>(std::array<float, 16>{
+            1.f, 0.f, 0.f, 0.f,
+            0.f, 1.f, 0.f, 0.f,
+            0.f, 0.f, 1.f, 0.f,
+            0.f, 0.f, 0.f, 1.f
+        });
+        return Value(std::make_shared<HostObj>("javax/microedition/m3g/Transform", m));
+    }
+    if (cls == "javax/microedition/m3g/World") {
+        return Value(std::make_shared<HostObj>("javax/microedition/m3g/World", std::make_shared<int>(1)));
+    }
+    if (cls == "javax/microedition/m3g/Group") {
+        return Value(std::make_shared<HostObj>("javax/microedition/m3g/Group", std::make_shared<int>(1)));
+    }
+    if (cls == "javax/microedition/m3g/Background") {
+        return Value(std::make_shared<HostObj>("javax/microedition/m3g/Background", std::make_shared<std::uint32_t>(0xFF000000u)));
+    }
+    if (cls == "javax/microedition/m3g/VertexBuffer") {
+        return Value(std::make_shared<HostObj>("javax/microedition/m3g/VertexBuffer", std::make_shared<int>(0)));
+    }
+    if (cls == "javax/microedition/m3g/Camera") {
+        return Value(std::make_shared<HostObj>("javax/microedition/m3g/Camera", std::make_shared<int>(0)));
+    }
+        if (cls == "java/io/ByteArrayInputStream") {
+        std::vector<std::uint8_t> buf;
+        if (!args.empty() && args[0].is_ref()) {
+            const Ref& ref = args[0].as_ref();
+            if (auto* ba = dynamic_cast<ByteArray*>(ref.get())) {
+                buf.assign(reinterpret_cast<const std::uint8_t*>(ba->data.data()),
+                           reinterpret_cast<const std::uint8_t*>(ba->data.data()) + ba->data.size());
+            } else if (auto* ho = dynamic_cast<HostObj*>(ref.get())) {
+                if (auto* hba = ho->as<ByteArray>()) {
+                    buf.assign(reinterpret_cast<const std::uint8_t*>(hba->data.data()),
+                               reinterpret_cast<const std::uint8_t*>(hba->data.data()) + hba->data.size());
+                } else if (auto* hst = ho->as<JStreamObj>()) {
+                    buf = hst->data;
+                }
+            } else if (auto* arr = dynamic_cast<ArrayObj*>(ref.get())) {
+                buf.reserve(arr->elements.size());
+                for (const auto& v : arr->elements) {
+                    buf.push_back(static_cast<std::uint8_t>(v.is_int() ? (v.as_int() & 0xFF) : 0));
+                }
+            }
+        }
+        auto st = std::make_shared<JStreamObj>(false, std::move(buf));
+        return Value(std::make_shared<HostObj>("java/io/ByteArrayInputStream", st));
+    }
+    if (cls == "java/io/DataInputStream") {
+        std::shared_ptr<JStreamObj> st;
+        if (!args.empty() && args[0].is_ref()) {
+            if (auto jst = std::dynamic_pointer_cast<JStreamObj>(args[0].as_ref())) {
+                st = jst;
+            } else if (auto* ho = dynamic_cast<HostObj*>(args[0].as_ref().get())) {
+                if (auto* hst = ho->as<JStreamObj>()) {
+                    st = std::shared_ptr<JStreamObj>(ho->payload, hst);
+                } else if (auto* ba = ho->as<ByteArray>()) {
+                    std::vector<std::uint8_t> buf(reinterpret_cast<const std::uint8_t*>(ba->data.data()),
+                                                  reinterpret_cast<const std::uint8_t*>(ba->data.data()) + ba->data.size());
+                    st = std::make_shared<JStreamObj>(false, std::move(buf));
+                }
+            } else if (auto* ba = dynamic_cast<ByteArray*>(args[0].as_ref().get())) {
+                std::vector<std::uint8_t> buf(reinterpret_cast<const std::uint8_t*>(ba->data.data()),
+                                              reinterpret_cast<const std::uint8_t*>(ba->data.data()) + ba->data.size());
+                st = std::make_shared<JStreamObj>(false, std::move(buf));
+            }
+        }
+        if (!st) st = std::make_shared<JStreamObj>(false);
+        return Value(std::make_shared<HostObj>("java/io/DataInputStream", st));
+    }
+    if (cls == "java/io/InputStreamReader") {
+        std::shared_ptr<JStreamObj> st;
+        if (!args.empty() && args[0].is_ref()) {
+            if (auto jst = std::dynamic_pointer_cast<JStreamObj>(args[0].as_ref())) {
+                st = jst;
+            } else if (auto* ho = dynamic_cast<HostObj*>(args[0].as_ref().get())) {
+                if (auto* hst = ho->as<JStreamObj>()) {
+                    st = std::shared_ptr<JStreamObj>(ho->payload, hst);
+                } else if (auto* ba = ho->as<ByteArray>()) {
+                    std::vector<std::uint8_t> buf(reinterpret_cast<const std::uint8_t*>(ba->data.data()),
+                                                  reinterpret_cast<const std::uint8_t*>(ba->data.data()) + ba->data.size());
+                    st = std::make_shared<JStreamObj>(false, std::move(buf));
+                }
+            } else if (auto* ba = dynamic_cast<ByteArray*>(args[0].as_ref().get())) {
+                std::vector<std::uint8_t> buf(reinterpret_cast<const std::uint8_t*>(ba->data.data()),
+                                              reinterpret_cast<const std::uint8_t*>(ba->data.data()) + ba->data.size());
+                st = std::make_shared<JStreamObj>(false, std::move(buf));
+            }
+        }
+        if (!st) st = std::make_shared<JStreamObj>(false);
+        return Value(std::make_shared<HostObj>("java/io/InputStreamReader", st));
+    }
     if (cls == "java/lang/StringBuilder" || cls == "java/lang/StringBuffer") {
         auto sb = std::make_shared<JStringBuilderObj>();
         if (!args.empty()) sb->value = Libraries::str(args[0]);
@@ -366,11 +471,15 @@ Value HostLibrary::invoke_virtual_on_object(Vm& vm, JObject& obj, const std::str
             if (handled) return om;
             if (auto jr = Javax::invoke_on_host(vm, hv, owner, name, desc, args)) return *jr;
             if (Libraries::try_invoke_virtual(hv, owner, name, desc, args, r)) return r;
+            Vm::log("[MissingMethod] recv=HostObj runtime=" + ho->runtime_class +
+                     " owner=" + owner + " sig=" + name + desc);
             throw std::runtime_error("MissingMethodException: " + owner + "." + name + desc);
         }
         Value hv = jthread_host_value(obj.host, obj.host_class);
         Value r;
         if (Libraries::try_invoke_virtual(hv, owner, name, desc, args, r)) return r;
+        Vm::log("[MissingMethod] recv=JObject(host) host_class=" + obj.host_class +
+                 " owner=" + owner + " sig=" + name + desc);
         throw std::runtime_error("MissingMethodException: " + owner + "." + name + desc);
     }
     if (name == "getMessage" && desc == "()Ljava/lang/String;") {
@@ -390,6 +499,8 @@ Value HostLibrary::invoke_virtual_on_object(Vm& vm, JObject& obj, const std::str
     bool handled = false;
     Value om = make_object_method_result(name + desc, Value(obj.shared_from_this()), args, handled);
     if (handled) return om;
+    Vm::log("[MissingMethod] recv=JObject cls=" + (obj.cls ? obj.cls->name : "?") +
+             " host_class=" + obj.host_class + " owner=" + owner + " sig=" + name + desc);
     throw std::runtime_error("MissingMethodException: " + owner + "." + name + desc +
                              " on " + (obj.cls ? obj.cls->name : "?"));
 }
@@ -528,6 +639,17 @@ Value HostLibrary::invoke_virtual(Vm& vm, const Value& recv, const std::string& 
         if (handled) return om;
     }
     if (auto* ho = dynamic_cast<HostObj*>(recv.as_ref().get())) {
+        if (ho->runtime_class == "java/io/DataInputStream" ||
+            ho->runtime_class == "java/io/ByteArrayInputStream" ||
+            ho->runtime_class == "java/io/InputStreamReader") {
+            if (auto* st = ho->as<JStreamObj>()) {
+                Value r;
+                if (Libraries::try_invoke_virtual(Value(std::shared_ptr<JStreamObj>(ho->payload, st)),
+                                                  owner, name, desc, args, r)) {
+                    return r;
+                }
+            }
+        }
         if (Javax::is_host_class(ho->runtime_class)) {
             if (auto jr = Javax::invoke_on_host(vm, recv, owner, name, desc, args)) return *jr;
         }
@@ -543,6 +665,14 @@ Value HostLibrary::invoke_virtual(Vm& vm, const Value& recv, const std::string& 
         Value r;
         if (Libraries::try_invoke_virtual(recv, owner, name, desc, args, r)) return r;
     }
+    const char* rtype = recv.as_ref() ? typeid(*recv.as_ref()).name() : "null";
+    std::string rinfo = rtype;
+    if (auto* jo = dynamic_cast<JObject*>(recv.as_ref().get())) {
+        rinfo += " cls=" + (jo->cls ? jo->cls->name : "?") + " host_class=" + jo->host_class;
+    } else if (auto* ho = dynamic_cast<HostObj*>(recv.as_ref().get())) {
+        rinfo += " runtime=" + ho->runtime_class;
+    }
+    Vm::log("[MissingMethod] recv=" + rinfo + " owner=" + owner + " sig=" + sig);
     throw std::runtime_error("MissingMethodException: " + owner + "." + name + desc);
 }
 

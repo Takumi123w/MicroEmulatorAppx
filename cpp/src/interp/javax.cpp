@@ -55,9 +55,74 @@ using namespace microemu::lcdui;
 using namespace microemu::lcdui::game;
 
 struct JGraphicsHost {
-    std::shared_ptr<Graphics> g;
+    Graphics* ptr = nullptr;
+    std::shared_ptr<void> keepalive;
+    std::weak_ptr<void> guard;
+    std::shared_ptr<bool> invalidated;
+
+    Graphics* resolve() const {
+        if (!ptr) return nullptr;
+        if (invalidated && *invalidated) return nullptr;
+        if (!keepalive && guard.expired()) return nullptr;
+        return ptr;
+    }
 };
+
+struct PaintGraphicsScope {
+    std::shared_ptr<bool> invalidated;
+    ~PaintGraphicsScope() {
+        if (invalidated) *invalidated = true;
+    }
+};
+
+std::shared_ptr<JGraphicsHost> make_graphics_host(Graphics& g, std::shared_ptr<void> owner = {}) {
+    auto h = std::make_shared<JGraphicsHost>();
+    h->ptr = &g;
+    h->keepalive = std::move(owner);
+    return h;
+}
+
+std::shared_ptr<JGraphicsHost> make_guarded_graphics_host(Graphics& g, const std::weak_ptr<void>& guard,
+                                                            std::shared_ptr<bool> invalidated = {}) {
+    auto h = std::make_shared<JGraphicsHost>();
+    h->ptr = &g;
+    h->guard = guard;
+    h->invalidated = std::move(invalidated);
+    return h;
+}
 struct JDisplayHost {};
+struct DisplayLifetimeState {
+    std::shared_ptr<void> current_keepalive;
+    std::weak_ptr<void> current_weak;
+    Displayable* current_ptr = nullptr;
+};
+
+DisplayLifetimeState& display_lifetime_state() {
+    static DisplayLifetimeState state;
+    return state;
+}
+
+Display& session_display();
+
+void bind_display_current(Displayable* d, std::shared_ptr<void> keepalive = {}) {
+    auto& st = display_lifetime_state();
+    st.current_ptr = d;
+    st.current_keepalive = std::move(keepalive);
+    st.current_weak = st.current_keepalive;
+}
+
+std::shared_ptr<Displayable> resolve_display_current() {
+    auto& st = display_lifetime_state();
+    Displayable* cur = session_display().current();
+    if (!cur) return nullptr;
+    if (st.current_ptr == cur && st.current_keepalive) {
+        return std::shared_ptr<Displayable>(st.current_keepalive, cur);
+    }
+    if (st.current_ptr == cur && !st.current_keepalive && st.current_weak.expired()) {
+        return nullptr;
+    }
+    return std::shared_ptr<Displayable>(cur, [](Displayable*) {});
+}
 struct MidletStateHost {
     bool destroyed = false;
 };
@@ -191,13 +256,16 @@ public:
     }
     void mark_flushed() { flushed_ = true; }
     Graphics& graphics() { return get_graphics(); }
+    std::weak_ptr<JObject> self_weak() const { return self_; }
 
     void paint(Graphics& g) override {
         bool prev = Vm::suppress_yield;
         Vm::suppress_yield = true;
+        auto invalidated = std::make_shared<bool>(false);
+        PaintGraphicsScope scope{invalidated};
         try {
             Value rg = wrap("javax/microedition/lcdui/Graphics",
-                            std::make_shared<JGraphicsHost>(JGraphicsHost{std::shared_ptr<Graphics>(&g, [](Graphics*) {})}));
+                            make_guarded_graphics_host(g, self_, invalidated));
             vm_->invoke_virtual_internal(182, Value(self_), "javax/microedition/lcdui/Canvas",
                                          "paint", "(Ljavax/microedition/lcdui/Graphics;)V", {rg});
         } catch (...) {
@@ -247,7 +315,7 @@ std::optional<Value> image_call(const std::shared_ptr<Image>& img, const std::st
     if (sig == "isMutable()Z") return int_v(img->is_mutable());
     if (sig == "getGraphics()Ljavax/microedition/lcdui/Graphics;") {
         return wrap("javax/microedition/lcdui/Graphics",
-                    std::make_shared<JGraphicsHost>(JGraphicsHost{std::shared_ptr<Graphics>(&img->get_graphics(), [](Graphics*) {})}));
+                    make_graphics_host(img->get_graphics(), img));
     }
     if (sig == "getRGB([IIIIIII)V" && a.size() >= 7) {
         if (!a[0].is_ref() || !a[0].as_ref()) throw JavaThrow("java/lang/NullPointerException", "getRGB");
@@ -644,6 +712,19 @@ std::optional<Value> Javax::invoke_static(Vm& vm, const std::string& owner, cons
         auto rgb = argb_from_value(a[0], 0, w * h);
         return wrap("javax/microedition/lcdui/Image", std::make_shared<Image>(Image::from_rgb(rgb, w, h, as_int(a[4]) != 0)));
     }
+    if (owner == "javax/microedition/lcdui/Image" && name == "createRGBImage") {
+        int w = a.size() >= 3 ? as_int(a[1]) : 1;
+        int h = a.size() >= 4 ? as_int(a[2]) : 1;
+        int off = a.size() >= 5 ? as_int(a[3]) : 0;
+        bool alpha = a.size() >= 6 ? (as_int(a[4]) != 0) : false;
+        int n = std::max(0, w * h);
+        auto rgb = a.empty() ? std::vector<std::uint32_t>{} : argb_from_value(a[0], off, n);
+        return wrap("javax/microedition/lcdui/Image", std::make_shared<Image>(Image::from_rgb(rgb, std::max(1, w), std::max(1, h), alpha)));
+    }
+    if (owner == "javax/microedition/m3g/Graphics3D" && name == "getInstance") {
+        static auto g3d = std::make_shared<int>(1);
+        return wrap("javax/microedition/m3g/Graphics3D", g3d);
+    }
     if (sig == "javax/microedition/lcdui/AlertType.getAlertType(I)Ljavax/microedition/lcdui/AlertType;" ||
         name == "getAlertType" && owner == "javax/microedition/lcdui/AlertType") {
         return wrap("javax/microedition/lcdui/AlertType", std::make_shared<int>(as_int(a[0])));
@@ -796,8 +877,16 @@ std::optional<Value> Javax::invoke_on_host(Vm& vm, const Value& recv, const std:
     const std::string& cls = ho->runtime_class;
     const std::string sig = name + desc;
 
+    if (cls == "javax/microedition/m3g/World") {
+        if (sig == "setBackground(Ljavax/microedition/m3g/Background;)V") {
+            return Value::null();
+        }
+    }
     if (auto* gh = ho->as<JGraphicsHost>()) {
-        if (gh->g) return graphics_call(*gh->g, name, desc, a);
+        if (Graphics* g = gh->resolve()) {
+            return graphics_call(*g, name, desc, a);
+        }
+        return Value::null();
     }
     if (auto* img = ho->as<Image>()) return image_call(std::shared_ptr<Image>(img, [](Image*) {}), name, desc, a);
     if (auto* f = ho->as<Font>()) return font_call(std::shared_ptr<Font>(f, [](Font*) {}), name, desc, a);
@@ -805,15 +894,23 @@ std::optional<Value> Javax::invoke_on_host(Vm& vm, const Value& recv, const std:
         (void)disp;
         if (sig == "setCurrent(Ljavax/microedition/lcdui/Displayable;)V") {
             Displayable* d = nullptr;
+            std::shared_ptr<void> keepalive;
             if (!a.empty() && a[0].is_ref()) {
-                if (auto* dho = dynamic_cast<HostObj*>(a[0].as_ref().get())) d = dho->as<Displayable>();
+                if (auto* dho = dynamic_cast<HostObj*>(a[0].as_ref().get())) {
+                    d = dho->as<Displayable>();
+                    keepalive = a[0].as_ref();
+                }
                 if (!d) {
                     auto* jo = dynamic_cast<JObject*>(a[0].as_ref().get());
                     if (jo && jo->host) {
-                        if (auto* iho = std::static_pointer_cast<HostObj>(jo->host).get()) d = iho->as<Displayable>();
+                        if (auto* iho = std::static_pointer_cast<HostObj>(jo->host).get()) {
+                            d = iho->as<Displayable>();
+                            keepalive = a[0].as_ref();
+                        }
                     }
                 }
             }
+            bind_display_current(d, std::move(keepalive));
             session_display().set_current(d);
             return Value::null();
         }
@@ -821,7 +918,10 @@ std::optional<Value> Javax::invoke_on_host(Vm& vm, const Value& recv, const std:
             if (a.size() >= 2) {
                 auto* alert = host_as<Alert>(a[0]);
                 auto* next = host_as<Displayable>(a[1]);
-                if (alert && next) session_display().set_current(*alert, *next);
+                if (alert && next) {
+                    bind_display_current(alert, a[0].as_ref());
+                    session_display().set_current(*alert, *next);
+                }
             }
             return Value::null();
         }
@@ -829,9 +929,8 @@ std::optional<Value> Javax::invoke_on_host(Vm& vm, const Value& recv, const std:
             return Value::null();
         }
         if (sig == "getCurrent()Ljavax/microedition/lcdui/Displayable;") {
-            return session_display().current()
-                       ? wrap("javax/microedition/lcdui/Displayable",
-                              std::shared_ptr<Displayable>(session_display().current(), [](Displayable*) {}))
+            auto cur = resolve_display_current();
+            return cur ? wrap("javax/microedition/lcdui/Displayable", std::move(cur))
                        : Value::null();
         }
         if (sig == "callSerially(Ljava/lang/Runnable;)V") { return Value::null(); }
@@ -866,7 +965,7 @@ std::optional<Value> Javax::invoke_on_host(Vm& vm, const Value& recv, const std:
             if (sig == "getGraphics()Ljavax/microedition/lcdui/Graphics;") {
                 Graphics& g = ic->graphics();
                 return wrap("javax/microedition/lcdui/Graphics",
-                            std::make_shared<JGraphicsHost>(JGraphicsHost{std::shared_ptr<Graphics>(&g, [](Graphics*) {})}));
+                            make_guarded_graphics_host(g, ic->self_weak()));
             }
         }
     }

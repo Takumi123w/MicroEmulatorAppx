@@ -758,6 +758,135 @@ bool StringBuilder_call(const std::shared_ptr<JStringBuilderObj>& sb, const std:
 
 bool stream_call(const std::shared_ptr<JStreamObj>& st, const std::string& name,
                  const std::vector<Value>& a, Value& result) {
+    if (name == "readBoolean") {
+        if (st->is_output) return false;
+        if (st->pos + 1 > st->data.size()) throw JavaThrow("java/io/EOFException", "DataInputStream.readBoolean");
+        result = Value(static_cast<std::int32_t>(st->data[st->pos++] != 0 ? 1 : 0));
+        return true;
+    }
+    if (name == "readByte") {
+        if (st->is_output) return false;
+        if (st->pos + 1 > st->data.size()) throw JavaThrow("java/io/EOFException", "DataInputStream.readByte");
+        result = Value(static_cast<std::int32_t>(static_cast<std::int8_t>(st->data[st->pos++])));
+        return true;
+    }
+    if (name == "readUnsignedByte") {
+        if (st->is_output) return false;
+        if (st->pos + 1 > st->data.size()) throw JavaThrow("java/io/EOFException", "DataInputStream.readUnsignedByte");
+        result = Value(static_cast<std::int32_t>(st->data[st->pos++]));
+        return true;
+    }
+    if (name == "readShort") {
+        if (st->is_output) return false;
+        if (st->pos + 2 > st->data.size()) throw JavaThrow("java/io/EOFException", "DataInputStream.readShort");
+        std::int16_t v = static_cast<std::int16_t>(
+            (static_cast<std::uint16_t>(st->data[st->pos]) << 8) |
+            static_cast<std::uint16_t>(st->data[st->pos + 1]));
+        st->pos += 2;
+        result = Value(static_cast<std::int32_t>(v));
+        return true;
+    }
+    if (name == "readUnsignedShort") {
+        if (st->is_output) return false;
+        if (st->pos + 2 > st->data.size()) throw JavaThrow("java/io/EOFException", "DataInputStream.readUnsignedShort");
+        std::uint16_t v = static_cast<std::uint16_t>(
+            (static_cast<std::uint16_t>(st->data[st->pos]) << 8) |
+            static_cast<std::uint16_t>(st->data[st->pos + 1]));
+        st->pos += 2;
+        result = Value(static_cast<std::int32_t>(v));
+        return true;
+    }
+    if (name == "readInt") {
+        if (st->is_output) return false;
+        if (st->pos + 4 > st->data.size()) throw JavaThrow("java/io/EOFException", "DataInputStream.readInt");
+        std::uint32_t v = (static_cast<std::uint32_t>(st->data[st->pos]) << 24) |
+                          (static_cast<std::uint32_t>(st->data[st->pos + 1]) << 16) |
+                          (static_cast<std::uint32_t>(st->data[st->pos + 2]) << 8) |
+                          static_cast<std::uint32_t>(st->data[st->pos + 3]);
+        st->pos += 4;
+        result = Value(static_cast<std::int32_t>(v));
+        return true;
+    }
+    if (name == "readFully") {
+        if (st->is_output) return false;
+        if (a.empty() || !a[0].is_ref() || !a[0].as_ref()) {
+            throw JavaThrow("java/lang/NullPointerException", "DataInputStream.readFully");
+        }
+        if (auto* ba = dynamic_cast<ByteArray*>(a[0].as_ref().get())) {
+            int off = a.size() > 1 ? as_int(a[1]) : 0;
+            int len = a.size() > 2 ? as_int(a[2]) : static_cast<int>(ba->data.size()) - off;
+            if (off < 0 || len < 0 || off > static_cast<int>(ba->data.size()) - len) {
+                throw JavaThrow("java/lang/IndexOutOfBoundsException", "DataInputStream.readFully");
+            }
+            if (st->pos + static_cast<std::size_t>(len) > st->data.size()) {
+                throw JavaThrow("java/io/EOFException", "DataInputStream.readFully");
+            }
+            for (int i = 0; i < len; ++i) {
+                ba->data[static_cast<std::size_t>(off + i)] =
+                    static_cast<std::int8_t>(st->data[st->pos + static_cast<std::size_t>(i)]);
+            }
+            st->pos += static_cast<std::size_t>(len);
+            result = Value();
+            return true;
+        }
+        auto* dst = dynamic_cast<ArrayObj*>(a[0].as_ref().get());
+        if (!dst) return false;
+        int off = a.size() > 1 ? as_int(a[1]) : 0;
+        int len = a.size() > 2 ? as_int(a[2]) : static_cast<int>(dst->length() - static_cast<std::size_t>(off));
+        if (off < 0 || len < 0 || off > static_cast<int>(dst->length()) - len) {
+            throw JavaThrow("java/lang/IndexOutOfBoundsException", "DataInputStream.readFully");
+        }
+        if (st->pos + static_cast<std::size_t>(len) > st->data.size()) {
+            throw JavaThrow("java/io/EOFException", "DataInputStream.readFully");
+        }
+        for (int i = 0; i < len; ++i) {
+            dst->elements[static_cast<std::size_t>(off + i)] =
+                Value(static_cast<std::int32_t>(static_cast<std::int8_t>(st->data[st->pos + static_cast<std::size_t>(i)])));
+        }
+        st->pos += static_cast<std::size_t>(len);
+        result = Value();
+        return true;
+    }
+    if (name == "readUTF") {
+        if (st->is_output) return false;
+        if (st->pos + 2 > st->data.size()) {
+            throw JavaThrow("java/io/EOFException", "DataInputStream.readUTF");
+        }
+        std::size_t utflen = (static_cast<std::size_t>(st->data[st->pos]) << 8) |
+                             static_cast<std::size_t>(st->data[st->pos + 1]);
+        st->pos += 2;
+        if (st->pos + utflen > st->data.size()) {
+            throw JavaThrow("java/io/EOFException", "DataInputStream.readUTF");
+        }
+        std::u16string s;
+        std::size_t end = st->pos + utflen;
+        while (st->pos < end) {
+            std::uint8_t c = st->data[st->pos];
+            if (c < 0x80) {
+                s.push_back(static_cast<char16_t>(c));
+                st->pos += 1;
+            } else if ((c & 0xE0) == 0xC0) {
+                if (st->pos + 1 >= end) throw JavaThrow("java/io/UTFDataFormatException", "readUTF");
+                std::uint8_t c2 = st->data[st->pos + 1];
+                if ((c2 & 0xC0) != 0x80) throw JavaThrow("java/io/UTFDataFormatException", "readUTF");
+                s.push_back(static_cast<char16_t>(((c & 0x1F) << 6) | (c2 & 0x3F)));
+                st->pos += 2;
+            } else if ((c & 0xF0) == 0xE0) {
+                if (st->pos + 2 >= end) throw JavaThrow("java/io/UTFDataFormatException", "readUTF");
+                std::uint8_t c2 = st->data[st->pos + 1];
+                std::uint8_t c3 = st->data[st->pos + 2];
+                if ((c2 & 0xC0) != 0x80 || (c3 & 0xC0) != 0x80) {
+                    throw JavaThrow("java/io/UTFDataFormatException", "readUTF");
+                }
+                s.push_back(static_cast<char16_t>(((c & 0x0F) << 12) | ((c2 & 0x3F) << 6) | (c3 & 0x3F)));
+                st->pos += 3;
+            } else {
+                throw JavaThrow("java/io/UTFDataFormatException", "readUTF");
+            }
+        }
+        result = jstr(java_format::to_utf8(s));
+        return true;
+    }
     if (name == "read") {
         if (st->is_output) return false;
         if (st->pos >= st->data.size()) { result = Value(static_cast<std::int32_t>(-1)); return true; }
@@ -1827,6 +1956,41 @@ bool Libraries::try_invoke_virtual(const Value& recv, const std::string& owner,
         return connection_call(std::static_pointer_cast<JConnectionObj>(obj), name, a, result);
     }
     if (auto* ho = dynamic_cast<HostObj*>(obj.get())) {
+        if (ho->runtime_class == "java/io/DataInputStream") {
+            if (auto* hst = ho->as<JStreamObj>()) {
+                auto st = std::shared_ptr<JStreamObj>(ho->payload, hst);
+                if (sig == "readUTF()Ljava/lang/String;") {
+                    std::u16string s;
+                    if (st->pos + 2 <= st->data.size()) {
+                        std::size_t len = (static_cast<std::size_t>(st->data[st->pos]) << 8) |
+                                          static_cast<std::size_t>(st->data[st->pos + 1]);
+                        st->pos += 2;
+                        std::size_t end = std::min(st->data.size(), st->pos + len);
+                        for (; st->pos < end; ++st->pos) {
+                            s.push_back(static_cast<char16_t>(st->data[st->pos]));
+                        }
+                    }
+                    result = make_jstring(s);
+                    return true;
+                }
+                return stream_call(st, name, a, result);
+            }
+            if (sig == "readUTF()Ljava/lang/String;") {
+                std::u16string s;
+                if (auto* ba = ho->as<ByteArray>()) {
+                    if (ba->data.size() >= 2) {
+                        std::size_t len = (static_cast<std::size_t>(static_cast<std::uint8_t>(ba->data[0])) << 8) |
+                                          static_cast<std::size_t>(static_cast<std::uint8_t>(ba->data[1]));
+                        std::size_t end = std::min(ba->data.size(), 2 + len);
+                        for (std::size_t i = 2; i < end; ++i) {
+                            s.push_back(static_cast<char16_t>(static_cast<std::uint8_t>(ba->data[i])));
+                        }
+                    }
+                }
+                result = make_jstring(s);
+                return true;
+            }
+        }
         if (ho->runtime_class == "java/io/InputStream" || ho->runtime_class == "java/io/OutputStream") {
             return stream_call(std::static_pointer_cast<JStreamObj>(ho->payload), name, a, result);
         }

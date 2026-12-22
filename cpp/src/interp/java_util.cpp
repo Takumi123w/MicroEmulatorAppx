@@ -9,6 +9,7 @@
 #include "interp/java_format.hpp"
 #include "interp/java_throw.hpp"
 #include "interp/libraries.hpp"
+#include "interp/vm.hpp"
 
 namespace microemu::interp {
 
@@ -536,6 +537,203 @@ std::optional<std::int32_t> JavaUtil::get_static_field(const std::string& owner,
     return std::nullopt;
 }
 
+JTimerObj::JTimerObj(std::string timer_name, bool daemon)
+    : name(std::move(timer_name)), is_daemon(daemon), vm_(Vm::current) {}
+
+JTimerObj::~JTimerObj() {
+    cancel();
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        stopped_ = true;
+        cv_.notify_all();
+    }
+    if (worker_.joinable()) {
+        worker_.join();
+    }
+}
+
+void JTimerObj::invoke_task_run(const Value& task_arg, Vm* vm) {
+    Value task = task_arg;
+    if (task.is_null() || !task.is_ref()) return;
+    if (auto* tt = dynamic_cast<JTimerTaskObj*>(task.as_ref().get())) {
+        std::lock_guard<std::mutex> lock(tt->mutex);
+        if (tt->cancelled) return;
+        if (!tt->runnable.is_null()) {
+            task = tt->runnable;
+        } else {
+            return;
+        }
+    }
+    if (!vm || vm->stopped()) return;
+    try {
+        std::string owner = task.as_ref() ? std::string(task.as_ref()->java_class_name())
+                                          : "java/lang/Runnable";
+        vm->invoke_virtual_internal(182, task, owner, "run", "()V", {});
+    } catch (const JavaThrow& e) {
+        Vm::log(std::string("TimerTask stopped: ") + e.what());
+    } catch (const std::exception& e) {
+        Vm::log(std::string("TimerTask stopped: ") + e.what());
+    }
+}
+
+void JTimerObj::worker_loop() {
+    while (true) {
+        Value task_to_run;
+        Vm* run_vm = nullptr;
+        std::size_t task_idx = static_cast<std::size_t>(-1);
+        std::uint64_t task_seq = 0;
+
+        {
+            std::unique_lock<std::mutex> lock(mutex_);
+            cv_.wait(lock, [&] {
+                if (stopped_ || cancelled_) return true;
+                for (const auto& t : tasks_) {
+                    if (!t.cancelled && !t.executing) return true;
+                }
+                return false;
+            });
+            if (stopped_ || cancelled_) return;
+
+            auto now = std::chrono::steady_clock::now();
+            std::optional<std::chrono::steady_clock::time_point> earliest;
+            for (std::size_t i = 0; i < tasks_.size(); ++i) {
+                const auto& t = tasks_[i];
+                if (t.cancelled || t.executing) continue;
+                if (!earliest || t.next_run < *earliest) {
+                    earliest = t.next_run;
+                    task_idx = i;
+                }
+            }
+            if (task_idx == static_cast<std::size_t>(-1) || !earliest) continue;
+            if (*earliest > now) {
+                cv_.wait_until(lock, *earliest, [&] { return stopped_ || cancelled_; });
+                continue;
+            }
+            tasks_[task_idx].executing = true;
+            task_to_run = tasks_[task_idx].task;
+            task_seq = tasks_[task_idx].seq;
+            run_vm = vm_ ? vm_ : Vm::current;
+        }
+
+        if (task_to_run.is_ref()) {
+            if (auto* tt = dynamic_cast<JTimerTaskObj*>(task_to_run.as_ref().get())) {
+                std::lock_guard<std::mutex> tlock(tt->mutex);
+                tt->scheduled_time_ms = current_time_millis();
+            }
+        }
+
+        invoke_task_run(task_to_run, run_vm);
+
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            for (auto& t : tasks_) {
+                if (t.seq == task_seq) {
+                    t.executing = false;
+                    if (t.cancelled || cancelled_ || t.period.count() <= 0) {
+                        t.cancelled = true;
+                    } else if (t.fixed_rate) {
+                        t.next_run += t.period;
+                    } else {
+                        t.next_run = std::chrono::steady_clock::now() + t.period;
+                    }
+                    break;
+                }
+            }
+            cv_.notify_all();
+        }
+    }
+}
+
+void JTimerObj::schedule(const Value& task, std::int64_t delay_ms, std::int64_t period_ms,
+                         bool fixed_rate, Vm* vm) {
+    if (delay_ms < 0 || period_ms < 0) {
+        throw JavaThrow("java/lang/IllegalArgumentException", "Negative Timer delay or period");
+    }
+    if (task.is_null() || !task.is_ref()) {
+        throw JavaThrow("java/lang/NullPointerException", "TimerTask is null");
+    }
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (cancelled_ || stopped_) {
+        throw JavaThrow("java/lang/IllegalStateException", "Timer already cancelled");
+    }
+    if (vm) vm_ = vm;
+
+    if (auto* tt = dynamic_cast<JTimerTaskObj*>(task.as_ref().get())) {
+        std::lock_guard<std::mutex> tlock(tt->mutex);
+        if (tt->cancelled) {
+            throw JavaThrow("java/lang/IllegalStateException", "TimerTask already cancelled");
+        }
+        if (tt->scheduled) {
+            throw JavaThrow("java/lang/IllegalStateException", "TimerTask already scheduled");
+        }
+        tt->scheduled = true;
+        tt->scheduled_time_ms = current_time_millis() + delay_ms;
+    }
+
+    ScheduledTask entry;
+    entry.task = task;
+    entry.next_run = std::chrono::steady_clock::now() + std::chrono::milliseconds(delay_ms);
+    entry.period = std::chrono::milliseconds(std::max<std::int64_t>(0, period_ms));
+    entry.fixed_rate = fixed_rate;
+    entry.seq = ++next_seq_;
+    tasks_.push_back(std::move(entry));
+
+    if (!thread_started_) {
+        thread_started_ = true;
+        worker_ = std::thread(&JTimerObj::worker_loop, this);
+    }
+    cv_.notify_all();
+}
+
+void JTimerObj::cancel() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    cancelled_ = true;
+    for (auto& t : tasks_) {
+        t.cancelled = true;
+        if (t.task.is_ref()) {
+            if (auto* tt = dynamic_cast<JTimerTaskObj*>(t.task.as_ref().get())) {
+                std::lock_guard<std::mutex> tlock(tt->mutex);
+                tt->cancelled = true;
+            }
+        }
+    }
+    cv_.notify_all();
+}
+
+int JTimerObj::purge() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    int removed = 0;
+    auto it = tasks_.begin();
+    while (it != tasks_.end()) {
+        bool task_cancelled = it->cancelled;
+        if (!task_cancelled && it->task.is_ref()) {
+            if (auto* tt = dynamic_cast<JTimerTaskObj*>(it->task.as_ref().get())) {
+                std::lock_guard<std::mutex> tlock(tt->mutex);
+                task_cancelled = tt->cancelled;
+            }
+        }
+        if (task_cancelled && !it->executing) {
+            it = tasks_.erase(it);
+            ++removed;
+        } else {
+            ++it;
+        }
+    }
+    return removed;
+}
+
+bool JTimerTaskObj::cancel() {
+    std::lock_guard<std::mutex> lock(mutex);
+    bool was_cancelled = cancelled;
+    cancelled = true;
+    return !was_cancelled;
+}
+
+std::int64_t JTimerTaskObj::scheduled_execution_time() const noexcept {
+    std::lock_guard<std::mutex> lock(mutex);
+    return scheduled_time_ms;
+}
+
 Value JavaUtil::new_instance(const std::string& cls, const std::vector<Value>& args) {
     if (cls == "java/util/Calendar" || cls == "java/util/GregorianCalendar") {
         return Value(std::make_shared<JCalendarObj>());
@@ -551,6 +749,35 @@ Value JavaUtil::new_instance(const std::string& cls, const std::vector<Value>& a
             def = std::dynamic_pointer_cast<JPropertiesObj>(args.at(0).as_ref());
         }
         return Value(std::make_shared<JPropertiesObj>(std::move(def)));
+    }
+    if (cls == "java/util/Timer") {
+        std::string tname = "Timer";
+        bool daemon = false;
+        if (!args.empty() && args.at(0).is_ref()) {
+            if (auto* s = dynamic_cast<StringObj*>(args.at(0).as_ref().get())) {
+                tname = java_format::to_utf8(s->value);
+                if (args.size() > 1) daemon = as_int(args.at(1)) != 0;
+            } else {
+                daemon = as_int(args.at(0)) != 0;
+            }
+        }
+        return Value(std::make_shared<JTimerObj>(std::move(tname), daemon));
+    }
+    if (cls == "java/util/TimerTask") {
+        auto tt = std::make_shared<JTimerTaskObj>();
+        if (!args.empty() && !args.at(0).is_null()) {
+            tt->runnable = args.at(0);
+        }
+        return Value(tt);
+    }
+    if (cls == "java/util/BitSet") {
+        std::size_t nbits = 64;
+        if (!args.empty() && args.at(0).is_int()) {
+            std::int32_t v = as_int(args.at(0));
+            if (v < 0) throw JavaThrow("java/lang/NegativeArraySizeException", "BitSet size < 0");
+            nbits = static_cast<std::size_t>(v);
+        }
+        return Value(std::make_shared<JBitSetObj>(nbits));
     }
     return Value::null();
 }
@@ -1126,6 +1353,233 @@ bool JavaUtil::try_invoke_virtual(const Value& recv, const std::string& name, co
         if (sig == "size()I") { result = Value(static_cast<std::int32_t>(pr->entries.size())); return true; }
         if (sig == "isEmpty()Z") { result = Value(static_cast<std::int32_t>(pr->entries.empty())); return true; }
         if (sig == "clear()V") { pr->entries.clear(); return true; }
+        return false;
+    }
+    if (auto* tm = dynamic_cast<JTimerObj*>(obj.get())) {
+        if (sig == "cancel()V") { tm->cancel(); return true; }
+        if (sig == "purge()I") { result = Value(static_cast<std::int32_t>(tm->purge())); return true; }
+        if (name == "schedule" || name == "scheduleAtFixedRate") {
+            bool fixed_rate = (name == "scheduleAtFixedRate");
+            if (args.empty()) throw JavaThrow("java/lang/NullPointerException", "Timer.schedule");
+            Value task = args.at(0);
+            std::int64_t delay_ms = 0;
+            std::int64_t period_ms = 0;
+            if (args.size() >= 2) {
+                if (args.at(1).is_ref()) {
+                    if (auto* d = dynamic_cast<JDateObj*>(args.at(1).as_ref().get())) {
+                        delay_ms = std::max<std::int64_t>(0, d->time_millis - current_time_millis());
+                    }
+                    if (args.size() >= 3) period_ms = as_long(args.at(2));
+                } else {
+                    delay_ms = as_long(args.at(1));
+                    if (args.size() >= 3) period_ms = as_long(args.at(2));
+                }
+            }
+            tm->schedule(task, delay_ms, period_ms, fixed_rate, Vm::current);
+            return true;
+        }
+        return false;
+    }
+    if (auto* tt = dynamic_cast<JTimerTaskObj*>(obj.get())) {
+        if (sig == "cancel()Z") { result = Value(static_cast<std::int32_t>(tt->cancel() ? 1 : 0)); return true; }
+        if (sig == "scheduledExecutionTime()J") { result = Value(tt->scheduled_execution_time()); return true; }
+        if (sig == "run()V") {
+            if (!tt->runnable.is_null() && Vm::current && !Vm::current->stopped()) {
+                std::string owner = tt->runnable.as_ref()
+                                        ? std::string(tt->runnable.as_ref()->java_class_name())
+                                        : "java/lang/Runnable";
+                Vm::current->invoke_virtual_internal(182, tt->runnable, owner, "run", "()V", {});
+            }
+            return true;
+        }
+        return false;
+    }
+    if (auto* bs = dynamic_cast<JBitSetObj*>(obj.get())) {
+        auto bit_at = [&](std::size_t idx) -> bool {
+            return idx < bs->bits_.size() ? bs->bits_[idx] : false;
+        };
+        auto set_range = [&](std::size_t from, std::size_t to, bool val) {
+            if (from > to) throw JavaThrow("java/lang/IndexOutOfBoundsException", "BitSet range");
+            if (to > 0) bs->ensure_bit(to - 1);
+            for (std::size_t i = from; i < to; ++i) bs->bits_[i] = val;
+        };
+        auto flip_range = [&](std::size_t from, std::size_t to) {
+            if (from > to) throw JavaThrow("java/lang/IndexOutOfBoundsException", "BitSet range");
+            if (to > 0) bs->ensure_bit(to - 1);
+            for (std::size_t i = from; i < to; ++i) bs->bits_[i] = !bs->bits_[i];
+        };
+        auto check_idx = [&](std::int32_t idx) -> std::size_t {
+            if (idx < 0) throw JavaThrow("java/lang/IndexOutOfBoundsException", "BitSet index < 0");
+            return static_cast<std::size_t>(idx);
+        };
+        auto other_bs = [&](const Value& v) -> JBitSetObj* {
+            if (v.is_null() || !v.is_ref()) {
+                throw JavaThrow("java/lang/NullPointerException", "BitSet operand is null");
+            }
+            auto* o = dynamic_cast<JBitSetObj*>(v.as_ref().get());
+            if (!o) throw JavaThrow("java/lang/ClassCastException", "Expected BitSet");
+            return o;
+        };
+
+        if (sig == "set(I)V") {
+            std::size_t i = check_idx(as_int(args.at(0)));
+            bs->ensure_bit(i);
+            bs->bits_[i] = true;
+            return true;
+        }
+        if (sig == "set(IZ)V") {
+            std::size_t i = check_idx(as_int(args.at(0)));
+            bool val = as_int(args.at(1)) != 0;
+            bs->ensure_bit(i);
+            bs->bits_[i] = val;
+            return true;
+        }
+        if (sig == "set(II)V") {
+            std::size_t from = check_idx(as_int(args.at(0)));
+            std::size_t to = check_idx(as_int(args.at(1)));
+            set_range(from, to, true);
+            return true;
+        }
+        if (sig == "clear(I)V") {
+            std::size_t i = check_idx(as_int(args.at(0)));
+            if (i < bs->bits_.size()) bs->bits_[i] = false;
+            return true;
+        }
+        if (sig == "clear(II)V") {
+            std::size_t from = check_idx(as_int(args.at(0)));
+            std::size_t to = check_idx(as_int(args.at(1)));
+            if (from > to) throw JavaThrow("java/lang/IndexOutOfBoundsException", "BitSet range");
+            std::size_t limit = std::min(to, bs->bits_.size());
+            for (std::size_t i = from; i < limit; ++i) bs->bits_[i] = false;
+            return true;
+        }
+        if (sig == "clear()V") {
+            std::fill(bs->bits_.begin(), bs->bits_.end(), false);
+            return true;
+        }
+        if (sig == "flip(I)V") {
+            std::size_t i = check_idx(as_int(args.at(0)));
+            bs->ensure_bit(i);
+            bs->bits_[i] = !bs->bits_[i];
+            return true;
+        }
+        if (sig == "flip(II)V") {
+            std::size_t from = check_idx(as_int(args.at(0)));
+            std::size_t to = check_idx(as_int(args.at(1)));
+            flip_range(from, to);
+            return true;
+        }
+        if (sig == "get(I)Z") {
+            std::size_t i = check_idx(as_int(args.at(0)));
+            result = Value(static_cast<std::int32_t>(bit_at(i) ? 1 : 0));
+            return true;
+        }
+        if (sig == "cardinality()I") {
+            std::int32_t count = 0;
+            for (bool b : bs->bits_) if (b) ++count;
+            result = Value(count);
+            return true;
+        }
+        if (sig == "size()I") {
+            result = Value(static_cast<std::int32_t>(bs->bits_.size()));
+            return true;
+        }
+        if (sig == "length()I") {
+            std::int32_t last = 0;
+            for (std::size_t i = 0; i < bs->bits_.size(); ++i) {
+                if (bs->bits_[i]) last = static_cast<std::int32_t>(i + 1);
+            }
+            result = Value(last);
+            return true;
+        }
+        if (sig == "isEmpty()Z") {
+            bool empty = true;
+            for (bool b : bs->bits_) if (b) { empty = false; break; }
+            result = Value(static_cast<std::int32_t>(empty ? 1 : 0));
+            return true;
+        }
+        if (sig == "and(Ljava/util/BitSet;)V") {
+            JBitSetObj* o = other_bs(args.at(0));
+            std::size_t n = std::min(bs->bits_.size(), o->bits_.size());
+            for (std::size_t i = 0; i < n; ++i) bs->bits_[i] = (bs->bits_[i] && o->bits_[i]);
+            for (std::size_t i = n; i < bs->bits_.size(); ++i) bs->bits_[i] = false;
+            return true;
+        }
+        if (sig == "or(Ljava/util/BitSet;)V") {
+            JBitSetObj* o = other_bs(args.at(0));
+            bs->ensure_bit(o->bits_.size() ? o->bits_.size() - 1 : 0);
+            if (!o->bits_.empty()) {
+                for (std::size_t i = 0; i < o->bits_.size(); ++i) {
+                    if (o->bits_[i]) bs->bits_[i] = true;
+                }
+            }
+            return true;
+        }
+        if (sig == "xor(Ljava/util/BitSet;)V") {
+            JBitSetObj* o = other_bs(args.at(0));
+            if (!o->bits_.empty()) {
+                bs->ensure_bit(o->bits_.size() - 1);
+                for (std::size_t i = 0; i < o->bits_.size(); ++i) {
+                    bs->bits_[i] = (bs->bits_[i] != o->bits_[i]);
+                }
+            }
+            return true;
+        }
+        if (sig == "andNot(Ljava/util/BitSet;)V") {
+            JBitSetObj* o = other_bs(args.at(0));
+            std::size_t n = std::min(bs->bits_.size(), o->bits_.size());
+            for (std::size_t i = 0; i < n; ++i) {
+                if (o->bits_[i]) bs->bits_[i] = false;
+            }
+            return true;
+        }
+        if (sig == "intersects(Ljava/util/BitSet;)Z") {
+            JBitSetObj* o = other_bs(args.at(0));
+            std::size_t n = std::min(bs->bits_.size(), o->bits_.size());
+            bool hit = false;
+            for (std::size_t i = 0; i < n; ++i) {
+                if (bs->bits_[i] && o->bits_[i]) { hit = true; break; }
+            }
+            result = Value(static_cast<std::int32_t>(hit ? 1 : 0));
+            return true;
+        }
+        if (sig == "equals(Ljava/lang/Object;)Z") {
+            if (args.empty() || args.at(0).is_null() || !args.at(0).is_ref()) {
+                result = Value(static_cast<std::int32_t>(0));
+                return true;
+            }
+            auto* o = dynamic_cast<JBitSetObj*>(args.at(0).as_ref().get());
+            if (!o) { result = Value(static_cast<std::int32_t>(0)); return true; }
+            std::size_t n = std::max(bs->bits_.size(), o->bits_.size());
+            bool eq = true;
+            for (std::size_t i = 0; i < n; ++i) {
+                if (bit_at(i) != (i < o->bits_.size() ? o->bits_[i] : false)) { eq = false; break; }
+            }
+            result = Value(static_cast<std::int32_t>(eq ? 1 : 0));
+            return true;
+        }
+        if (sig == "hashCode()I") {
+            std::int64_t h = 1234;
+            for (std::size_t i = 0; i < bs->bits_.size(); ++i) {
+                if (bs->bits_[i]) h ^= static_cast<std::int64_t>(i + 1) * 0x9e3779b97f4a7c15LL;
+            }
+            result = Value(static_cast<std::int32_t>(h ^ (h >> 32)));
+            return true;
+        }
+        if (sig == "toString()Ljava/lang/String;") {
+            std::string out = "{";
+            bool first = true;
+            for (std::size_t i = 0; i < bs->bits_.size(); ++i) {
+                if (bs->bits_[i]) {
+                    if (!first) out += ", ";
+                    out += std::to_string(i);
+                    first = false;
+                }
+            }
+            out += "}";
+            result = make_jstring(java_format::from_utf8(out));
+            return true;
+        }
         return false;
     }
     return false;

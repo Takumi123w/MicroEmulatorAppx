@@ -371,7 +371,6 @@ struct EmulatorSession {
     std::string file_name;
     std::string scope;
     std::vector<std::uint8_t> jar_bytes;
-    std::vector<std::uint8_t> rt_bytes;
     JarInfo info;
     std::shared_ptr<ClassTable> classes;
     std::shared_ptr<LibraryHost> host;
@@ -1026,24 +1025,14 @@ void MainPage::LaunchCurrentJar() {
     ShowOverlay(JarSettingsOverlay, false);
     ShowEmulatorPanel();
 
-    // Load bundled Runtime\rt.jar if present.
-    sess->rt_bytes.clear();
-    std::wstring rt_path = std::wstring(Package::Current->InstalledLocation->Path->Data()) + L"\\Runtime\\rt.jar";
-    if (read_local_file_bytes(rt_path, sess->rt_bytes)) {
-        AppendLog(L"[Load] rt.jar loaded (" + sess->rt_bytes.size().ToString() + L" bytes)");
-    } else {
-        AppendLog(L"[Load] warning: Runtime\\rt.jar not found, continuing with JAR classes only");
-    }
-
-    // Install RMS persistence, manifest properties, and resource loader.
+    // Load MIDlet classes directly in C++ without rt.jar.
     install_rms_persistence(sess->scope);
     Javax::set_app_properties(sess->info.attributes);
     Javax::set_resource_loader(JarClassLoader::resource_loader(sess->jar_bytes));
     Javax::display().reset();
 
     try {
-        sess->classes = JarClassLoader::load(sess->rt_bytes.empty() ? nullptr : &sess->rt_bytes,
-                                             sess->jar_bytes.data(), sess->jar_bytes.size());
+        sess->classes = JarClassLoader::load(nullptr, sess->jar_bytes.data(), sess->jar_bytes.size());
         sess->host = std::make_shared<LibraryHost>();
         sess->vm = std::make_shared<Vm>(*sess->classes, *sess->host);
     } catch (const std::exception& ex) {
