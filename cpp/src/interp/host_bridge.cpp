@@ -480,7 +480,60 @@ Value HostLibrary::invoke_virtual(Vm& vm, const Value& recv, const std::string& 
         om = make_object_method_result(sig, recv, args, handled);
         if (handled) return om;
     }
+    // Other library objects (StringBuilder, collections, ...) are dispatched by Libraries.
+    {
+        Value r;
+        if (Libraries::try_invoke_virtual(recv, owner, name, desc, args, r)) return r;
+    }
     throw std::runtime_error("MissingMethodException: " + owner + "." + name + desc);
+}
+
+}  // namespace microemu::interp
+
+namespace microemu::interp {
+
+Ref LibraryHost::new_library(Vm& vm, const std::string& cls, const std::string& desc, const std::vector<Value>& args) {
+    Value v = HostLibrary::new_library(vm, cls, desc, args);
+    return v.is_ref() ? v.as_ref() : Ref();
+}
+
+Value LibraryHost::invoke_static(Vm& vm, const std::string& owner, const std::string& name, const std::string& desc,
+                                 const std::vector<Value>& args) {
+    return HostLibrary::invoke_static(vm, owner, name, desc, args);
+}
+
+Value LibraryHost::invoke_virtual(Vm& vm, const Value& recv, const std::string& owner, const std::string& name,
+                                  const std::string& desc, const std::vector<Value>& args) {
+    return HostLibrary::invoke_virtual(vm, recv, owner, name, desc, args);
+}
+
+Value LibraryHost::invoke_virtual_on_object(Vm& vm, JObject& recv, const std::string& owner, const std::string& name,
+                                            const std::string& desc, const std::vector<Value>& args) {
+    return HostLibrary::invoke_virtual_on_object(vm, recv, owner, name, desc, args);
+}
+
+void LibraryHost::init_library_super(Vm& vm, JObject& recv, const std::string& owner, const std::string& desc,
+                                     const std::vector<Value>& args) {
+    HostLibrary::init_library_super(vm, recv, owner, desc, args);
+}
+
+Value LibraryHost::get_static_field(Vm& vm, const std::string& owner, const std::string& name) {
+    (void)vm;
+    auto v = HostLibrary::get_static_field(owner, name);
+    if (!v) throw JavaThrow("java/lang/NoSuchFieldError", name);
+    return *v;
+}
+
+bool LibraryHost::is_host_instance(const Value& o, const std::string& cn) {
+    return HostLibrary::is_host_instance(o, cn);
+}
+
+std::string LibraryHost::runtime_class_name(const Value& o) {
+    return HostLibrary::runtime_class_name(o);
+}
+
+bool LibraryHost::library_is_a(const std::string& lib, const std::string& cn) {
+    return HostLibrary::library_is_a(lib, cn);
 }
 
 }  // namespace microemu::interp

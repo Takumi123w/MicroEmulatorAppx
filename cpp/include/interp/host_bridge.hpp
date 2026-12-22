@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "interp/runtime_objects.hpp"
+#include "interp/vm.hpp"
 
 namespace microemu::interp {
 
@@ -34,6 +35,24 @@ public:
     static Value invoke_virtual(Vm& vm, const Value& recv, const std::string& owner,
                                 const std::string& name, const std::string& desc,
                                 const std::vector<Value>& args);
+};
+
+// The VM's HostBridge, backed by the ported library layer (HostLibrary).
+class LibraryHost final : public HostBridge {
+public:
+    Ref new_library(Vm& vm, const std::string& cls, const std::string& desc, const std::vector<Value>& args) override;
+    Value invoke_static(Vm& vm, const std::string& owner, const std::string& name, const std::string& desc,
+                        const std::vector<Value>& args) override;
+    Value invoke_virtual(Vm& vm, const Value& recv, const std::string& owner, const std::string& name,
+                         const std::string& desc, const std::vector<Value>& args) override;
+    Value invoke_virtual_on_object(Vm& vm, JObject& recv, const std::string& owner, const std::string& name,
+                                   const std::string& desc, const std::vector<Value>& args) override;
+    void init_library_super(Vm& vm, JObject& recv, const std::string& owner, const std::string& desc,
+                            const std::vector<Value>& args) override;
+    Value get_static_field(Vm& vm, const std::string& owner, const std::string& name) override;
+    bool is_host_instance(const Value& o, const std::string& cn) override;
+    std::string runtime_class_name(const Value& o) override;
+    bool library_is_a(const std::string& lib, const std::string& cn) override;
 };
 
 }  // namespace microemu::interp

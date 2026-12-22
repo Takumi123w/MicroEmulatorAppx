@@ -27,6 +27,46 @@ std::string JClassObj::dotted_name() const {
     return s;
 }
 
+std::size_t value_hash(const Value& v) {
+    if (v.is_ref()) {
+        if (auto* s = dynamic_cast<StringObj*>(v.as_ref().get())) {
+            return static_cast<std::size_t>(java_format::string_hash(s->value));
+        }
+        return std::hash<const void*>{}(v.as_ref().get());
+    }
+    if (v.is_int()) return static_cast<std::size_t>(static_cast<std::uint32_t>(v.as_int()));
+    if (v.is_long()) {
+        auto x = static_cast<std::uint64_t>(v.as_long());
+        return static_cast<std::size_t>(x ^ (x >> 32));
+    }
+    if (v.is_float()) {
+        std::uint32_t bits = 0;
+        float f = v.as_float();
+        std::memcpy(&bits, &f, sizeof(bits));
+        return bits;
+    }
+    if (v.is_double()) {
+        std::uint64_t bits = 0;
+        double d = v.as_double();
+        std::memcpy(&bits, &d, sizeof(bits));
+        return static_cast<std::size_t>(bits ^ (bits >> 32));
+    }
+    return 0;
+}
+
+bool value_equal(const Value& a, const Value& b) {
+    if (a.is_null() || b.is_null()) return a.is_null() && b.is_null();
+    if (a.is_ref() || b.is_ref()) {
+        if (!a.is_ref() || !b.is_ref()) return false;
+        if (a.as_ref() == b.as_ref()) return true;
+        auto* sa = dynamic_cast<StringObj*>(a.as_ref().get());
+        auto* sb = dynamic_cast<StringObj*>(b.as_ref().get());
+        if (sa && sb) return sa->value == sb->value;
+        return false;
+    }
+    return a == b;
+}
+
 JavaThrow make_java_throw(const Value& ex) {
     if (ex.is_null()) {
         return JavaThrow("java/lang/NullPointerException", std::nullopt, ex);
