@@ -2,11 +2,15 @@
 #include "interp/libraries.hpp"
 
 #include <algorithm>
+#include <atomic>
+#include <bit>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <limits>
 #include <stdexcept>
 
+#include "interp/class_model.hpp"
 #include "interp/host_bridge.hpp"
 #include "interp/java_collections.hpp"
 #include "interp/java_format.hpp"
@@ -238,11 +242,12 @@ bool byte_array_to_bytes(const Value& v, std::vector<std::uint8_t>& out, int off
 }
 
 Value bytes_to_byte_array(const std::vector<std::uint8_t>& data) {
-    auto a = std::make_shared<ArrayObj>('B', data.size());
+    // byte[] is ByteArray in this VM (see object_model.hpp).
+    auto a = std::make_shared<ByteArray>(data.size());
     for (std::size_t i = 0; i < data.size(); ++i) {
-        a->elements[i] = Value(static_cast<std::int32_t>(static_cast<std::int8_t>(data[i])));
+        a->data[i] = static_cast<std::int8_t>(data[i]);
     }
-    return Value(a);
+    return Value(Ref(a));
 }
 
 std::string name_of(const Value& v) {
@@ -756,6 +761,36 @@ bool StringBuilder_call(const std::shared_ptr<JStringBuilderObj>& sb, const std:
     return false;
 }
 
+// One UTF-16 code unit from a UTF-8 byte stream, as InputStreamReader.read() decodes it; -1 at end.
+std::int32_t reader_read_unit(JStreamObj& st) {
+    if (st.pending_low >= 0) {
+        const std::int32_t c = st.pending_low;
+        st.pending_low = -1;
+        return c;
+    }
+    if (st.pos >= st.data.size()) return -1;
+    const std::uint32_t b0 = st.data[st.pos++];
+    if (b0 < 0x80) return static_cast<std::int32_t>(b0);
+    int need = 0;
+    std::int32_t cp = 0;
+    if ((b0 & 0xE0) == 0xC0) { need = 1; cp = static_cast<std::int32_t>(b0 & 0x1F); }
+    else if ((b0 & 0xF0) == 0xE0) { need = 2; cp = static_cast<std::int32_t>(b0 & 0x0F); }
+    else if ((b0 & 0xF8) == 0xF0) { need = 3; cp = static_cast<std::int32_t>(b0 & 0x07); }
+    else return 0xFFFD;
+    for (int i = 0; i < need; ++i) {
+        if (st.pos >= st.data.size()) return 0xFFFD;
+        const std::int32_t b = st.data[st.pos++];
+        cp = (cp << 6) | (b & 0x3F);
+    }
+    if (cp >= 0x10000) {
+        // Supplementary character: a surrogate pair, the low half returned by the next read.
+        const std::int32_t v = cp - 0x10000;
+        st.pending_low = 0xDC00 | (v & 0x3FF);
+        return 0xD800 | (v >> 10);
+    }
+    return cp;
+}
+
 bool stream_call(const std::shared_ptr<JStreamObj>& st, const std::string& name,
                  const std::vector<Value>& a, Value& result) {
     if (name == "readBoolean") {
@@ -987,6 +1022,71 @@ bool stream_call(const std::shared_ptr<JStreamObj>& st, const std::string& name,
         result = Value(static_cast<std::int32_t>(static_cast<std::int8_t>(st->data[st->pos++])));
         return true;
     }
+    // DataInputStream.skipBytes / readFloat / readDouble and DataOutputStream writes
+    // (Runtime/src/java/io/DataInputStream.java, DataOutputStream.java).
+    if (name == "skipBytes") {
+        if (st->is_output) return false;
+        const std::int32_t n = as_int(a.at(0));
+        const std::size_t remaining = st->data.size() - std::min(st->pos, st->data.size());
+        const std::size_t skipped = n > 0 ? std::min<std::size_t>(static_cast<std::size_t>(n), remaining) : 0;
+        st->pos += skipped;
+        result = Value(static_cast<std::int32_t>(skipped));
+        return true;
+    }
+    if (name == "readFloat" || name == "readDouble") {
+        if (st->is_output) return false;
+        const int width = name == "readFloat" ? 4 : 8;
+        std::uint64_t bits = 0;
+        for (int i = 0; i < width; ++i) {
+            if (st->pos >= st->data.size()) throw JavaThrow("java/io/EOFException", name);
+            bits = (bits << 8) | st->data[st->pos++];
+        }
+        if (width == 4) result = Value(std::bit_cast<float>(static_cast<std::uint32_t>(bits)));
+        else result = Value(std::bit_cast<double>(bits));
+        return true;
+    }
+    if (name == "writeChar" || name == "writeFloat" || name == "writeDouble" || name == "writeUTF") {
+        if (!st->is_output) return false;
+        auto put_be = [&](std::uint64_t v, int n) {
+            for (int i = n - 1; i >= 0; --i) st->data.push_back(static_cast<std::uint8_t>((v >> (i * 8)) & 0xFF));
+        };
+        if (name == "writeChar") {
+            put_be(static_cast<std::uint16_t>(as_int(a.at(0))), 2);
+            return true;
+        }
+        if (name == "writeFloat") {
+            const float f = as_float(a.at(0));
+            put_be(std::isnan(f) ? 0x7fc00000u : std::bit_cast<std::uint32_t>(f), 4);
+            return true;
+        }
+        if (name == "writeDouble") {
+            const double d = as_double(a.at(0));
+            put_be(std::isnan(d) ? 0x7ff8000000000000ULL : std::bit_cast<std::uint64_t>(d), 8);
+            return true;
+        }
+        // writeUTF: 2-byte length, then modified UTF-8 of each UTF-16 unit.
+        if (a.empty() || !a[0].is_ref() || !a[0].as_ref()) {
+            throw JavaThrow("java/lang/NullPointerException", "DataOutputStream.writeUTF");
+        }
+        const std::u16string s = jstring_value(a[0]);
+        std::size_t utflen = 0;
+        for (char16_t c : s) utflen += (c >= 0x0001 && c <= 0x007F) ? 1 : (c <= 0x07FF ? 2 : 3);
+        if (utflen > 65535) throw JavaThrow("java/io/UTFDataFormatException", "encoded string too long");
+        put_be(static_cast<std::uint16_t>(utflen), 2);
+        for (char16_t c : s) {
+            if (c >= 0x0001 && c <= 0x007F) {
+                put_be(c, 1);
+            } else if (c <= 0x07FF) {
+                put_be(0xC0 | (c >> 6), 1);
+                put_be(0x80 | (c & 0x3F), 1);
+            } else {
+                put_be(0xE0 | (c >> 12), 1);
+                put_be(0x80 | ((c >> 6) & 0x3F), 1);
+                put_be(0x80 | (c & 0x3F), 1);
+            }
+        }
+        return true;
+    }
     if (name == "readShort" || name == "readUnsignedShort" || name == "readChar" ||
         name == "readInt" || name == "readLong" || name == "readBoolean" || name == "readFully" ||
         name == "writeByte" || name == "writeShort" || name == "writeInt" || name == "writeLong" ||
@@ -1066,44 +1166,101 @@ bool connection_call(const std::shared_ptr<JConnectionObj>& c, const std::string
 
 }  // namespace
 
+namespace {
+// java.util.Random: the JDK 48-bit LCG, so seeded sequences match the Runtime/src Random.java.
+constexpr std::int64_t kRandomMultiplier = 0x5DEECE66DLL;
+constexpr std::int64_t kRandomAddend = 0xBLL;
+constexpr std::int64_t kRandomMask = (1LL << 48) - 1;
+
+// Random.seedUniquifier: advances on every default-constructed Random.
+std::int64_t next_seed_uniquifier() {
+    static std::atomic<std::int64_t> uniquifier{8682522807148012LL};
+    std::int64_t prev = uniquifier.load();
+    std::int64_t next = 0;
+    do {
+        next = static_cast<std::int64_t>(static_cast<std::uint64_t>(prev) * 1181783497276652981ULL);
+    } while (!uniquifier.compare_exchange_weak(prev, next));
+    return next;
+}
+
+std::int64_t current_time_millis() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+               std::chrono::system_clock::now().time_since_epoch())
+        .count();
+}
+}  // namespace
+
 JRandomObj::JRandomObj() {
-    std::random_device rd;
-    std::int64_t seed = (static_cast<std::int64_t>(rd()) << 32) | rd();
-    rng_.seed(static_cast<std::uint64_t>(seed));
+    // Random() is this(seedUniquifier() ^ currentTimeMillis()).
+    seed_ = ((next_seed_uniquifier() ^ current_time_millis()) ^ kRandomMultiplier) & kRandomMask;
 }
 JRandomObj::JRandomObj(std::int64_t seed) {
-    rng_.seed(static_cast<std::uint64_t>(seed));
+    seed_ = (seed ^ kRandomMultiplier) & kRandomMask;
+}
+std::int32_t JRandomObj::next_locked(int bits) {
+    seed_ = static_cast<std::int64_t>(
+        (static_cast<std::uint64_t>(seed_) * static_cast<std::uint64_t>(kRandomMultiplier) +
+         static_cast<std::uint64_t>(kRandomAddend)) &
+        static_cast<std::uint64_t>(kRandomMask));
+    return static_cast<std::int32_t>(static_cast<std::uint64_t>(seed_) >> (48 - bits));
+}
+std::int32_t JRandomObj::next(int bits) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return next_locked(bits);
 }
 std::int32_t JRandomObj::next_int() {
     std::lock_guard<std::mutex> lock(mutex_);
-    return static_cast<std::int32_t>(rng_() >> 32);
+    return next_locked(32);
 }
 std::int32_t JRandomObj::next_int(std::int32_t bound) {
-    if (bound <= 0) throw JavaThrow("java/lang/IllegalArgumentException", "bound must be positive");
+    if (bound <= 0) throw JavaThrow("java/lang/IllegalArgumentException", "n must be positive");
     std::lock_guard<std::mutex> lock(mutex_);
-    return static_cast<std::int32_t>(std::uniform_int_distribution<std::int32_t>(0, bound - 1)(rng_));
+    const std::int32_t n = bound;
+    if ((n & -n) == n) {
+        return static_cast<std::int32_t>((static_cast<std::int64_t>(n) * next_locked(31)) >> 31);
+    }
+    std::int32_t bits = 0;
+    std::int32_t val = 0;
+    do {
+        bits = next_locked(31);
+        val = bits % n;
+        // Java: bits - val + (n - 1) < 0 with 32-bit wraparound.
+    } while (static_cast<std::int32_t>(static_cast<std::uint32_t>(bits) - static_cast<std::uint32_t>(val) +
+                                       static_cast<std::uint32_t>(n - 1)) < 0);
+    return val;
 }
 std::int64_t JRandomObj::next_long() {
     std::lock_guard<std::mutex> lock(mutex_);
-    return static_cast<std::int64_t>(rng_());
+    const std::int64_t hi = next_locked(32);
+    const std::int64_t lo = next_locked(32);
+    return static_cast<std::int64_t>((static_cast<std::uint64_t>(hi) << 32) + static_cast<std::uint64_t>(lo));
 }
 float JRandomObj::next_float() {
     std::lock_guard<std::mutex> lock(mutex_);
-    return static_cast<float>(std::generate_canonical<double, 24>(rng_));
+    return static_cast<float>(next_locked(24)) / static_cast<float>(1 << 24);
 }
 double JRandomObj::next_double() {
     std::lock_guard<std::mutex> lock(mutex_);
-    return std::generate_canonical<double, 53>(rng_);
+    const std::int64_t hi = next_locked(26);
+    const std::int64_t lo = next_locked(27);
+    return static_cast<double>((hi << 27) + lo) * 1.1102230246251565E-16;
 }
-bool JRandomObj::next_boolean() { return next_int() < 0; }
+bool JRandomObj::next_boolean() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return next_locked(1) != 0;
+}
 void JRandomObj::set_seed(std::int64_t seed) {
     std::lock_guard<std::mutex> lock(mutex_);
-    rng_.seed(static_cast<std::uint64_t>(seed));
+    seed_ = (seed ^ kRandomMultiplier) & kRandomMask;
 }
-void JRandomObj::next_bytes(ArrayObj& out) {
+void JRandomObj::next_bytes(std::vector<std::int8_t>& out) {
     std::lock_guard<std::mutex> lock(mutex_);
-    for (std::size_t i = 0; i < out.elements.size(); ++i) {
-        out.elements[i] = Value(static_cast<std::int32_t>(static_cast<std::int8_t>(rng_() & 0xFF)));
+    const std::size_t len = out.size();
+    for (std::size_t i = 0; i < len;) {
+        std::int32_t rnd = next_locked(32);
+        for (int n = static_cast<int>(std::min<std::size_t>(len - i, 4)); n-- > 0; rnd >>= 8) {
+            out[i++] = static_cast<std::int8_t>(rnd);
+        }
     }
 }
 
@@ -1401,6 +1558,10 @@ Value Libraries::new_instance(Vm& vm, const std::string& cls, const std::string&
 void Libraries::init_super(Vm& vm, JObject& obj, const std::string& owner,
                            const std::string& desc, const std::vector<Value>& args) {
     (void)desc;
+    if (owner == "java/lang/Enum") {
+        enum_init(obj, args);
+        return;
+    }
     if (owner == "java/lang/Thread") {
         auto t = std::make_shared<JThreadObj>(&vm);
         if (!args.empty()) {
@@ -1409,6 +1570,98 @@ void Libraries::init_super(Vm& vm, JObject& obj, const std::string& owner,
         }
         obj.host = t;
     }
+}
+
+namespace {
+constexpr const char* kEnumNameKey = "\x01java/lang/Enum.name";
+constexpr const char* kEnumOrdinalKey = "\x01java/lang/Enum.ordinal";
+}  // namespace
+
+bool Libraries::try_invoke_reader(const std::shared_ptr<JStreamObj>& st, const std::string& name,
+                                  const std::vector<Value>& args, Value& result) {
+    if (name == "read") {
+        if (args.empty()) {
+            result = Value(reader_read_unit(*st));
+            return true;
+        }
+        if (!args[0].is_ref() || !args[0].as_ref()) throw JavaThrow("java/lang/NullPointerException", "InputStreamReader.read");
+        auto* cbuf = dynamic_cast<CharArray*>(args[0].as_ref().get());
+        if (!cbuf) return false;
+        const std::int32_t length = static_cast<std::int32_t>(cbuf->data.size());
+        const std::int32_t off = args.size() >= 3 ? as_int(args[1]) : 0;
+        const std::int32_t len = args.size() >= 3 ? as_int(args[2]) : length;
+        if (len == 0) {
+            result = Value(static_cast<std::int32_t>(0));
+            return true;
+        }
+        if (off < 0 || len < 0 || off > length - len) {
+            throw JavaThrow("java/lang/ArrayIndexOutOfBoundsException", "InputStreamReader.read");
+        }
+        std::int32_t n = 0;
+        while (n < len) {
+            const std::int32_t c = reader_read_unit(*st);
+            if (c < 0) break;
+            cbuf->data[static_cast<std::size_t>(off + n)] = static_cast<std::uint16_t>(c);
+            ++n;
+        }
+        result = Value(static_cast<std::int32_t>(n == 0 ? -1 : n));
+        return true;
+    }
+    if (name == "ready") {
+        result = Value(static_cast<std::int32_t>((st->pending_low >= 0 || st->pos < st->data.size()) ? 1 : 0));
+        return true;
+    }
+    if (name == "close") {
+        st->closed = true;
+        return true;
+    }
+    return false;
+}
+
+void Libraries::enum_init(JObject& obj, const std::vector<Value>& args) {
+    obj.fields[kEnumNameKey] = args.size() > 0 ? args[0] : Value::null();
+    obj.fields[kEnumOrdinalKey] = args.size() > 1 ? args[1] : Value(static_cast<std::int32_t>(0));
+}
+
+bool Libraries::try_invoke_enum(JObject& obj, const std::string& name, const std::vector<Value>& args,
+                                Value& result) {
+    const auto ord_it = obj.fields.find(kEnumOrdinalKey);
+    if (ord_it == obj.fields.end()) return false;  // not an enum constant
+    const Value ordinal = ord_it->second;
+    const Value name_value = obj.fields.at(kEnumNameKey);
+    if ((name == "name" || name == "toString") && args.empty()) {
+        result = name_value;
+        return true;
+    }
+    if (name == "ordinal" && args.empty()) {
+        result = ordinal;
+        return true;
+    }
+    if (name == "compareTo" && args.size() == 1) {
+        if (args[0].is_null()) throw JavaThrow("java/lang/NullPointerException", std::nullopt);
+        auto* other = dynamic_cast<JObject*>(args[0].as_ref().get());
+        if (!other) return false;
+        const auto other_it = other->fields.find(kEnumOrdinalKey);
+        if (other_it == other->fields.end()) return false;
+        // Java: this.ordinal - other.ordinal, with int wraparound.
+        result = Value(static_cast<std::int32_t>(static_cast<std::uint32_t>(ordinal.as_int()) -
+                                                 static_cast<std::uint32_t>(other_it->second.as_int())));
+        return true;
+    }
+    if (name == "getDeclaringClass" && args.empty()) {
+        // The declaring enum is the class whose superclass is java/lang/Enum (constant bodies are subclasses).
+        const JClass* c = obj.cls.get();
+        while (c && c->super_name && *c->super_name != "java/lang/Enum") c = c->super.get();
+        const std::string decl = c ? c->name : (obj.cls ? obj.cls->name : std::string("java/lang/Enum"));
+        result = Value(Ref(ClassObj::of(decl, false)));
+        return true;
+    }
+    if (name == "equals" && args.size() == 1) {
+        result = Value(static_cast<std::int32_t>(
+            args[0].is_ref() && args[0].as_ref().get() == static_cast<const Object*>(&obj) ? 1 : 0));
+        return true;
+    }
+    return false;
 }
 
 bool Libraries::try_invoke_static(const std::string& owner, const std::string& name,
@@ -1527,6 +1780,15 @@ bool Libraries::try_invoke_virtual(const Value& recv, const std::string& owner,
                 result = Value(found);
                 return true;
             }
+        }
+        if (name == "copyInto" && a.size() == 1) {
+            auto* dst = a[0].is_ref() ? dynamic_cast<RefArray*>(a[0].as_ref().get()) : nullptr;
+            if (!dst) throw JavaThrow("java/lang/NullPointerException", "Vector.copyInto");
+            if (v->items.size() > dst->data.size()) {
+                throw JavaThrow("java/lang/ArrayIndexOutOfBoundsException", "Vector.copyInto");
+            }
+            for (std::size_t i = 0; i < v->items.size(); ++i) dst->data[i] = v->items[i];
+            return true;
         }
         if (name == "addElement") { v->items.push_back(a.at(0)); return true; }
         if (name == "add") {
@@ -1711,13 +1973,14 @@ bool Libraries::try_invoke_virtual(const Value& recv, const std::string& owner,
     }
     if (auto* r = dynamic_cast<JRandomObj*>(obj.get())) {
         if (name == "nextInt") { result = Value(a.empty() ? r->next_int() : r->next_int(as_int(a[0]))); return true; }
+        if (name == "next" && a.size() == 1) { result = Value(r->next(as_int(a[0]))); return true; }
         if (name == "nextLong") { result = Value(r->next_long()); return true; }
         if (name == "nextFloat") { result = Value(r->next_float()); return true; }
         if (name == "nextDouble") { result = Value(r->next_double()); return true; }
         if (name == "nextBoolean") { result = Value(bool_v(r->next_boolean())); return true; }
         if (name == "setSeed" && !a.empty()) { r->set_seed(as_long(a[0])); return true; }
         if (name == "nextBytes" && !a.empty() && a[0].is_ref()) {
-            if (auto* arr = dynamic_cast<ArrayObj*>(a[0].as_ref().get())) { r->next_bytes(*arr); return true; }
+            if (auto* arr = dynamic_cast<ByteArray*>(a[0].as_ref().get())) { r->next_bytes(arr->data); return true; }
         }
         return false;
     }

@@ -285,10 +285,34 @@ std::optional<Value> HostLibrary::get_static_field(const std::string& owner, con
     return Libraries::get_static_field(owner, name);
 }
 
+namespace {
+// java.util.Objects (Runtime/src/java/util/Objects.java).
+std::optional<Value> objects_static(Vm& vm, const std::string& name, const std::vector<Value>& args) {
+    if (name == "equals" && args.size() == 2) {
+        const Value& a = args[0];
+        const Value& b = args[1];
+        if (a.is_null() || b.is_null()) return Value(static_cast<std::int32_t>(a.is_null() && b.is_null() ? 1 : 0));
+        if (a.as_ref() == b.as_ref()) return Value(static_cast<std::int32_t>(1));
+        const Value r = vm.invoke_virtual_internal(182, a, "java/lang/Object", "equals", "(Ljava/lang/Object;)Z", {b});
+        return Value(static_cast<std::int32_t>(r.as_int() != 0 ? 1 : 0));
+    }
+    if (name == "requireNonNull" && !args.empty()) {
+        if (!args[0].is_null()) return args[0];
+        std::optional<std::string> msg;
+        if (args.size() > 1 && !args[1].is_null()) msg = java_format::to_utf8(Libraries::str(args[1]));
+        throw JavaThrow("java/lang/NullPointerException", msg);
+    }
+    return std::nullopt;
+}
+}  // namespace
+
 Value HostLibrary::invoke_static(Vm& vm, const std::string& owner, const std::string& name,
                                 const std::string& desc, const std::vector<Value>& args) {
     if (Javax::is_host_class(owner)) {
         if (auto r = Javax::invoke_static(vm, owner, name, desc, args)) return *r;
+    }
+    if (owner == "java/util/Objects") {
+        if (auto r = objects_static(vm, name, args)) return *r;
     }
     Value result;
     if (Libraries::try_invoke_static(owner, name, desc, args, result)) return result;
@@ -385,6 +409,19 @@ Value HostLibrary::new_library(Vm& vm, const std::string& cls, const std::string
         }
         if (!st) st = std::make_shared<JStreamObj>(false);
         return Value(std::make_shared<HostObj>("java/io/DataInputStream", st));
+    }
+    if (cls == "java/io/DataOutputStream") {
+        // Writes go straight through to the wrapped host stream (the Java class delegates to `out`).
+        std::shared_ptr<JStreamObj> st;
+        if (!args.empty() && args[0].is_ref()) {
+            if (auto jst = std::dynamic_pointer_cast<JStreamObj>(args[0].as_ref())) {
+                st = jst;
+            } else if (auto* ho = dynamic_cast<HostObj*>(args[0].as_ref().get())) {
+                if (auto* hst = ho->as<JStreamObj>()) st = std::shared_ptr<JStreamObj>(ho->payload, hst);
+            }
+        }
+        if (!st) throw std::runtime_error("DataOutputStream over a non-host stream is not supported yet");
+        return Value(std::make_shared<HostObj>("java/io/DataOutputStream", st));
     }
     if (cls == "java/io/InputStreamReader") {
         std::shared_ptr<JStreamObj> st;
@@ -495,6 +532,8 @@ Value HostLibrary::invoke_virtual_on_object(Vm& vm, JObject& obj, const std::str
         Vm::log(dotted(obj.cls ? obj.cls->name : "java/lang/Throwable"));
         return Value::null();
     }
+    Value er;
+    if (Libraries::try_invoke_enum(obj, name, args, er)) return er;
     Value r;
     bool handled = false;
     Value om = make_object_method_result(name + desc, Value(obj.shared_from_this()), args, handled);
@@ -639,15 +678,37 @@ Value HostLibrary::invoke_virtual(Vm& vm, const Value& recv, const std::string& 
         if (handled) return om;
     }
     if (auto* ho = dynamic_cast<HostObj*>(recv.as_ref().get())) {
+        if (ho->runtime_class == "java/io/InputStreamReader") {
+            if (auto* st = ho->as<JStreamObj>()) {
+                Value r;
+                if (Libraries::try_invoke_reader(std::shared_ptr<JStreamObj>(ho->payload, st), name, args, r)) {
+                    return r;
+                }
+            }
+        }
         if (ho->runtime_class == "java/io/DataInputStream" ||
-            ho->runtime_class == "java/io/ByteArrayInputStream" ||
-            ho->runtime_class == "java/io/InputStreamReader") {
+            ho->runtime_class == "java/io/DataOutputStream" ||
+            ho->runtime_class == "java/io/ByteArrayInputStream") {
             if (auto* st = ho->as<JStreamObj>()) {
                 Value r;
                 if (Libraries::try_invoke_virtual(Value(std::shared_ptr<JStreamObj>(ho->payload, st)),
                                                   owner, name, desc, args, r)) {
                     return r;
                 }
+            }
+        }
+        // ByteArrayOutputStream.writeTo(out): out.write(buf, 0, count) on the target, whatever it is.
+        if (name == "writeTo" && desc == "(Ljava/io/OutputStream;)V" && !args.empty()) {
+            if (auto* src = ho->as<JStreamObj>(); src && src->is_output) {
+                if (args[0].is_null()) throw JavaThrow("java/lang/NullPointerException", std::nullopt);
+                auto buf = std::make_shared<ByteArray>(src->data.size());
+                for (std::size_t i = 0; i < src->data.size(); ++i) {
+                    buf->data[i] = static_cast<std::int8_t>(src->data[i]);
+                }
+                vm.invoke_virtual_internal(182, args[0], "java/io/OutputStream", "write", "([BII)V",
+                                           {Value(Ref(buf)), Value(static_cast<std::int32_t>(0)),
+                                            Value(static_cast<std::int32_t>(src->data.size()))});
+                return Value();
             }
         }
         if (Javax::is_host_class(ho->runtime_class)) {
@@ -664,6 +725,12 @@ Value HostLibrary::invoke_virtual(Vm& vm, const Value& recv, const std::string& 
     {
         Value r;
         if (Libraries::try_invoke_virtual(recv, owner, name, desc, args, r)) return r;
+    }
+    // java.lang.Object methods (identity equals/hashCode, toString) for plain host-side objects.
+    {
+        bool handled = false;
+        Value om = make_object_method_result(sig, recv, args, handled);
+        if (handled) return om;
     }
     const char* rtype = recv.as_ref() ? typeid(*recv.as_ref()).name() : "null";
     std::string rinfo = rtype;

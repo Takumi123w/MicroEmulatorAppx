@@ -125,6 +125,44 @@ UWP shell models (`cpp/include/shell/`, `cpp/src/shell/`):
 6. Delete each C# file only after its C++ replacement is verified and nothing
    references it (`git rm` in the same commit as the replacement).
 
+## rt (Runtime/src) port status
+
+The rt.jar was removed in `9bd29ed`; its classes are now native C++ in the core.
+Coverage was checked by calling every public method of the 24 `Runtime/src` sources
+with type-correct arguments (see `tests/rt_classes_test.cpp` for pinned behaviour).
+
+Done in this change:
+- `java.util.Random` is the JDK 48-bit LCG (was `mt19937_64`): seeded sequences match
+  the JDK; `next(int)` (protected) and `nextBytes(byte[])` work on real `byte[]`.
+- `java.io.DataOutputStream`: constructor and all methods, including `writeUTF`
+  (modified UTF-8) and `writeFloat`/`writeDouble` with canonical NaN.
+- `java.io.DataInputStream`: `readFloat`, `readDouble`, `skipBytes`.
+- `java.io.ByteArrayOutputStream`: `writeTo`; `toByteArray` now returns `byte[]` as `ByteArray`.
+- `java.io.InputStreamReader`: UTF-8 decoding with surrogate pairs, `read()`,
+  `read(char[])`, `read(char[], int, int)`, `ready()`, `close()`.
+- `java.util.Objects`: `equals`, `requireNonNull` (both forms).
+- `java.util.Vector.copyInto`.
+- `java.lang.Enum` base for enum constants: `name`, `ordinal`, `toString`,
+  `compareTo`, `getDeclaringClass`, `equals`.
+- `Object.equals`/`hashCode` on plain host-side objects.
+
+Not done yet:
+- `DataOutputStream` over a user-defined (interpreted) `OutputStream` throws
+  "not supported yet"; only host streams are wired.
+- `DataOutputStream.size()` returns the underlying buffer size, not Java's
+  `written` counter. Differs when wrapping a stream that already has data.
+- Enum: no test runs a compiled enum class end to end (`values()`/`valueOf` on
+  user enums); only `Enum` base methods are pinned.
+- Behaviour of most collection and StringBuffer methods is checked only for
+  their exception paths and existence, not against Java results.
+- `byte[]` is still built as `ArrayObj('B')` in `javax.cpp` (RMS record reads,
+  around lines 1145 and 1176) and in `libraries.cpp` (around line 609). It should
+  be `ByteArray` like everywhere else; not changed here because each consumer
+  needs auditing.
+- Not compiled or run on MSVC/ARM yet; the `build-arm-uwp-cxx` job has to run.
+- The UWP shell (`cpp/uwp`) is not updated for these APIs and has not been built
+  since `9bd29ed`.
+
 ## Known open items
 
 - MSVC and ARM are checked only by CI, not locally.

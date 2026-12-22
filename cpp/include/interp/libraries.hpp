@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "interp/java_collections.hpp"
+#include "interp/object_model.hpp"
 #include "interp/runtime_objects.hpp"
 
 namespace microemu::interp {
@@ -46,11 +47,15 @@ public:
     double next_double();
     bool next_boolean();
     void set_seed(std::int64_t seed);
-    void next_bytes(ArrayObj& out);
+    void next_bytes(std::vector<std::int8_t>& out);
+    // java.util.Random.next(int): protected in Java, reachable through dispatch.
+    std::int32_t next(int bits);
 
 private:
     std::mutex mutex_;
-    std::mt19937_64 rng_;
+    // The JDK 48-bit linear congruential state (Runtime/src/java/util/Random.java).
+    std::int64_t seed_ = 0;
+    std::int32_t next_locked(int bits);
 };
 
 class JHashtableObj final : public Object {
@@ -103,6 +108,8 @@ public:
     bool is_output;
     bool closed = false;
     std::size_t mark_pos = 0;
+    // InputStreamReader: low surrogate still to be returned by the next read.
+    std::int32_t pending_low = -1;
 };
 
 // java.lang.Thread created or inherited by interpreted code.
@@ -174,6 +181,13 @@ public:
     static bool try_invoke_virtual(const Value& recv, const std::string& owner,
                                    const std::string& name, const std::string& desc,
                                    const std::vector<Value>& args, Value& result);
+    // java.io.InputStreamReader over a byte stream: UTF-8 decoding as in Runtime/src/java/io.
+    static bool try_invoke_reader(const std::shared_ptr<JStreamObj>& st, const std::string& name,
+                                  const std::vector<Value>& args, Value& result);
+    // java.lang.Enum state of an enum constant (set by Enum.<init>, read by name()/ordinal()/...).
+    static void enum_init(JObject& obj, const std::vector<Value>& args);
+    static bool try_invoke_enum(JObject& obj, const std::string& name, const std::vector<Value>& args,
+                                Value& result);
     static bool try_string(const std::u16string& s, const std::string& name,
                            const std::string& desc, const std::vector<Value>& args, Value& result);
 
