@@ -85,6 +85,17 @@ jobs:
           /p:PackageCertificateKeyFile=TakuruKagami_TempKey.pfx
           /p:PackageCertificatePassword=lumia123
 
+      - name: Sign ARM .appx package with signtool
+        shell: pwsh
+        run: |
+          $pfx = (Resolve-Path "uwp-template/TakuruKagami_TempKey.pfx").Path
+          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\arm64\signtool.exe","C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $signtool) { throw "signtool.exe not found" }
+          Get-ChildItem "uwp-template/AppPackages/**/*.appx" | ForEach-Object {
+            & $signtool.FullName sign /fd SHA256 /f $pfx /p lumia123 $_.FullName
+            if ($LASTEXITCODE -ne 0) { throw "Signing failed for $($_.FullName)" }
+          }
+
       - name: Upload .appx artifact
         uses: actions/upload-artifact@v4
         with:
