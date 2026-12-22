@@ -2,6 +2,9 @@
 // Handlers that need file access, the JAR launcher or device bridges log "not yet ported"
 // until their portable model and view code land (see cpp/PORTING.md).
 #include "pch.h"
+#if __has_include("MainPage.g.hpp")
+#include "MainPage.g.hpp"
+#endif
 #include "MainPage.xaml.h"
 
 #include <string>

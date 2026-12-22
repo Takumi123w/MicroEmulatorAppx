@@ -1,5 +1,8 @@
 // C++/CX application shell. Port of uwp-template/App.xaml.cs.
 #include "pch.h"
+#if __has_include("App.g.hpp")
+#include "App.g.hpp"
+#endif
 #include "App.xaml.h"
 #include "MainPage.xaml.h"
 
