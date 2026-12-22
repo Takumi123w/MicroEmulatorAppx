@@ -96,6 +96,9 @@ jobs:
             /p:AppxBundle=Never `
             /p:AppxPackageDir="$PWD\out\appx\" `
             /p:GenerateAppxPackageOnBuild=true `
+            /p:AppxPackageSigningEnabled=true `
+            /p:PackageCertificateKeyFile="$PWD\uwp-template\TakuruKagami_TempKey.pfx" `
+            /p:PackageCertificatePassword=lumia123 `
             /p:WindowsTargetPlatformVersion=10.0.19041.0 `
             /v:detailed /fl "/flp:logfile=$PWD\msbuild.log;verbosity=diagnostic"
           if ($LASTEXITCODE -ne 0) { throw "msbuild failed" }
@@ -111,7 +114,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: microemu-uwp-cxx-appx
-          path: out/appx/**
+          path: |
+            out/appx/**
+            uwp-template/TakuruKagami_TempKey.cer
 
       - name: Print XAML compiler diagnostics to the log
         if: failure()
