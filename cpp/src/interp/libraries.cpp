@@ -709,6 +709,16 @@ double JRandomObj::next_double() {
     return std::generate_canonical<double, 53>(rng_);
 }
 bool JRandomObj::next_boolean() { return next_int() < 0; }
+void JRandomObj::set_seed(std::int64_t seed) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    rng_.seed(static_cast<std::uint64_t>(seed));
+}
+void JRandomObj::next_bytes(ArrayObj& out) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    for (std::size_t i = 0; i < out.elements.size(); ++i) {
+        out.elements[i] = Value(static_cast<std::int32_t>(static_cast<std::int8_t>(rng_() & 0xFF)));
+    }
+}
 
 JBoxedObj::JBoxedObj(std::string kind, std::int32_t value)
     : kind_(std::move(kind)), class_name_("java/lang/" + kind_), value_(value) {}
@@ -1079,7 +1089,17 @@ bool Libraries::try_invoke_virtual(const Value& recv, const std::string& owner,
         return StringBuilder_call(std::static_pointer_cast<JStringBuilderObj>(obj), name, desc, a, result);
     }
     if (auto* v = dynamic_cast<JVectorObj*>(obj.get())) {
-        if (name == "addElement" || name == "add") { v->items.push_back(a.at(0)); return true; }
+        if (name == "addElement") { v->items.push_back(a.at(0)); return true; }
+        if (name == "add") {
+            if (a.size() >= 2) {
+                std::size_t i = std::min(static_cast<std::size_t>(std::max(0, as_int(a.at(0)))), v->items.size());
+                v->items.insert(v->items.begin() + static_cast<std::ptrdiff_t>(i), a.at(1));
+            } else {
+                v->items.push_back(a.at(0));
+                result = Value(static_cast<std::int32_t>(1));
+            }
+            return true;
+        }
         if (name == "insertElementAt") {
             std::size_t i = std::min(static_cast<std::size_t>(std::max(0, as_int(a.at(1)))), v->items.size());
             v->items.insert(v->items.begin() + static_cast<std::ptrdiff_t>(i), a.at(0));
@@ -1088,13 +1108,35 @@ bool Libraries::try_invoke_virtual(const Value& recv, const std::string& owner,
         if (name == "elementAt" || name == "get") { result = v->items.at(static_cast<std::size_t>(as_int(a.at(0)))); return true; }
         if (name == "firstElement") { result = v->items.front(); return true; }
         if (name == "lastElement") { result = v->items.back(); return true; }
-        if (name == "setElementAt" || name == "set") {
+        if (name == "setElementAt") {
             v->items.at(static_cast<std::size_t>(as_int(a.at(1)))) = a.at(0); return true;
         }
-        if (name == "removeElementAt" || name == "remove") {
+        if (name == "set") {
+            std::size_t i = static_cast<std::size_t>(as_int(a.at(0)));
+            result = v->items.at(i);
+            v->items[i] = a.at(1);
+            return true;
+        }
+        if (name == "removeElementAt") {
             std::size_t i = static_cast<std::size_t>(as_int(a.at(0)));
             result = v->items.at(i);
             v->items.erase(v->items.begin() + static_cast<std::ptrdiff_t>(i));
+            return true;
+        }
+        if (name == "remove") {
+            if (!desc.empty() && desc.size() > 1 && desc[1] == 'I') {
+                std::size_t i = static_cast<std::size_t>(as_int(a.at(0)));
+                result = v->items.at(i);
+                v->items.erase(v->items.begin() + static_cast<std::ptrdiff_t>(i));
+            } else {
+                for (std::size_t i = 0; i < v->items.size(); ++i) {
+                    if (value_equal(v->items[i], a.at(0))) {
+                        v->items.erase(v->items.begin() + static_cast<std::ptrdiff_t>(i));
+                        result = Value(static_cast<std::int32_t>(1)); return true;
+                    }
+                }
+                result = Value(static_cast<std::int32_t>(0));
+            }
             return true;
         }
         if (name == "removeElement") {
@@ -1114,8 +1156,17 @@ bool Libraries::try_invoke_virtual(const Value& recv, const std::string& owner,
             result = Value(static_cast<std::int32_t>(0)); return true;
         }
         if (name == "indexOf") {
+            std::size_t start = a.size() >= 2 ? static_cast<std::size_t>(std::max(0, as_int(a.at(1)))) : 0;
             int idx = -1;
-            for (std::size_t i = 0; i < v->items.size(); ++i) if (value_equal(v->items[i], a.at(0))) { idx = static_cast<int>(i); break; }
+            for (std::size_t i = start; i < v->items.size(); ++i) if (value_equal(v->items[i], a.at(0))) { idx = static_cast<int>(i); break; }
+            result = Value(idx); return true;
+        }
+        if (name == "lastIndexOf") {
+            int start = a.size() >= 2 ? as_int(a.at(1)) : static_cast<int>(v->items.size()) - 1;
+            int idx = -1;
+            for (int i = std::min(start, static_cast<int>(v->items.size()) - 1); i >= 0; --i) {
+                if (value_equal(v->items[static_cast<std::size_t>(i)], a.at(0))) { idx = i; break; }
+            }
             result = Value(idx); return true;
         }
         if (name == "elements") { result = Value(std::make_shared<JEnumerationObj>(v->items)); return true; }
@@ -1131,7 +1182,28 @@ bool Libraries::try_invoke_virtual(const Value& recv, const std::string& owner,
             return true;
         }
         if (name == "capacity") { result = Value(static_cast<std::int32_t>(std::max<std::size_t>(v->items.size(), 8))); return true; }
-        if (name == "ensureCapacity" || name == "setSize") { return true; }
+        if (name == "ensureCapacity" || name == "trimToSize") { return true; }
+        if (name == "setSize") {
+            std::size_t n = static_cast<std::size_t>(std::max(0, as_int(a.at(0))));
+            v->items.resize(n, Value::null());
+            return true;
+        }
+        if (name == "clone") {
+            auto copy = std::make_shared<JVectorObj>();
+            copy->items = v->items;
+            result = Value(copy);
+            return true;
+        }
+        if (name == "toString") {
+            std::u16string out = u"[";
+            for (std::size_t i = 0; i < v->items.size(); ++i) {
+                if (i > 0) out += u", ";
+                out += str(v->items[i]);
+            }
+            out += u"]";
+            result = jstr(out);
+            return true;
+        }
         return false;
     }
     if (auto* r = dynamic_cast<JRandomObj*>(obj.get())) {
@@ -1140,29 +1212,13 @@ bool Libraries::try_invoke_virtual(const Value& recv, const std::string& owner,
         if (name == "nextFloat") { result = Value(r->next_float()); return true; }
         if (name == "nextDouble") { result = Value(r->next_double()); return true; }
         if (name == "nextBoolean") { result = Value(bool_v(r->next_boolean())); return true; }
-        if (name == "setSeed") { return true; }
+        if (name == "setSeed" && !a.empty()) { r->set_seed(as_long(a[0])); return true; }
+        if (name == "nextBytes" && !a.empty() && a[0].is_ref()) {
+            if (auto* arr = dynamic_cast<ArrayObj*>(a[0].as_ref().get())) { r->next_bytes(*arr); return true; }
+        }
         return false;
     }
     if (auto* h = dynamic_cast<JHashtableObj*>(obj.get())) {
-        std::u16string k = str(a.at(0));
-        if (name == "put") {
-            auto it = h->entries.find(k);
-            result = it == h->entries.end() ? Value::null() : it->second;
-            h->entries[k] = a.at(1);
-            return true;
-        }
-        if (name == "get") {
-            auto it = h->entries.find(k);
-            result = it == h->entries.end() ? Value::null() : it->second;
-            return true;
-        }
-        if (name == "remove") {
-            auto it = h->entries.find(k);
-            result = it == h->entries.end() ? Value::null() : it->second;
-            if (it != h->entries.end()) h->entries.erase(it);
-            return true;
-        }
-        if (name == "containsKey") { result = Value(bool_v(h->entries.count(k) != 0)); return true; }
         if (name == "size") { result = Value(static_cast<std::int32_t>(h->entries.size())); return true; }
         if (name == "isEmpty") { result = Value(bool_v(h->entries.empty())); return true; }
         if (name == "clear") { h->entries.clear(); return true; }
@@ -1176,12 +1232,77 @@ bool Libraries::try_invoke_virtual(const Value& recv, const std::string& owner,
             for (const auto& kv : h->entries) vals.push_back(kv.second);
             result = Value(std::make_shared<JEnumerationObj>(std::move(vals))); return true;
         }
+        if (name == "clone") {
+            auto copy = std::make_shared<JHashtableObj>();
+            copy->entries = h->entries;
+            result = Value(copy);
+            return true;
+        }
+        if (name == "contains" || name == "containsValue") {
+            if (a.empty()) { result = Value(static_cast<std::int32_t>(0)); return true; }
+            for (const auto& kv : h->entries) {
+                if (value_equal(kv.second, a.at(0))) { result = Value(static_cast<std::int32_t>(1)); return true; }
+            }
+            result = Value(static_cast<std::int32_t>(0)); return true;
+        }
+        if (!a.empty()) {
+            std::u16string k = str(a.at(0));
+            if (name == "put") {
+                auto it = h->entries.find(k);
+                result = it == h->entries.end() ? Value::null() : it->second;
+                h->entries[k] = a.at(1);
+                return true;
+            }
+            if (name == "get") {
+                auto it = h->entries.find(k);
+                result = it == h->entries.end() ? Value::null() : it->second;
+                return true;
+            }
+            if (name == "remove") {
+                auto it = h->entries.find(k);
+                result = it == h->entries.end() ? Value::null() : it->second;
+                if (it != h->entries.end()) h->entries.erase(it);
+                return true;
+            }
+            if (name == "containsKey") { result = Value(bool_v(h->entries.count(k) != 0)); return true; }
+        }
         return false;
     }
     if (auto* d = dynamic_cast<JDateObj*>(obj.get())) {
         if (sig == "getTime()J") { result = Value(d->time_millis); return true; }
         if (sig == "setTime(J)V") { d->time_millis = as_long(a.at(0)); return true; }
-        if (sig == "toString()Ljava/lang/String;") { result = jstr("java.util.Date[time=" + std::to_string(d->time_millis) + "]"); return true; }
+        if (sig == "before(Ljava/util/Date;)Z") {
+            auto* o = (!a.empty() && a[0].is_ref()) ? dynamic_cast<JDateObj*>(a[0].as_ref().get()) : nullptr;
+            result = Value(bool_v(o != nullptr && d->time_millis < o->time_millis));
+            return true;
+        }
+        if (sig == "after(Ljava/util/Date;)Z") {
+            auto* o = (!a.empty() && a[0].is_ref()) ? dynamic_cast<JDateObj*>(a[0].as_ref().get()) : nullptr;
+            result = Value(bool_v(o != nullptr && d->time_millis > o->time_millis));
+            return true;
+        }
+        if (sig == "equals(Ljava/lang/Object;)Z") {
+            auto* o = (!a.empty() && a[0].is_ref()) ? dynamic_cast<JDateObj*>(a[0].as_ref().get()) : nullptr;
+            result = Value(bool_v(o != nullptr && d->time_millis == o->time_millis));
+            return true;
+        }
+        if (sig == "hashCode()I") {
+            result = Value(static_cast<std::int32_t>(d->time_millis ^ (d->time_millis >> 32)));
+            return true;
+        }
+        if (sig == "toString()Ljava/lang/String;") {
+            std::time_t secs = static_cast<std::time_t>(d->time_millis / 1000);
+            std::tm* gm = std::gmtime(&secs);
+            if (gm) {
+                char buf[64];
+                if (std::strftime(buf, sizeof(buf), "%a %b %d %H:%M:%S UTC %Y", gm) > 0) {
+                    result = jstr(std::string(buf));
+                    return true;
+                }
+            }
+            result = jstr("java.util.Date[time=" + std::to_string(d->time_millis) + "]");
+            return true;
+        }
         return false;
     }
     if (auto* b = dynamic_cast<JBoxedObj*>(obj.get())) {

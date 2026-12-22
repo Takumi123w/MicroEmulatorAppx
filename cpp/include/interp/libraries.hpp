@@ -38,6 +38,8 @@ public:
     float next_float();
     double next_double();
     bool next_boolean();
+    void set_seed(std::int64_t seed);
+    void next_bytes(ArrayObj& out);
 
 private:
     std::mutex mutex_;

@@ -8,6 +8,7 @@
 
 #include "interp/java_format.hpp"
 #include "interp/java_throw.hpp"
+#include "interp/libraries.hpp"
 
 namespace microemu::interp {
 
@@ -341,7 +342,36 @@ bool arrays_call(const std::string& name, const std::vector<Value>& args, Value&
         return true;
     }
     if (name == "binarySearch") {
-        result = Value(static_cast<std::int32_t>(-1));
+        if (args.size() < 2) return false;
+        const Value& key = args.at(1);
+        auto cmp = [](const Value& a, const Value& b) -> int {
+            if (a.is_int()) { auto x = as_int(a), y = as_int(b); return x < y ? -1 : (x > y ? 1 : 0); }
+            if (a.is_long()) { auto x = as_long(a), y = as_long(b); return x < y ? -1 : (x > y ? 1 : 0); }
+            if (a.is_float()) { auto x = as_float(a), y = as_float(b); return x < y ? -1 : (x > y ? 1 : 0); }
+            if (a.is_double()) { auto x = as_double(a), y = as_double(b); return x < y ? -1 : (x > y ? 1 : 0); }
+            if (value_equal(a, b)) return 0;
+            return value_hash(a) < value_hash(b) ? -1 : 1;
+        };
+        int lo = 0;
+        int hi = static_cast<int>(arr->length()) - 1;
+        while (lo <= hi) {
+            int mid = lo + (hi - lo) / 2;
+            int c = cmp(arr->elements[static_cast<std::size_t>(mid)], key);
+            if (c < 0) lo = mid + 1;
+            else if (c > 0) hi = mid - 1;
+            else { result = Value(static_cast<std::int32_t>(mid)); return true; }
+        }
+        result = Value(static_cast<std::int32_t>(-(lo + 1)));
+        return true;
+    }
+    if (name == "toString") {
+        std::string out = "[";
+        for (std::size_t i = 0; i < arr->length(); ++i) {
+            if (i > 0) out += ", ";
+            out += java_format::to_utf8(Libraries::str(arr->elements[i]));
+        }
+        out += "]";
+        result = make_jstring(java_format::from_utf8(out));
         return true;
     }
     if (name == "copyOf" || name == "copyOfRange") {
@@ -385,12 +415,25 @@ bool collections_call(const std::string& name, const std::vector<Value>& args, V
             std::reverse(l->items.begin(), l->items.end());
             return true;
         }
+        if (auto* v = dynamic_cast<JVectorObj*>(args.at(0).as_ref().get())) {
+            std::reverse(v->items.begin(), v->items.end());
+            return true;
+        }
     }
     if (name == "sort" && !args.empty() && args.at(0).is_ref()) {
+        auto less = [](const Value& a, const Value& b) {
+            if (a.is_int()) return as_int(a) < as_int(b);
+            if (a.is_long()) return as_long(a) < as_long(b);
+            if (a.is_float()) return as_float(a) < as_float(b);
+            if (a.is_double()) return as_double(a) < as_double(b);
+            return value_equal(a, b) ? false : value_hash(a) < value_hash(b);
+        };
         if (auto* l = dynamic_cast<JArrayListObj*>(args.at(0).as_ref().get())) {
-            std::sort(l->items.begin(), l->items.end(), [](const Value& a, const Value& b) {
-                return value_hash(a) < value_hash(b);
-            });
+            std::sort(l->items.begin(), l->items.end(), less);
+            return true;
+        }
+        if (auto* v = dynamic_cast<JVectorObj*>(args.at(0).as_ref().get())) {
+            std::sort(v->items.begin(), v->items.end(), less);
             return true;
         }
     }
@@ -552,7 +595,14 @@ bool JavaUtil::try_invoke_virtual(const Value& recv, const std::string& name, co
         }
         if (sig == "load(Ljava/io/InputStream;)V") {
             if (!args.empty() && args.at(0).is_ref()) {
-                if (auto* ho = dynamic_cast<HostObj*>(args.at(0).as_ref().get())) {
+                if (auto* stream = dynamic_cast<JStreamObj*>(args.at(0).as_ref().get())) {
+                    if (stream->pos < stream->data.size()) {
+                        std::vector<std::uint8_t> rest(stream->data.begin() + static_cast<std::ptrdiff_t>(stream->pos),
+                                                       stream->data.end());
+                        stream->pos = stream->data.size();
+                        pr->load(rest);
+                    }
+                } else if (auto* ho = dynamic_cast<HostObj*>(args.at(0).as_ref().get())) {
                     if (auto* bytes = ho->as<std::vector<std::uint8_t>>()) pr->load(*bytes);
                 }
             }
