@@ -116,13 +116,16 @@ jobs:
         if: failure()
         shell: pwsh
         run: |
-          foreach ($f in @("App.g.h", "MainPage.g.h")) {
-            $p = Join-Path "cpp\uwp\Generated Files" $f
+          $dir = (Resolve-Path "cpp/uwp/Generated Files").Path
+          foreach ($f in @("MainPage.g.h", "App.g.h", "XamlBindingInfo.g.h", "XamlLibMetadataProvider.g.cpp")) {
+            $p = Join-Path $dir $f
             Write-Host "===== BEGIN $f ====="
-            if (Test-Path $p) { Get-Content $p | ForEach-Object { Write-Host $_ } } else { Write-Host "missing" }
+            Write-Host ([System.IO.File]::ReadAllText($p))
             Write-Host "===== END $f ====="
           }
-          Get-ChildItem "cpp\uwp\Generated Files" | ForEach-Object { Write-Host "FILE: $($_.Name) $($_.Length)" }
+          Write-Host "===== GREP hpp includes ====="
+          Select-String -Path (Join-Path $dir "*.g.h") -Pattern "hpp|include" | ForEach-Object { Write-Host $_.Line }
+          Write-Host "===== END GREP ====="
 
       - name: Upload generated XAML sources for diagnosis
         if: failure()
