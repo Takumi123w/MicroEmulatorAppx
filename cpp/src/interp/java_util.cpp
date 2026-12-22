@@ -92,10 +92,14 @@ JTimeZoneObj::JTimeZoneObj(std::string tz_id, std::int32_t offset_ms)
 
 std::shared_ptr<JTimeZoneObj> JTimeZoneObj::default_zone() {
     // UWP/Windows Phone devices run in UTC in the emulator; local offset is read from the CRT.
+    // Portable offset (localtime_r and tm_gmtoff are not available on MSVC): the UTC wall-clock
+    // fields of `now`, read back as local time, differ from `now` by the local UTC offset.
     std::time_t now = std::time(nullptr);
-    std::tm local{};
-    localtime_r(&now, &local);
-    std::int32_t offset = static_cast<std::int32_t>(local.tm_gmtoff) * 1000;
+    std::tm gm = *std::gmtime(&now);
+    const std::tm lt = *std::localtime(&now);
+    gm.tm_isdst = lt.tm_isdst;
+    const std::time_t gm_as_local = std::mktime(&gm);
+    std::int32_t offset = static_cast<std::int32_t>(now - gm_as_local) * 1000;
     return std::make_shared<JTimeZoneObj>("UTC", offset);
 }
 
