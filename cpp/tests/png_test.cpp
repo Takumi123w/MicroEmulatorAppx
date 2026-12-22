@@ -277,7 +277,7 @@ void test_zlib_fixed_rgb_and_image_wrapper() {
     const auto img = decode_png_image(bytes);
     check(img.width() == 2 && img.height() == 2, "decode_png_image: dimensions");
     check(img.pixels() == want, "decode_png_image: pixels");
-    check(!img.is_opaque(), "decode_png_image: is_opaque is false, as in Image.CreateImage");
+    check(img.is_opaque(), "decode_png_image: every pixel has alpha 255, so the lazy IsOpaque check reports opaque");
 }
 
 void test_rejects_unsupported_and_invalid() {
