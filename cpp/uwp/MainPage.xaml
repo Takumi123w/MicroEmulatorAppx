@@ -1,0 +1,190 @@
+<Page
+    x:Class="LumiaApp.MainPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d"
+    Background="#111111">
+    <Grid>
+        <ScrollViewer x:Name="StartPagePanel" Visibility="Visible">
+            <StackPanel Margin="12">
+                <TextBlock Text="MicroEmulator" FontSize="26" FontWeight="Bold" Foreground="#FFFFFF" Margin="0,0,0,12"/>
+                <Grid Margin="0,0,0,14">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <Button x:Name="BtnOpenJar" Grid.Column="0" Content="Open .jar" HorizontalAlignment="Stretch" Click="BtnOpenJar_Click"/>
+                    <Button x:Name="BtnViewLogStart" Grid.Column="1" Content="Log" Margin="8,0,0,0" Click="BtnViewLog_Click"/>
+                    <Button x:Name="BtnEmulatorSettings" Grid.Column="2" Margin="8,0,0,0" ToolTipService.ToolTip="Emulator settings" Click="BtnEmulatorSettings_Click">
+                        <FontIcon Glyph="&#xE713;" FontFamily="Segoe MDL2 Assets"/>
+                    </Button>
+                </Grid>
+                <TextBlock Text="Recent JARs" FontSize="16" FontWeight="SemiBold" Foreground="#CCCCCC" Margin="0,0,0,8"/>
+                <TextBlock x:Name="TxtNoRecent" Text="No recent jars." Foreground="#888888" Margin="0,0,0,8"/>
+                <StackPanel x:Name="RecentJarsPanel"/>
+            </StackPanel>
+        </ScrollViewer>
+        <Grid x:Name="EmulatorPanel" Visibility="Collapsed" Padding="8">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <Grid Grid.Row="0" Margin="0,0,0,6">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <Button x:Name="BtnBackToStart" Grid.Column="0" Content="Back" MinWidth="0" Padding="10,6" Click="BtnBackToStart_Click"/>
+                <TextBlock x:Name="TxtEmulatorTitle" Grid.Column="1" Text="MicroEmulator" FontSize="16" FontWeight="Bold" Foreground="#FFFFFF" VerticalAlignment="Center" Margin="8,0,8,0" TextTrimming="CharacterEllipsis"/>
+                <CheckBox x:Name="ChkKeypad" Grid.Column="2" Content="Pad" IsChecked="True" MinWidth="0" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                <Button x:Name="BtnSwitchCamera" Grid.Column="3" Content="Cam: Back" MinWidth="0" Padding="10,6" Margin="0,0,6,0" Visibility="Collapsed" Click="BtnSwitchCamera_Click"/>
+                <Button x:Name="BtnViewLog" Grid.Column="4" Content="Log" MinWidth="0" Padding="10,6" Click="BtnViewLog_Click"/>
+            </Grid>
+            <Border Grid.Row="1" Background="#000000" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+                <Grid>
+                    <Image x:Name="ScreenImage" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"
+                           PointerPressed="ScreenImage_PointerPressed"
+                           PointerMoved="ScreenImage_PointerMoved"
+                           PointerReleased="ScreenImage_PointerReleased"
+                           PointerCanceled="ScreenImage_PointerCanceled"
+                           PointerCaptureLost="ScreenImage_PointerCaptureLost"/>
+                    <!-- JSR-135 camera preview is drawn here, over the game screen. Does not take input. -->
+                    <Grid x:Name="CameraHostGrid" IsHitTestVisible="False" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/>
+                </Grid>
+            </Border>
+            <StackPanel x:Name="CommandButtonsPanel" Grid.Row="2" Orientation="Horizontal" Margin="0,4,0,0"/>
+            <Grid x:Name="KeypadPanel" Grid.Row="3" HorizontalAlignment="Stretch"/>
+            <Grid x:Name="SoftKeyboardPanel" Grid.Row="3" Visibility="Collapsed" HorizontalAlignment="Stretch"/>
+        </Grid>
+        <Grid x:Name="LogOverlay" Visibility="Collapsed" Background="#F0111111" Padding="12">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+            <Grid Grid.Row="0" Margin="0,0,0,8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0" Text="Full Log" FontSize="20" FontWeight="Bold" Foreground="#FFFFFF" VerticalAlignment="Center"/>
+                <Button x:Name="BtnCopyLog" Grid.Column="1" Content="Copy All" Margin="0,0,8,0" Click="BtnCopyLog_Click"/>
+                <Button Grid.Column="2" Content="Clear" Margin="0,0,8,0" Click="BtnClearLog_Click"/>
+                <Button Grid.Column="3" Background="#FFC42B1C" BorderBrush="#FFE05344" ToolTipService.ToolTip="Close" Click="BtnCloseLog_Click">
+                    <SymbolIcon Symbol="Cancel"/>
+                </Button>
+            </Grid>
+            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                <TextBox x:Name="TxtFullLog" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" FontFamily="Consolas" FontSize="12" Foreground="#DDDDDD" Background="#1A1A1A" BorderThickness="0"/>
+            </ScrollViewer>
+        </Grid>
+        <Grid x:Name="EmulatorSettingsOverlay" Visibility="Collapsed" Background="#F0111111" Padding="12">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+            <Grid Grid.Row="0" Margin="0,0,0,12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0" Text="Emulator Settings" FontSize="20" FontWeight="Bold" Foreground="#FFFFFF" VerticalAlignment="Center"/>
+                <Button Grid.Column="1" Content="Close" Click="BtnCloseEmulatorSettings_Click"/>
+            </Grid>
+            <ScrollViewer Grid.Row="1">
+                <StackPanel>
+                    <TextBlock Text="Diagnostics" FontSize="16" FontWeight="SemiBold" Foreground="#CCCCCC" Margin="0,0,0,8"/>
+                    <ToggleSwitch x:Name="TglJitOverlay" Header="JIT status overlay" OnContent="On" OffContent="Off" IsOn="False" Foreground="#FFFFFF" Margin="0,0,0,14" Toggled="TglJitOverlay_Toggled"/>
+                    <TextBlock Text="File storage" FontSize="16" FontWeight="SemiBold" Foreground="#CCCCCC" Margin="0,0,0,8"/>
+                    <TextBlock Text="C: is the app's internal storage and is always available. E: and F: are folders you choose (for example Downloads). Until you choose one, they use the app's own storage." TextWrapping="Wrap" Foreground="#888888" FontSize="12" Margin="0,0,0,12"/>
+                    <TextBlock Text="E:" FontWeight="SemiBold" Foreground="#FFFFFF"/>
+                    <TextBlock x:Name="TxtRootE" Foreground="#AAAAAA" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,6"/>
+                    <Button x:Name="BtnSetRootE" Content="Set E: folder" HorizontalAlignment="Stretch" Margin="0,0,0,14" Click="BtnSetRootE_Click"/>
+                    <TextBlock Text="F:" FontWeight="SemiBold" Foreground="#FFFFFF"/>
+                    <TextBlock x:Name="TxtRootF" Foreground="#AAAAAA" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,6"/>
+                    <Button x:Name="BtnSetRootF" Content="Set F: folder" HorizontalAlignment="Stretch" Margin="0,0,0,14" Click="BtnSetRootF_Click"/>
+                </StackPanel>
+            </ScrollViewer>
+        </Grid>
+        <Grid x:Name="JarSettingsOverlay" Visibility="Collapsed" Background="#F0111111" Padding="12">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+            <Grid Grid.Row="0" Margin="0,0,0,12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0">
+                    <TextBlock Text="JAR Settings" FontSize="20" FontWeight="Bold" Foreground="#FFFFFF"/>
+                    <TextBlock x:Name="TxtSettingsJarName" FontSize="12" Foreground="#AAAAAA" TextTrimming="CharacterEllipsis"/>
+                </StackPanel>
+                <Button Grid.Column="1" Content="Close" Click="BtnCloseSettings_Click"/>
+            </Grid>
+            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                <StackPanel>
+                    <TextBlock Text="MIDlet to launch" Foreground="#CCCCCC" Margin="0,0,0,4"/>
+                    <ComboBox x:Name="CmbSettingsMidlet" HorizontalAlignment="Stretch" Margin="0,0,0,12"/>
+                    <TextBlock Text="Screen resolution" Foreground="#CCCCCC" Margin="0,0,0,4"/>
+                    <ComboBox x:Name="CmbSettingsResolution" HorizontalAlignment="Stretch" Margin="0,0,0,12" SelectionChanged="CmbSettingsResolution_SelectionChanged">
+                        <ComboBoxItem Content="176 x 220" Tag="176x220"/>
+                        <ComboBoxItem Content="240 x 320 (Default)" Tag="240x320"/>
+                        <ComboBoxItem Content="240 x 400" Tag="240x400"/>
+                        <ComboBoxItem Content="320 x 240 (Landscape)" Tag="320x240"/>
+                        <ComboBoxItem Content="360 x 640" Tag="360x640"/>
+                        <ComboBoxItem Content="480 x 800" Tag="480x800"/>
+                        <ComboBoxItem Content="Custom..." Tag="custom"/>
+                    </ComboBox>
+                    <Grid x:Name="CustomResolutionPanel" Visibility="Collapsed" Margin="0,0,0,12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBox x:Name="TxtCustomWidth" Grid.Column="0" PlaceholderText="Width (96-1080)" InputScope="Number"/>
+                        <TextBlock Grid.Column="1" Text="x" Foreground="#CCCCCC" VerticalAlignment="Center" Margin="8,0,8,0"/>
+                        <TextBox x:Name="TxtCustomHeight" Grid.Column="2" PlaceholderText="Height (96-1920)" InputScope="Number"/>
+                    </Grid>
+                    <TextBlock Text="Display scale" Foreground="#CCCCCC" Margin="0,0,0,4"/>
+                    <ComboBox x:Name="CmbSettingsScale" HorizontalAlignment="Stretch" Margin="0,0,0,12">
+                        <ComboBoxItem Content="1x" Tag="1"/>
+                        <ComboBoxItem Content="1.5x" Tag="1.5"/>
+                        <ComboBoxItem Content="2x" Tag="2"/>
+                    </ComboBox>
+                    <TextBlock Text="On-screen keypad" Foreground="#CCCCCC" Margin="0,0,0,4"/>
+                    <ComboBox x:Name="CmbSettingsKeypad" HorizontalAlignment="Stretch" Margin="0,0,0,16">
+                        <ComboBoxItem Content="Keep current" Tag="keep"/>
+                        <ComboBoxItem Content="Show" Tag="show"/>
+                        <ComboBoxItem Content="Hide" Tag="hide"/>
+                    </ComboBox>
+                    <CheckBox x:Name="ChkSettingsDualCore" Content="Multi-core / all threads (run game threads in parallel)" IsChecked="True" Foreground="#CCCCCC" Margin="0,0,0,16"/>
+                    <Button x:Name="BtnSettingsClearRms" Content="Clear Saved Data (RMS)" HorizontalAlignment="Stretch" Margin="0,0,0,12" Click="BtnSettingsClearRms_Click"/>
+                    <TextBlock x:Name="TxtSettingsStatus" Foreground="#88CC88" FontSize="12" Margin="0,0,0,12" Visibility="Collapsed"/>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Button Grid.Column="0" Content="Save" HorizontalAlignment="Stretch" Margin="0,0,6,0" Click="BtnSettingsSave_Click"/>
+                        <Button Grid.Column="1" Content="Save &amp; Launch" HorizontalAlignment="Stretch" Margin="6,0,0,0" Click="BtnSettingsSaveLaunch_Click"/>
+                    </Grid>
+                </StackPanel>
+            </ScrollViewer>
+        </Grid>
+        <Grid x:Name="AudioHostGrid" Width="0" Height="0" IsHitTestVisible="False"/>
+        <!-- JIT status overlay (diagnostic). Does not take input. -->
+        <Border x:Name="JitStatusOverlay" VerticalAlignment="Top" HorizontalAlignment="Left" Background="#B0000000" Padding="6,3" Margin="4,4,0,0" IsHitTestVisible="False">
+            <TextBlock x:Name="TxtJitStatus" Text="JIT: starting..." Foreground="#FFFF66" FontFamily="Consolas" FontSize="11" TextWrapping="NoWrap"/>
+        </Border>
+    </Grid>
+</Page>
