@@ -14,6 +14,11 @@ add_library(microemu_core STATIC
     src/midlet_runtime.cpp
     src/vm_interp.cpp
     src/cxx_bridge.cpp
+    src/lcdui/font.cpp
+    src/lcdui/graphics.cpp
+    src/lcdui/png.cpp
+    src/interp/thumb2_assembler.cpp
+    src/interp/thumb2_disasm.cpp
 )
 
 target_include_directories(microemu_core
@@ -42,3 +47,13 @@ target_include_directories(microemu_lcdui_leaf_tests PRIVATE ${CMAKE_CURRENT_SOU
 enable_testing()
 add_test(NAME microemu_smoke COMMAND microemu_tests)
 add_test(NAME microemu_lcdui_leaf COMMAND microemu_lcdui_leaf_tests)
+
+foreach(t lcdui_leaf_test:tests/lcdui_leaf_test.cpp png_test:tests/png_test.cpp thumb2_test:tests/thumb2_test.cpp)
+    string(REPLACE ":" ";" parts ${t})
+    list(GET parts 0 name)
+    list(GET parts 1 src)
+    add_executable(microemu_${name} ${src})
+    target_include_directories(microemu_${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    target_link_libraries(microemu_${name} PRIVATE microemu_core)
+    add_test(NAME microemu_${name} COMMAND microemu_${name})
+endforeach()
