@@ -38,7 +38,7 @@ jobs:
           foreach ($src in (Get-ChildItem -Path $srcRoot -Recurse -Filter "*.cpp")) {
             $rel = $src.FullName.Substring($srcRoot.Length + 1).Replace('\', '_').Replace('/', '_')
             $obj = Join-Path $objDir ($rel -replace '\.cpp$', '.obj')
-            $cmd = "`"$vcvars`" x86_arm && cl.exe /nologo /c /O2 /std:c++20 /EHsc /Icpp/include /Fo`"$obj`" `"$($src.FullName)`""
+            $cmd = "`"$vcvars`" x86_arm && cl.exe /nologo /c /O2 /MD /std:c++20 /EHsc /Icpp/include /Fo`"$obj`" `"$($src.FullName)`""
             cmd.exe /c $cmd
             if ($LASTEXITCODE -ne 0) { throw "cl failed for $($src.FullName)" }
             $objs += $obj
