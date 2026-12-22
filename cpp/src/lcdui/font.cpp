@@ -1,5 +1,7 @@
 #include "lcdui/font.hpp"
 
+#include "lcdui/glyph_font_renderer.hpp"
+
 #include <algorithm>
 #include <map>
 #include <stdexcept>
@@ -9,7 +11,7 @@ namespace microemu::lcdui {
 namespace {
 
 std::shared_ptr<const IFontRenderer>& renderer_slot() {
-    static std::shared_ptr<const IFontRenderer> slot = std::make_shared<BlockFontRenderer>();
+    static std::shared_ptr<const IFontRenderer> slot = std::make_shared<GlyphFontRenderer>();
     return slot;
 }
 
@@ -68,7 +70,7 @@ Font::Font(int face, int style, int size) : face_(face), style_(style), size_(si
 const IFontRenderer& Font::renderer() { return *renderer_slot(); }
 
 void Font::set_renderer(std::shared_ptr<const IFontRenderer> renderer) {
-    renderer_slot() = renderer ? std::move(renderer) : std::make_shared<BlockFontRenderer>();
+    renderer_slot() = renderer ? std::move(renderer) : std::make_shared<GlyphFontRenderer>();
 }
 
 const Font& Font::default_font() {

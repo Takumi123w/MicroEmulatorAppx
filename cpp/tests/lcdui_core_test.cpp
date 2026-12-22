@@ -4,6 +4,7 @@
 #include "lcdui/alert.hpp"
 #include "lcdui/command.hpp"
 #include "lcdui/display.hpp"
+#include "lcdui/font.hpp"
 #include "lcdui/form.hpp"
 #include "lcdui/game_action.hpp"
 #include "lcdui/item.hpp"
@@ -11,6 +12,7 @@
 #include "lcdui/ticker.hpp"
 
 #include <cstdio>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -172,6 +174,9 @@ void test_form_append_and_lookup() {
 }  // namespace
 
 int main() {
+    // These expectations were computed against fixed block-cell metrics, so pin the block renderer.
+    // Glyph metrics are covered by glyph_font_test.
+    microemu::lcdui::Font::set_renderer(std::make_shared<microemu::lcdui::BlockFontRenderer>());
     test_wrap();
     test_command_priority_and_soft_keys();
     test_ticker_advance();
