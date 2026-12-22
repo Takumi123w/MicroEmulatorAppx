@@ -772,7 +772,7 @@ void JThreadObj::start(const Value& target, const Value& self) {
                 vm->invoke_virtual_internal(182, runnable, owner_name, "run", "()V", {});
             }
         } catch (const JavaThrow& e) {
-            Vm::log("MIDlet thread stopped: " + e.what());
+            Vm::log(std::string("MIDlet thread stopped: ") + e.what());
         } catch (const std::exception& e) {
             Vm::log(std::string("MIDlet thread stopped: ") + e.what());
         }
@@ -835,7 +835,7 @@ std::u16string Libraries::str(const Value& v) {
                 }
             }
         }
-        if (auto* thr = dynamic_cast<JThrowableObj*>(v.as_ref().get())) {
+        if (auto* thr = dynamic_cast<JThrowable*>(v.as_ref().get())) {
             return from_ascii(thr->class_name + (thr->message ? ": " + *thr->message : ""));
         }
     }
@@ -938,7 +938,7 @@ Value Libraries::new_instance(Vm& vm, const std::string& cls, const std::string&
         else v = static_cast<std::int16_t>(v);
         return Value(std::make_shared<JBoxedObj>(cls == "java/lang/Byte" ? "Byte" : "Short", v));
     }
-    if (cls == "java/lang/Long") return Value(a.empty() ? 0LL : as_long(a[0]));
+    if (cls == "java/lang/Long") return Value(static_cast<std::int64_t>(a.empty() ? 0 : as_long(a[0])));
     if (cls == "java/lang/Double") return Value(a.empty() ? 0.0 : as_double(a[0]));
     if (cls == "java/lang/Float") return Value(a.empty() ? 0.0f : as_float(a[0]));
     if (cls == "java/lang/Boolean") {
@@ -989,7 +989,7 @@ void Libraries::init_super(Vm& vm, JObject& obj, const std::string& owner,
             t->target_ = args[0];
             if (is_string(args[0])) t->name = to_ascii(jstring_value(args[0]));
         }
-        obj.host = std::static_pointer_cast<void>(t);
+        obj.host = t;
     }
 }
 

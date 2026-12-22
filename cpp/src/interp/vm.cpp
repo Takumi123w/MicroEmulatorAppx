@@ -66,7 +66,25 @@ void ClassTable::link() {
     }
 }
 
-Vm::Vm(ClassTable& classes, HostBridge& host) : classes_(classes), host_(host) {}
+Vm* Vm::current = nullptr;
+std::function<void(const std::string&)> Vm::log_sink;
+bool Vm::suppress_yield = false;
+
+void Vm::log(const std::string& msg) {
+    if (log_sink) log_sink(msg);
+}
+
+std::string Vm::field_key(const std::string& name, const std::string& desc) {
+    return microemu::interp::field_key(name, desc);
+}
+
+Vm::Vm(ClassTable& classes, HostBridge& host) : classes_(classes), host_(host), previous_current_(current) {
+    current = this;
+}
+
+Vm::~Vm() {
+    if (current == this) current = previous_current_;
+}
 
 Value Vm::invoke_static(const std::string& owner, const std::string& name, const std::string& desc,
                         const std::vector<Value>& args) {

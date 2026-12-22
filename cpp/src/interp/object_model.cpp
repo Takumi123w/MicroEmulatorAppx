@@ -14,6 +14,36 @@ JObject::JObject(std::shared_ptr<JClass> c) : cls(std::move(c)) {
     }
 }
 
+const char* JObject::java_class_name() const noexcept {
+    return cls ? cls->name.c_str() : "java/lang/Object";
+}
+
+Value JObject::get_field(const std::string& scoped_key, const std::string& fallback_key, int slot_index,
+                         const std::string& name) {
+    if (slot_index >= 0 && static_cast<std::size_t>(slot_index) < field_slots.size()) {
+        return field_slots[static_cast<std::size_t>(slot_index)];
+    }
+    const std::string& key = scoped_key.empty() ? fallback_key : scoped_key;
+    if (last_field.first == key) return last_field.second;
+    auto it = fields.find(scoped_key);
+    if (it == fields.end()) it = fields.find(fallback_key);
+    if (it == fields.end()) it = fields.find(name);
+    if (it != fields.end()) {
+        last_field = {it->first, it->second};
+        return it->second;
+    }
+    return Value();
+}
+
+void JObject::set_field(const std::string& key, const Value& v, int slot_index) {
+    if (slot_index >= 0 && static_cast<std::size_t>(slot_index) < field_slots.size()) {
+        field_slots[static_cast<std::size_t>(slot_index)] = v;
+        return;
+    }
+    fields[key] = v;
+    if (last_field.first == key) last_field = {key, v};
+}
+
 std::shared_ptr<ClassObj> ClassObj::of(const std::string& internal_name, bool is_interface) {
     static std::mutex mutex;
     static std::unordered_map<std::string, std::shared_ptr<ClassObj>> interned;

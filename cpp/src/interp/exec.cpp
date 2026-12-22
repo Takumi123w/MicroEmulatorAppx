@@ -63,10 +63,6 @@ double to_f64(const Value& v) {
     throw_cce("expected double");
 }
 
-bool is_cat2(const Value& v) {
-    return v.is_long() || v.is_double();
-}
-
 // Typed array access with Java's null and bounds checks.
 template <typename A>
 A& array_as(const Value& v) {

@@ -46,14 +46,14 @@ JarInfo read_jar(const std::vector<std::uint8_t>& bytes);
 // Returns the uncompressed contents of one entry, or std::nullopt if no entry has that name.
 std::optional<std::vector<std::uint8_t>> read_entry(const std::uint8_t* data, std::size_t size,
                                                     std::string_view name);
-std::optional<std::vector<std::uint8_t>> read_entry(const std::vector<std::uint8_t>& bytes,
-                                                    std::string_view name) {
+inline std::optional<std::vector<std::uint8_t>> read_entry(const std::vector<std::uint8_t>& bytes,
+                                                           std::string_view name) {
     return read_entry(bytes.data(), bytes.size(), name);
 }
 
 // Names of all entries in central-directory order.
 std::vector<std::string> entry_names(const std::uint8_t* data, std::size_t size);
-std::vector<std::string> entry_names(const std::vector<std::uint8_t>& bytes) {
+inline std::vector<std::string> entry_names(const std::vector<std::uint8_t>& bytes) {
     return entry_names(bytes.data(), bytes.size());
 }
 

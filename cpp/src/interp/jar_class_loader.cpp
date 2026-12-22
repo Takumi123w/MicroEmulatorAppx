@@ -37,24 +37,6 @@ std::string hex_header(const std::vector<std::uint8_t>& data, std::size_t max_by
 
 }  // namespace
 
-JClass* ClassTable::get(const std::string& internal_name) const {
-    auto it = classes_.find(internal_name);
-    return it == classes_.end() ? nullptr : it->second.get();
-}
-
-void ClassTable::add(const std::shared_ptr<JClass>& c) {
-    if (c) classes_[c->name] = c;
-}
-
-void ClassTable::resolve_supers() {
-    for (const auto& kv : classes_) {
-        if (kv.second->super_name) {
-            auto it = classes_.find(*kv.second->super_name);
-            kv.second->super = it == classes_.end() ? nullptr : it->second;
-        }
-    }
-}
-
 void JarClassLoader::add_jar(ClassTable& table, const std::uint8_t* data, std::size_t size) {
     auto names = microemu::jar::entry_names(data, size);
     for (const auto& name : names) {
@@ -67,7 +49,7 @@ void JarClassLoader::add_jar(ClassTable& table, const std::uint8_t* data, std::s
         if (!bytes) continue;
         table.add(ClassParser::parse(*bytes));
     }
-    table.resolve_supers();
+    table.link();
 }
 
 std::shared_ptr<ClassTable> JarClassLoader::load(const std::vector<std::uint8_t>* runtime_jar,

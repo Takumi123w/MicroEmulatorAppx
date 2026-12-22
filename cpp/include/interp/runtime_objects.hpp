@@ -35,28 +35,6 @@ public:
     std::vector<Value> elements;
 };
 
-// An interpreted instance of a JClass. Instance fields are addressed by flat slot indices built
-// by JClass::ensure_field_slots(), with a map fallback for fields found at runtime.
-class JObject final : public std::enable_shared_from_this<JObject>, public Object {
-public:
-    explicit JObject(std::shared_ptr<JClass> cls);
-
-    Value get_field(const std::string& scoped_key, const std::string& fallback_key,
-                    int slot_index, const std::string& name);
-    void set_field(const std::string& key, const Value& v, int slot_index);
-
-    const char* java_class_name() const noexcept override;
-
-    std::shared_ptr<JClass> cls;
-    std::vector<Value> slots;
-    std::map<std::string, Value> fields;
-    // Sticky one-entry memo for the last field accessed (matches JObject.LastField in C#).
-    std::pair<std::string, Value> last_field;
-    // Optional host peer for interpreted classes that extend a library/javax class.
-    std::shared_ptr<void> host;
-    std::string host_class;
-};
-
 // `new X` of a library class before its <init> runs. Replaced by the constructed host object.
 class UninitObj final : public Object {
 public:
@@ -79,19 +57,6 @@ public:
 
 private:
     JClassObj(std::string n, bool iface) : name(std::move(n)), is_interface(iface) {}
-};
-
-// java.lang.Throwable object used for host-created exceptions. Interpreted throwables are JObject.
-class JThrowableObj final : public Object {
-public:
-    JThrowableObj(std::string name, std::optional<std::string> msg, Value cause = Value::null())
-        : class_name(std::move(name)), message(std::move(msg)), cause(std::move(cause)) {}
-
-    const char* java_class_name() const noexcept override { return class_name.c_str(); }
-
-    std::string class_name;
-    std::optional<std::string> message;
-    Value cause;
 };
 
 // Type-erased host (library) object. `payload` points to the native C++ implementation.
@@ -122,20 +87,6 @@ public:
     explicit JDateObj(std::int64_t ms = 0) : time_millis(ms) {}
     const char* java_class_name() const noexcept override { return "java/util/Date"; }
     std::int64_t time_millis;
-};
-
-// java.lang.invoke lambda created by invokedynamic (LambdaMetafactory).
-class JLambda final : public Object {
-public:
-    const char* java_class_name() const noexcept override { return "java/lang/invoke/Lambda"; }
-
-    std::string sam_name;
-    std::string sam_desc;
-    Value receiver;
-    std::string target_owner;
-    std::string target_name;
-    std::string target_desc;
-    std::vector<Value> captured;
 };
 
 // Helpers for java.lang.String values (null returns an empty u16string).

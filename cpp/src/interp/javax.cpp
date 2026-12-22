@@ -32,6 +32,7 @@
 #include "lcdui/game/layer_manager.hpp"
 #include "lcdui/game/sprite.hpp"
 #include "lcdui/game/tiled_layer.hpp"
+#include "lcdui/image_item.hpp"
 #include "lcdui/game_canvas.hpp"
 #include "lcdui/gauge.hpp"
 #include "lcdui/graphics.hpp"
@@ -527,7 +528,7 @@ std::optional<Value> Javax::invoke_static(Vm& vm, const std::string& owner, cons
     if (owner == "javax/microedition/lcdui/Image" && name == "createImage") {
         if (desc == "(Ljava/lang/String;)Ljavax/microedition/lcdui/Image;") {
             auto res = Image::from_resource(ascii_arg(a[0]));
-            return res ? wrap("javax/microedition/lcdui/Image", std::make_shared<Image>(*res)) : Value::null();
+            return res ? wrap("javax/microedition/lcdui/Image", std::const_pointer_cast<Image>(res)) : Value::null();
         }
         if (desc == "([B)Ljavax/microedition/lcdui/Image;") {
             auto bytes = bytes_from_value(a[0], 0, static_cast<int>(static_cast<ArrayObj*>(a[0].as_ref().get())->length()));
@@ -928,7 +929,7 @@ std::optional<Value> Javax::invoke_on_host(Vm& vm, const Value& recv, const std:
         if (sig == "setViewWindow(IIII)V") { lm->set_view_window(as_int(a[0]), as_int(a[1]), as_int(a[2]), as_int(a[3])); return Value::null(); }
         if (sig == "getLayerAt(I)Ljavax/microedition/lcdui/game/Layer;") {
             return wrap("javax/microedition/lcdui/game/Layer",
-                        std::shared_ptr<Layer>(&lm->layer_at(static_cast<std::size_t>(as_int(a[0]))), [](Layer*) {}));
+                        std::shared_ptr<Layer>(&lm->get_layer_at(as_int(a[0])), [](Layer*) {}));
         }
         if (sig == "getSize()I") return Value(lm->size());
     }

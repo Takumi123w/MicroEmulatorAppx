@@ -27,6 +27,7 @@ public:
           command_type_(command_type), priority_(priority) {}
 
     const std::u16string& label() const noexcept { return label_; }
+    const std::u16string& short_label() const noexcept { return label_; }
     const std::u16string& long_label() const noexcept { return long_label_; }
     int command_type() const noexcept { return command_type_; }
     int priority() const noexcept { return priority_; }

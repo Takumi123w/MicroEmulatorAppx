@@ -6,6 +6,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -65,9 +66,28 @@ public:
 class Vm {
 public:
     Vm(ClassTable& classes, HostBridge& host);
+    ~Vm();
+    Vm(const Vm&) = delete;
+    Vm& operator=(const Vm&) = delete;
 
     ClassTable& classes() noexcept { return classes_; }
+    ClassTable& class_table() noexcept { return classes_; }
     HostBridge& host() noexcept { return host_; }
+
+    // Library-facing process state, as in the C# static Vm. `current` is the innermost live Vm.
+    static Vm* current;
+    // Diagnostics sink for library output (System.out, thread messages). Empty means discard.
+    static std::function<void(const std::string&)> log_sink;
+    static void log(const std::string& msg);
+    // The core has no interpreter lock, so these are no-ops. They are kept so the library
+    // layer can call them unchanged.
+    static void release_gil_while_blocked() {}
+    static void reacquire_gil_after_blocking() {}
+    static void yield_thread() {}
+    // Set while the library runs code whose yields must be suppressed (see javax.cpp).
+    static bool suppress_yield;
+    // "name:desc" key for a field that is not scoped to a class.
+    static std::string field_key(const std::string& name, const std::string& desc);
 
     bool stopped() const noexcept { return stopped_; }
     void stop() noexcept { stopped_ = true; }
@@ -116,6 +136,7 @@ public:
 private:
     ClassTable& classes_;
     HostBridge& host_;
+    Vm* previous_current_ = nullptr;
     bool stopped_ = false;
 };
 

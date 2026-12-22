@@ -150,11 +150,11 @@ bool try_object_method(JObject& jo, const std::string& key, const std::vector<Va
 
 }  // namespace
 
-bool HostBridge::is_throwable_name(const std::string& cn) {
+bool HostLibrary::is_throwable_name(const std::string& cn) {
     return cn == "java/lang/Throwable" || throwable_parent().count(cn) != 0;
 }
 
-bool HostBridge::library_is_a(const std::string& cn, const std::string& target) {
+bool HostLibrary::library_is_a(const std::string& cn, const std::string& target) {
     for (std::string k = cn; !k.empty();) {
         if (k == target) return true;
         auto it = throwable_parent().find(k);
@@ -169,7 +169,7 @@ bool HostBridge::library_is_a(const std::string& cn, const std::string& target) 
     return false;
 }
 
-std::string HostBridge::runtime_class_name(const Value& v) {
+std::string HostLibrary::runtime_class_name(const Value& v) {
     if (v.is_null()) return "java/lang/Object";
     if (auto* jo = dynamic_cast<JObject*>(v.as_ref().get())) return jo->cls ? jo->cls->name : "java/lang/Object";
     if (v.as_ref()) return v.as_ref()->java_class_name();
@@ -180,7 +180,7 @@ std::string HostBridge::runtime_class_name(const Value& v) {
     return "java/lang/Object";
 }
 
-bool HostBridge::is_host_instance(const Value& v, const std::string& cn) {
+bool HostLibrary::is_host_instance(const Value& v, const std::string& cn) {
     if (v.is_null()) return false;
     const auto& obj = v.as_ref();
     (void)dynamic_cast<StringObj*>(obj.get());
@@ -198,7 +198,7 @@ bool HostBridge::is_host_instance(const Value& v, const std::string& cn) {
         return cn == "java/lang/Cloneable" || cn == "java/io/Serializable" ||
                (a->component == 'B' && cn == "[Z") || cn == "java/lang/Object";
     }
-    if (auto* thr = dynamic_cast<JThrowableObj*>(obj.get())) return library_is_a(thr->class_name, cn);
+    if (auto* thr = dynamic_cast<JThrowable*>(obj.get())) return library_is_a(thr->class_name, cn);
     if (auto* jc = dynamic_cast<JClassObj*>(obj.get())) {
         return cn == "java/lang/Class" || cn == "java/io/Serializable" ||
                (jc->name.rfind("[", 0) == 0 && cn == "java/lang/Object");
@@ -248,12 +248,12 @@ bool HostBridge::is_host_instance(const Value& v, const std::string& cn) {
     return false;
 }
 
-std::optional<Value> HostBridge::get_static_field(const std::string& owner, const std::string& name) {
+std::optional<Value> HostLibrary::get_static_field(const std::string& owner, const std::string& name) {
     if (Javax::is_host_class(owner)) return Javax::get_static(owner, name);
     return Libraries::get_static_field(owner, name);
 }
 
-Value HostBridge::invoke_static(Vm& vm, const std::string& owner, const std::string& name,
+Value HostLibrary::invoke_static(Vm& vm, const std::string& owner, const std::string& name,
                                 const std::string& desc, const std::vector<Value>& args) {
     if (Javax::is_host_class(owner)) {
         if (auto r = Javax::invoke_static(vm, owner, name, desc, args)) return *r;
@@ -264,7 +264,7 @@ Value HostBridge::invoke_static(Vm& vm, const std::string& owner, const std::str
                              " is not supported yet");
 }
 
-Value HostBridge::new_library(Vm& vm, const std::string& cls, const std::string& desc,
+Value HostLibrary::new_library(Vm& vm, const std::string& cls, const std::string& desc,
                               const std::vector<Value>& args) {
     if (cls.rfind("javax/microedition/lcdui/", 0) == 0) {
         Value v = Javax::new_lcdui(vm, cls, desc, args);
@@ -289,12 +289,12 @@ Value HostBridge::new_library(Vm& vm, const std::string& cls, const std::string&
             msg = java_format::to_utf8(jstring_value(args[0]));
             cause = args[1];
         }
-        return Value(std::make_shared<JThrowableObj>(cls, msg, cause));
+        return Value(std::make_shared<JThrowable>(cls, msg, cause.is_ref() ? cause.as_ref() : Ref()));
     }
     throw std::runtime_error("library class not supported yet: " + dotted(cls));
 }
 
-void HostBridge::init_library_super(Vm& vm, JObject& obj, const std::string& owner,
+void HostLibrary::init_library_super(Vm& vm, JObject& obj, const std::string& owner,
                                     const std::string& desc, const std::vector<Value>& args) {
     obj.host_class = owner;
     if (owner == "java/lang/Object") return;
@@ -302,14 +302,13 @@ void HostBridge::init_library_super(Vm& vm, JObject& obj, const std::string& own
         owner == "javax/microedition/lcdui/game/GameCanvas" ||
         owner == "com/nokia/mid/ui/FullCanvas") {
         auto self = obj.shared_from_this();
-        obj.host = std::static_pointer_cast<void>(
-            std::static_pointer_cast<HostObj>(Javax::new_interp_canvas(vm, self, owner)->as_ref()));
+        obj.host = Javax::new_interp_canvas(vm, self, owner).as_ref();
         return;
     }
     if (owner.rfind("javax/microedition/lcdui/", 0) == 0) {
         Value host = Javax::new_lcdui(vm, owner, desc, args);
         if (host.is_ref()) {
-            obj.host = std::static_pointer_cast<void>(std::dynamic_pointer_cast<HostObj>(host.as_ref()));
+            obj.host = host.as_ref();
         }
         return;
     }
@@ -325,7 +324,7 @@ void HostBridge::init_library_super(Vm& vm, JObject& obj, const std::string& own
     }
 }
 
-Value HostBridge::invoke_virtual_on_object(Vm& vm, JObject& obj, const std::string& owner,
+Value HostLibrary::invoke_virtual_on_object(Vm& vm, JObject& obj, const std::string& owner,
                                            const std::string& name, const std::string& desc,
                                            const std::vector<Value>& args) {
     if (obj.host) {
@@ -365,7 +364,7 @@ Value HostBridge::invoke_virtual_on_object(Vm& vm, JObject& obj, const std::stri
                              " on " + (obj.cls ? obj.cls->name : "?"));
 }
 
-Value HostBridge::invoke_virtual(Vm& vm, const Value& recv, const std::string& owner,
+Value HostLibrary::invoke_virtual(Vm& vm, const Value& recv, const std::string& owner,
                                  const std::string& name, const std::string& desc,
                                  const std::vector<Value>& args) {
     if (recv.is_null()) throw JavaThrow("java/lang/NullPointerException", owner + "." + name);
@@ -373,7 +372,7 @@ Value HostBridge::invoke_virtual(Vm& vm, const Value& recv, const std::string& o
     if (auto* cls = dynamic_cast<JClassObj*>(recv.as_ref().get())) {
         if (sig == "getName()Ljava/lang/String;") return make_jstring(java_format::from_utf8(cls->dotted_name()));
         if (sig == "toString()Ljava/lang/String;") {
-            JClass* jc = vm.class_table().get(cls->name);
+            auto jc = vm.class_table().get(cls->name);
             bool is_if = cls->is_interface || (jc && jc->is_interface);
             return make_jstring(java_format::from_utf8(std::string(is_if ? "interface " : "class ") + cls->dotted_name()));
         }
@@ -399,7 +398,7 @@ Value HostBridge::invoke_virtual(Vm& vm, const Value& recv, const std::string& o
             return Value::null();
         }
         if (sig == "isInterface()Z") {
-            JClass* jc = vm.class_table().get(cls->name);
+            auto jc = vm.class_table().get(cls->name);
             return Value(static_cast<std::int32_t>(cls->is_interface || (jc && jc->is_interface)));
         }
         if (sig == "isArray()Z") return Value(static_cast<std::int32_t>(!cls->name.empty() && cls->name[0] == '['));
@@ -407,7 +406,7 @@ Value HostBridge::invoke_virtual(Vm& vm, const Value& recv, const std::string& o
             return Value(static_cast<std::int32_t>(!args.empty() && vm.is_instance(args[0], cls->name)));
         }
         if (sig == "getSuperclass()Ljava/lang/Class;") {
-            JClass* jc = vm.class_table().get(cls->name);
+            auto jc = vm.class_table().get(cls->name);
             if (cls->is_interface || (jc && jc->is_interface) || cls->name == "java/lang/Object") return Value::null();
             if (jc && jc->super_name) return Value(JClassObj::of(*jc->super_name));
             auto it = throwable_parent().find(cls->name);
@@ -418,12 +417,12 @@ Value HostBridge::invoke_virtual(Vm& vm, const Value& recv, const std::string& o
             auto* o = !args.empty() && args[0].is_ref() ? dynamic_cast<JClassObj*>(args[0].as_ref().get()) : nullptr;
             if (!o) throw JavaThrow("java/lang/NullPointerException", "isAssignableFrom");
             if (cls->name == "java/lang/Object" || o->name == cls->name) return Value(static_cast<std::int32_t>(1));
-            JClass* oc = vm.class_table().get(o->name);
-            return Value(static_cast<std::int32_t>(oc ? vm.is_subclass_name(oc, cls->name)
+            auto oc = vm.class_table().get(o->name);
+            return Value(static_cast<std::int32_t>(oc ? vm.is_subclass_name(*oc, cls->name)
                                                       : library_is_a(o->name, cls->name)));
         }
         if (sig == "newInstance()Ljava/lang/Object;") {
-            JClass* jc = vm.class_table().get(cls->name);
+            auto jc = vm.class_table().get(cls->name);
             if (jc) return Value(vm.new_instance(cls->name, "()V", {}));
             return new_library(vm, cls->name, "()V", {});
         }
@@ -446,12 +445,12 @@ Value HostBridge::invoke_virtual(Vm& vm, const Value& recv, const std::string& o
         Value om = make_object_method_result(sig, recv, args, handled);
         if (handled) return om;
     }
-    if (auto* thr = dynamic_cast<JThrowableObj*>(recv.as_ref().get())) {
+    if (auto* thr = dynamic_cast<JThrowable*>(recv.as_ref().get())) {
         if (name == "getMessage" || name == "getLocalizedMessage") {
             return thr->message ? make_jstring(java_format::from_utf8(*thr->message)) : Value::null();
         }
-        if (name == "getCause") return thr->cause;
-        if (name == "initCause") { thr->cause = args.at(0); return recv; }
+        if (name == "getCause") return thr->cause ? Value(thr->cause) : Value();
+        if (name == "initCause") { thr->cause = args.at(0).is_ref() ? args.at(0).as_ref() : Ref(); return recv; }
         if (name == "toString") {
             return make_jstring(java_format::from_utf8(dotted(thr->class_name) +
                                                        (thr->message ? ": " + *thr->message : "")));

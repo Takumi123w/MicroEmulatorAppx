@@ -115,10 +115,12 @@ public:
     std::int32_t priority = 5;
     bool daemon = false;
 
-private:
-    Vm* vm_;
+    // Runnable target and the Thread object itself, read by the thread start path.
     Value target_;
     Value self_;
+
+private:
+    Vm* vm_;
     std::thread thread_;
     std::atomic<bool> started_{false};
     std::atomic<bool> finished_{false};

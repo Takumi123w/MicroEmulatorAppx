@@ -7,6 +7,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "interp/class_model.hpp"
@@ -18,15 +19,27 @@ class Vm;
 
 // An interpreted object. Declared fields live in field_slots (laid out by JClass::ensure_field_slots);
 // anything not in the slot map falls back to the dynamic fields map, as in the C#.
-class JObject final : public Object {
+class JObject final : public std::enable_shared_from_this<JObject>, public Object {
 public:
     explicit JObject(std::shared_ptr<JClass> cls);
+
+    const char* java_class_name() const noexcept override;
+
+    // Field access used by library code. A non-negative slot_index addresses field_slots directly;
+    // otherwise the scoped key, then the fallback key, then the bare name are tried in fields.
+    Value get_field(const std::string& scoped_key, const std::string& fallback_key, int slot_index,
+                    const std::string& name);
+    void set_field(const std::string& key, const Value& v, int slot_index);
 
     std::shared_ptr<JClass> cls;
     std::vector<Value> field_slots;
     std::map<std::string, Value> fields;
+    // Sticky one-entry memo for the last dynamic field read (JObject.LastField in C#).
+    std::pair<std::string, Value> last_field;
     // The library (javax.microedition) part of the object, when the class extends a library class.
     Ref host;
+    // Internal name of the library class that `host` implements, when there is one.
+    std::string host_class;
 };
 
 // Java arrays. Booleans and bytes share ByteArray, as in the C# (byte[] for Z and B).

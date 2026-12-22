@@ -12,7 +12,7 @@ namespace microemu::interp {
 
 class Vm;
 
-class HostBridge {
+class HostLibrary {
 public:
     static bool is_throwable_name(const std::string& cn);
     static bool library_is_a(const std::string& cn, const std::string& target);

@@ -11,21 +11,10 @@
 #include <vector>
 
 #include "interp/class_model.hpp"
+#include "interp/vm.hpp"
 #include "jar/jar_reader.hpp"
 
 namespace microemu::interp {
-
-class ClassTable {
-public:
-    // Returns nullptr when the class is absent.
-    JClass* get(const std::string& internal_name) const;
-    void add(const std::shared_ptr<JClass>& c);
-    const std::map<std::string, std::shared_ptr<JClass>>& all() const noexcept { return classes_; }
-    void resolve_supers();
-
-private:
-    std::map<std::string, std::shared_ptr<JClass>> classes_;
-};
 
 class JarClassLoader {
 public:

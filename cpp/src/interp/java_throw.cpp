@@ -11,6 +11,17 @@ std::string dotted(std::string s) {
 }
 }  // namespace
 
+JavaThrow::JavaThrow(std::string class_name, std::optional<std::string> message, const Value& cause)
+    : JavaThrow(std::make_shared<JThrowable>(std::move(class_name), std::move(message),
+                                             cause.is_ref() ? cause.as_ref() : Ref())) {}
+
+std::string JavaThrow::to_string() const {
+    std::string out = what();
+    out += '\n';
+    for (const auto& fr : java_frames) out += "  at " + fr + '\n';
+    return out;
+}
+
 JavaThrow::JavaThrow(Ref obj) : std::runtime_error(describe(obj)), obj_(std::move(obj)) {}
 
 JavaThrow::JavaThrow(std::string class_name, std::optional<std::string> message)

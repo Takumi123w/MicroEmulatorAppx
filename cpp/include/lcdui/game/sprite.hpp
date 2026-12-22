@@ -38,6 +38,7 @@ public:
     void define_reference_pixel(int x, int y);
     int ref_pixel_x() const { return x() + ref_x_; }
     int ref_pixel_y() const { return y() + ref_y_; }
+    int transform() const noexcept { return transform_; }
     void set_ref_pixel_position(int x, int y);
 
     void define_collision_rectangle(int x, int y, int width, int height);
