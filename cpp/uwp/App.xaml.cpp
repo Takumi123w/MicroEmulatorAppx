@@ -1,6 +1,11 @@
 // C++/CX application shell. Port of uwp-template/App.xaml.cs.
 #include "pch.h"
 #if __has_include("App.g.hpp")
+#pragma message("DIAG: App.g.hpp found")
+#else
+#pragma message("DIAG: App.g.hpp NOT found")
+#endif
+#if __has_include("App.g.hpp")
 #include "App.g.hpp"
 #endif
 #include "App.xaml.h"
@@ -54,4 +59,14 @@ void App::OnFileActivated(FileActivatedEventArgs^ args) {
         }
     }
     Window::Current->Activate();
+}
+
+// C++/CX entry point: starts the XAML application with App as its instance.
+[Platform::MTAThread]
+int main(Platform::Array<Platform::String^>^) {
+    Windows::UI::Xaml::Application::Start(ref new Windows::UI::Xaml::ApplicationInitializationCallback(
+        [](Windows::UI::Xaml::ApplicationInitializationCallbackParams^) {
+            ref new LumiaApp::App();
+        }));
+    return 0;
 }

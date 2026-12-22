@@ -3,6 +3,11 @@
 // until their portable model and view code land (see cpp/PORTING.md).
 #include "pch.h"
 #if __has_include("MainPage.g.hpp")
+#pragma message("DIAG: MainPage.g.hpp found")
+#else
+#pragma message("DIAG: MainPage.g.hpp NOT found")
+#endif
+#if __has_include("MainPage.g.hpp")
 #include "MainPage.g.hpp"
 #endif
 #include "MainPage.xaml.h"
