@@ -33,7 +33,44 @@
 #include "lcdui/display.hpp"
 #include "lcdui/displayable.hpp"
 #include "shell/jar_settings.hpp"
+#ifdef VK_ESCAPE
+#pragma push_macro("VK_ESCAPE")
+#pragma push_macro("VK_RETURN")
+#pragma push_macro("VK_LEFT")
+#pragma push_macro("VK_UP")
+#pragma push_macro("VK_RIGHT")
+#pragma push_macro("VK_DOWN")
+#pragma push_macro("VK_NUMPAD0")
+#pragma push_macro("VK_NUMPAD9")
+#pragma push_macro("VK_MULTIPLY")
+#pragma push_macro("VK_F1")
+#pragma push_macro("VK_F2")
+#undef VK_ESCAPE
+#undef VK_RETURN
+#undef VK_LEFT
+#undef VK_UP
+#undef VK_RIGHT
+#undef VK_DOWN
+#undef VK_NUMPAD0
+#undef VK_NUMPAD9
+#undef VK_MULTIPLY
+#undef VK_F1
+#undef VK_F2
 #include "shell/key_map.hpp"
+#pragma pop_macro("VK_F2")
+#pragma pop_macro("VK_F1")
+#pragma pop_macro("VK_MULTIPLY")
+#pragma pop_macro("VK_NUMPAD9")
+#pragma pop_macro("VK_NUMPAD0")
+#pragma pop_macro("VK_DOWN")
+#pragma pop_macro("VK_RIGHT")
+#pragma pop_macro("VK_UP")
+#pragma pop_macro("VK_LEFT")
+#pragma pop_macro("VK_RETURN")
+#pragma pop_macro("VK_ESCAPE")
+#else
+#include "shell/key_map.hpp"
+#endif
 #include "shell/keypad_model.hpp"
 #include "shell/recent_jars.hpp"
 
@@ -644,7 +681,7 @@ void MainPage::LoadJarSettingsIntoUi(const std::string& scope) {
 
 void MainPage::SaveJarSettingsFromUi(const std::string& scope) {
     JarLaunchSettings s;
-    s.midlet_index = std::max(0, CmbSettingsMidlet->SelectedIndex);
+    s.midlet_index = (std::max)(0, CmbSettingsMidlet->SelectedIndex);
     ReadSelectedResolution(&s.width, &s.height);
     s.scale = ReadSelectedScale();
     s.keypad = ReadSelectedKeypad();
