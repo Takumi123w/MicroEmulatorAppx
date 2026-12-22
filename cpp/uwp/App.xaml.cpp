@@ -1,7 +1,6 @@
 // C++/CX application shell. Port of uwp-template/App.xaml.cs.
 #include "pch.h"
 #include "App.xaml.h"
-#include "App.g.hpp"
 #include "MainPage.xaml.h"
 
 using namespace LumiaApp;
