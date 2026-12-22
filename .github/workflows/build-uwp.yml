@@ -112,6 +112,18 @@ jobs:
           name: microemu-uwp-cxx-appx
           path: out/appx/**
 
+      - name: Print generated XAML headers to the log
+        if: failure()
+        shell: pwsh
+        run: |
+          foreach ($f in @("App.g.h", "MainPage.g.h")) {
+            $p = Join-Path "cpp\uwp\Generated Files" $f
+            Write-Host "===== BEGIN $f ====="
+            if (Test-Path $p) { Get-Content $p | ForEach-Object { Write-Host $_ } } else { Write-Host "missing" }
+            Write-Host "===== END $f ====="
+          }
+          Get-ChildItem "cpp\uwp\Generated Files" | ForEach-Object { Write-Host "FILE: $($_.Name) $($_.Length)" }
+
       - name: Upload generated XAML sources for diagnosis
         if: failure()
         uses: actions/upload-artifact@v4
