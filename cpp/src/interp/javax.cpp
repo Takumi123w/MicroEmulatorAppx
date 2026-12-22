@@ -3,7 +3,9 @@
 #include "interp/javax.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cstring>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -386,6 +388,10 @@ Javax::ResourceLoader& active_resource_loader() {
     static Javax::ResourceLoader loader;
     return loader;
 }
+std::map<std::string, std::string>& active_app_properties() {
+    static std::map<std::string, std::string> props;
+    return props;
+}
 }  // namespace
 
 void Javax::set_resource_loader(ResourceLoader loader) {
@@ -398,6 +404,14 @@ void Javax::set_resource_loader(ResourceLoader loader) {
 
 const Javax::ResourceLoader& Javax::resource_loader() {
     return active_resource_loader();
+}
+
+void Javax::set_app_properties(std::map<std::string, std::string> props) {
+    active_app_properties() = std::move(props);
+}
+
+const std::map<std::string, std::string>& Javax::app_properties() {
+    return active_app_properties();
 }
 
 microemu::lcdui::Display& Javax::display() {
@@ -992,7 +1006,24 @@ std::optional<Value> Javax::invoke_on_host(Vm& vm, const Value& recv, const std:
         if (sig == "notifyPaused()V") return Value::null();
         if (sig == "resumeRequest()V") return Value::null();
         if (sig == "getAppProperty(Ljava/lang/String;)Ljava/lang/String;") {
-            return Value::null();
+            if (a.empty() || a[0].is_null()) return Value::null();
+            std::string key = ascii_arg(a[0]);
+            const auto& props = active_app_properties();
+            auto it = props.find(key);
+            if (it == props.end()) {
+                for (const auto& kv : props) {
+                    if (kv.first.size() == key.size() &&
+                        std::equal(kv.first.begin(), kv.first.end(), key.begin(),
+                                   [](char x, char y) {
+                                       return std::tolower(static_cast<unsigned char>(x)) ==
+                                              std::tolower(static_cast<unsigned char>(y));
+                                   })) {
+                        return make_jstring(java_format::from_utf8(kv.second));
+                    }
+                }
+                return Value::null();
+            }
+            return make_jstring(java_format::from_utf8(it->second));
         }
     }
     (void)vm;

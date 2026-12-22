@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -28,6 +29,10 @@ public:
     using ResourceLoader = std::function<std::optional<std::vector<std::uint8_t>>(std::string_view)>;
     static void set_resource_loader(ResourceLoader loader);
     static const ResourceLoader& resource_loader();
+
+    // Manifest / JAD application properties for MIDlet.getAppProperty(String).
+    static void set_app_properties(std::map<std::string, std::string> props);
+    static const std::map<std::string, std::string>& app_properties();
 
     static std::optional<Value> get_static(const std::string& owner, const std::string& name);
     static std::optional<Value> invoke_static(Vm& vm, const std::string& owner, const std::string& name,
