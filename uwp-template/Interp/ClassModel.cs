@@ -93,6 +93,8 @@ namespace MicroEmu.Interp
         internal int JitCallCount;
         internal int JitState;
         internal Func<Vm, Slot[], object> JitCompiled;
+        // Ahead-of-time compiled implementation for CLDC system classes (AotSystemClasses).
+        internal Func<Vm, Slot[], object> AotCompiled;
     }
 
     public sealed class ClassFormatException : Exception

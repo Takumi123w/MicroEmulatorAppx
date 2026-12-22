@@ -26,3 +26,6 @@ with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
             z.writestr(info, f.read())
 print("wrote", out, len(files), "classes")
 PY
+if [ "$OUT" = "$ROOT/uwp-template/Runtime/rt.jar" ]; then
+  python3 "$ROOT/tools/aot-runtime.py" "$OUT" "$ROOT/uwp-template/Interp/SystemClassesAot.g.cs"
+fi

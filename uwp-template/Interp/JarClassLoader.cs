@@ -168,7 +168,7 @@ namespace MicroEmu.Interp
             {
                 using (var rt = RuntimeProvider())
                 {
-                    if (rt != null) AddClasses(table, rt);
+                    if (rt != null) AddClasses(table, rt, true);
                 }
             }
             AddJar(table, jarStream);
@@ -179,11 +179,11 @@ namespace MicroEmu.Interp
         // the same name, so a full runtime jar can be layered under the MIDlet jar that uses it.
         public static void AddJar(ClassTable table, Stream jarStream)
         {
-            AddClasses(table, jarStream);
+            AddClasses(table, jarStream, false);
             table.ResolveSupers();
         }
 
-        private static void AddClasses(ClassTable table, Stream jarStream)
+        private static void AddClasses(ClassTable table, Stream jarStream, bool bindAot)
         {
             using (var zip = new ZipArchive(jarStream, ZipArchiveMode.Read, false))
             {
@@ -200,7 +200,9 @@ namespace MicroEmu.Interp
                         s.CopyTo(ms);
                         bytes = ms.ToArray();
                     }
-                    table.Add(ClassParser.Parse(bytes));
+                    var cls = ClassParser.Parse(bytes);
+                    if (bindAot) AotSystemClasses.BindClass(cls);
+                    table.Add(cls);
                 }
             }
         }

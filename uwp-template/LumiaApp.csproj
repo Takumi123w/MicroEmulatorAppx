@@ -82,6 +82,8 @@
     <Compile Include="Lcdui\DateField.cs" />
     <Compile Include="Jar\JarReader.cs" />
     <Compile Include="Interp\ClassModel.cs" />
+    <Compile Include="Interp\AotRuntime.cs" />
+    <Compile Include="Interp\SystemClassesAot.g.cs" />
     <Compile Include="Interp\JarClassLoader.cs" />
     <Compile Include="Interp\Vm.cs" />
     <Compile Include="Interp\Exec.cs" />

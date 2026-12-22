@@ -134,7 +134,7 @@ namespace MicroEmu.Interp
             if (pool.Count < 64) pool.Push(l);
         }
 
-        private static Slot[] RentStack(int minSize)
+        internal static Slot[] RentStack(int minSize)
         {
             var pool = _stackPool;
             if (pool != null && pool.Count > 0)
@@ -145,7 +145,7 @@ namespace MicroEmu.Interp
             return new Slot[Math.Max(64, minSize)];
         }
 
-        private static void ReturnStack(Slot[] s, int clearLen)
+        internal static void ReturnStack(Slot[] s, int clearLen)
         {
             if (s == null) return;
             Array.Clear(s, 0, Math.Min(s.Length, clearLen));
@@ -177,6 +177,19 @@ namespace MicroEmu.Interp
 
         public static object Run(Vm vm, JMethod m, Slot[] slots)
         {
+            var aot = Volatile.Read(ref m.AotCompiled);
+            if (aot != null)
+            {
+                try
+                {
+                    return aot(vm, slots);
+                }
+                finally
+                {
+                    ReturnLocals(slots);
+                }
+            }
+
             if (Jit.Enabled)
             {
                 var jit = Volatile.Read(ref m.JitCompiled);
