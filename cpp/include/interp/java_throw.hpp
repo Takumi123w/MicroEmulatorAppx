@@ -1,28 +1,40 @@
-// Java-level exception raised by the native library layer. Port of the JavaThrow / JThrowable pair
-// in uwp-template/Interp/Vm.cs. Only the class name and message are carried for now; the VM port
-// will add the thrown object and Java frames.
+// Java exception travelling through the interpreter or raised by host code. Port of JavaThrow in
+// uwp-template/Interp/Vm.cs. The thrown object is a Ref: a JThrowable for library exceptions, or an
+// interpreted JObject for exceptions the MIDlet defines.
 #pragma once
 
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <vector>
+
+#include "interp/object_model.hpp"
 
 namespace microemu::interp {
 
 class JavaThrow : public std::runtime_error {
 public:
-    JavaThrow(std::string class_name, std::optional<std::string> message)
-        : std::runtime_error(class_name + (message ? ": " + *message : std::string())),
-          class_name_(std::move(class_name)),
-          message_(std::move(message)) {}
+    // Thrown object (JThrowable or JObject).
+    explicit JavaThrow(Ref obj);
 
-    // Internal slash form, e.g. "javax/microedition/rms/InvalidRecordIDException".
-    const std::string& class_name() const noexcept { return class_name_; }
-    const std::optional<std::string>& message() const noexcept { return message_; }
+    // Convenience for library code: creates a JThrowable with the given internal class name.
+    JavaThrow(std::string class_name, std::optional<std::string> message);
+
+    const Ref& object() const noexcept { return obj_; }
+
+    // Internal class name of the thrown object, e.g. "java/lang/ArithmeticException".
+    std::string class_name() const;
+    // Message of a JThrowable, if any.
+    std::optional<std::string> message() const;
+
+    // Java frames collected while unwinding (capped at 32), and an optional detail dump.
+    std::vector<std::string> java_frames;
+    std::string detail;
+    void add_frame(std::string frame);
 
 private:
-    std::string class_name_;
-    std::optional<std::string> message_;
+    static std::string describe(const Ref& obj);
+    Ref obj_;
 };
 
 }  // namespace microemu::interp

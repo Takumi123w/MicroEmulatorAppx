@@ -43,6 +43,10 @@ add_library(microemu_core STATIC
     src/interp/java_format.cpp
     src/interp/host_sig.cpp
     src/interp/class_model.cpp
+    src/interp/java_throw.cpp
+    src/interp/object_model.cpp
+    src/interp/vm.cpp
+    src/interp/exec.cpp
     src/lcdui/game/layer.cpp
     src/lcdui/game/layer_manager.cpp
     src/lcdui/game/sprite.cpp
@@ -86,7 +90,7 @@ enable_testing()
 add_test(NAME microemu_smoke COMMAND microemu_tests)
 add_test(NAME microemu_lcdui_leaf COMMAND microemu_lcdui_leaf_tests)
 
-foreach(t lcdui_leaf_test:tests/lcdui_leaf_test.cpp png_test:tests/png_test.cpp thumb2_test:tests/thumb2_test.cpp media_test:tests/media_test.cpp lcdui_core_test:tests/lcdui_core_test.cpp lcdui_items_test:tests/lcdui_items_test.cpp lcdui_input_test:tests/lcdui_input_test.cpp lcdui_game_test:tests/lcdui_game_test.cpp glyph_font_test:tests/glyph_font_test.cpp jar_reader_test:tests/jar_reader_test.cpp rms_test:tests/rms_test.cpp interp_format_test:tests/interp_format_test.cpp class_model_test:tests/class_model_test.cpp)
+foreach(t lcdui_leaf_test:tests/lcdui_leaf_test.cpp png_test:tests/png_test.cpp thumb2_test:tests/thumb2_test.cpp media_test:tests/media_test.cpp lcdui_core_test:tests/lcdui_core_test.cpp lcdui_items_test:tests/lcdui_items_test.cpp lcdui_input_test:tests/lcdui_input_test.cpp lcdui_game_test:tests/lcdui_game_test.cpp glyph_font_test:tests/glyph_font_test.cpp jar_reader_test:tests/jar_reader_test.cpp rms_test:tests/rms_test.cpp interp_format_test:tests/interp_format_test.cpp class_model_test:tests/class_model_test.cpp vm_test:tests/vm_test.cpp)
     string(REPLACE ":" ";" parts ${t})
     list(GET parts 0 name)
     list(GET parts 1 src)
