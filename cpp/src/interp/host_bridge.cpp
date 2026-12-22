@@ -1,0 +1,487 @@
+// Port of uwp-template/Interp/HostBridge.cs: dispatch to host-implemented java.lang, java.util,
+// javax.microedition and library exception classes.
+#include "interp/host_bridge.hpp"
+
+#include <map>
+#include <stdexcept>
+
+#include "interp/java_collections.hpp"
+#include "interp/java_format.hpp"
+#include "interp/java_throw.hpp"
+#include "interp/java_util.hpp"
+#include "interp/javax.hpp"
+#include "interp/libraries.hpp"
+#include "interp/vm.hpp"
+#include "lcdui/displayable.hpp"
+#include "lcdui/item.hpp"
+
+namespace microemu::interp {
+
+namespace {
+
+const std::map<std::string, std::string>& throwable_parent() {
+    static const std::map<std::string, std::string> m = {
+        {"java/lang/Throwable", "java/lang/Object"},
+        {"java/lang/Exception", "java/lang/Throwable"},
+        {"java/lang/Error", "java/lang/Throwable"},
+        {"java/lang/AssertionError", "java/lang/Error"},
+        {"java/lang/LinkageError", "java/lang/Error"},
+        {"java/lang/NoClassDefFoundError", "java/lang/LinkageError"},
+        {"java/lang/ExceptionInInitializerError", "java/lang/LinkageError"},
+        {"java/lang/IncompatibleClassChangeError", "java/lang/LinkageError"},
+        {"java/lang/NoSuchMethodError", "java/lang/IncompatibleClassChangeError"},
+        {"java/lang/NoSuchFieldError", "java/lang/IncompatibleClassChangeError"},
+        {"java/lang/AbstractMethodError", "java/lang/IncompatibleClassChangeError"},
+        {"java/lang/RuntimeException", "java/lang/Exception"},
+        {"java/lang/NullPointerException", "java/lang/RuntimeException"},
+        {"java/lang/ArithmeticException", "java/lang/RuntimeException"},
+        {"java/lang/ClassCastException", "java/lang/RuntimeException"},
+        {"java/lang/IndexOutOfBoundsException", "java/lang/RuntimeException"},
+        {"java/lang/ArrayIndexOutOfBoundsException", "java/lang/IndexOutOfBoundsException"},
+        {"java/lang/NegativeArraySizeException", "java/lang/RuntimeException"},
+        {"java/lang/IllegalArgumentException", "java/lang/RuntimeException"},
+        {"java/lang/IllegalStateException", "java/lang/RuntimeException"},
+        {"java/lang/UnsupportedOperationException", "java/lang/RuntimeException"},
+        {"java/lang/NumberFormatException", "java/lang/IllegalArgumentException"},
+        {"java/lang/StringIndexOutOfBoundsException", "java/lang/IndexOutOfBoundsException"},
+        {"java/lang/ArrayStoreException", "java/lang/RuntimeException"},
+        {"java/lang/IllegalMonitorStateException", "java/lang/RuntimeException"},
+        {"java/lang/SecurityException", "java/lang/RuntimeException"},
+        {"java/lang/EnumConstantNotPresentException", "java/lang/RuntimeException"},
+        {"java/lang/TypeNotPresentException", "java/lang/RuntimeException"},
+        {"java/util/ConcurrentModificationException", "java/lang/RuntimeException"},
+        {"java/lang/InterruptedException", "java/lang/Exception"},
+        {"java/lang/ClassNotFoundException", "java/lang/Exception"},
+        {"java/lang/InstantiationException", "java/lang/Exception"},
+        {"java/lang/IllegalAccessException", "java/lang/Exception"},
+        {"java/lang/CloneNotSupportedException", "java/lang/Exception"},
+        {"java/lang/VirtualMachineError", "java/lang/Error"},
+        {"java/lang/OutOfMemoryError", "java/lang/VirtualMachineError"},
+        {"java/lang/StackOverflowError", "java/lang/VirtualMachineError"},
+        {"java/io/IOException", "java/lang/Exception"},
+        {"java/io/EOFException", "java/io/IOException"},
+        {"java/io/UTFDataFormatException", "java/io/IOException"},
+        {"java/io/UnsupportedEncodingException", "java/io/IOException"},
+        {"java/io/FileNotFoundException", "java/io/IOException"},
+        {"javax/microedition/io/ConnectionNotFoundException", "java/io/IOException"},
+        {"javax/microedition/rms/RecordStoreException", "java/lang/Exception"},
+        {"javax/microedition/rms/RecordStoreNotFoundException", "javax/microedition/rms/RecordStoreException"},
+        {"javax/microedition/rms/RecordStoreNotOpenException", "javax/microedition/rms/RecordStoreException"},
+        {"javax/microedition/rms/RecordStoreFullException", "javax/microedition/rms/RecordStoreException"},
+        {"javax/microedition/rms/InvalidRecordIDException", "javax/microedition/rms/RecordStoreException"},
+        {"javax/microedition/media/MediaException", "java/lang/Exception"},
+    };
+    return m;
+}
+
+const std::map<std::string, std::string>& javax_parent() {
+    static const std::map<std::string, std::string> m = {
+        {"javax/microedition/midlet/MIDlet", "java/lang/Object"},
+        {"javax/microedition/lcdui/Displayable", "java/lang/Object"},
+        {"javax/microedition/lcdui/Canvas", "javax/microedition/lcdui/Displayable"},
+        {"javax/microedition/lcdui/game/GameCanvas", "javax/microedition/lcdui/Canvas"},
+        {"com/nokia/mid/ui/FullCanvas", "javax/microedition/lcdui/Canvas"},
+        {"java/lang/Thread", "java/lang/Object"},
+    };
+    return m;
+}
+
+std::string dotted(const std::string& s) {
+    std::string out = s;
+    for (char& c : out) if (c == '/') c = '.';
+    return out;
+}
+
+std::string name_of_host(const Value& v);
+
+Value make_object_method_result(const std::string& key, const Value& recv,
+                                const std::vector<Value>& args, bool& handled) {
+    handled = true;
+    auto identity = [](const Value& v) {
+        return static_cast<std::int32_t>(reinterpret_cast<std::uintptr_t>(v.as_ref().get()) & 0x7FFFFFFF);
+    };
+    if (key == "toString()Ljava/lang/String;") {
+        return make_jstring(java_format::from_utf8(dotted(name_of_host(recv)) + "@" +
+                                                   [&] {
+                                                       char buf[16];
+                                                       std::snprintf(buf, sizeof(buf), "%x",
+                                                                     static_cast<unsigned>(identity(recv)));
+                                                       return std::string(buf);
+                                                   }()));
+    }
+    if (key == "hashCode()I") return Value(identity(recv));
+    if (key == "equals(Ljava/lang/Object;)Z") {
+        return Value(static_cast<std::int32_t>(!args.empty() && recv.as_ref() == args[0].as_ref()));
+    }
+    handled = false;
+    return Value::null();
+}
+
+std::string name_of_host(const Value& v) {
+    return v.is_ref() && v.as_ref() ? v.as_ref()->java_class_name() : "java/lang/Object";
+}
+
+Value jthread_host_value(const std::shared_ptr<void>& host, const std::string& runtime_class) {
+    if (!host) return Value::null();
+    return Value(std::make_shared<HostObj>(runtime_class.empty() ? "java/lang/Thread" : runtime_class, host));
+}
+
+bool try_object_method(JObject& jo, const std::string& key, const std::vector<Value>& args,
+                       Value& result) {
+    if (key == "toString()Ljava/lang/String;") {
+        char buf[16];
+        std::snprintf(buf, sizeof(buf), "%llx",
+                      static_cast<unsigned long long>(reinterpret_cast<std::uintptr_t>(&jo)));
+        result = make_jstring(java_format::from_utf8(dotted(jo.cls ? jo.cls->name : "java/lang/Object") +
+                                                     "@" + buf));
+        return true;
+    }
+    if (key == "hashCode()I") {
+        result = Value(static_cast<std::int32_t>(reinterpret_cast<std::uintptr_t>(&jo) & 0x7FFFFFFF));
+        return true;
+    }
+    if (key == "equals(Ljava/lang/Object;)Z") {
+        result = Value(static_cast<std::int32_t>(!args.empty() && args[0].is_ref() &&
+                                                 args[0].as_ref() == jo.shared_from_this()));
+        return true;
+    }
+    return false;
+}
+
+}  // namespace
+
+bool HostBridge::is_throwable_name(const std::string& cn) {
+    return cn == "java/lang/Throwable" || throwable_parent().count(cn) != 0;
+}
+
+bool HostBridge::library_is_a(const std::string& cn, const std::string& target) {
+    for (std::string k = cn; !k.empty();) {
+        if (k == target) return true;
+        auto it = throwable_parent().find(k);
+        if (it == throwable_parent().end()) {
+            it = javax_parent().find(k);
+            if (it == javax_parent().end()) {
+                return k == "java/lang/Object" && target == "java/lang/Object";
+            }
+        }
+        k = it->second;
+    }
+    return false;
+}
+
+std::string HostBridge::runtime_class_name(const Value& v) {
+    if (v.is_null()) return "java/lang/Object";
+    if (auto* jo = dynamic_cast<JObject*>(v.as_ref().get())) return jo->cls ? jo->cls->name : "java/lang/Object";
+    if (v.as_ref()) return v.as_ref()->java_class_name();
+    if (v.is_int()) return "java/lang/Integer";
+    if (v.is_long()) return "java/lang/Long";
+    if (v.is_float()) return "java/lang/Float";
+    if (v.is_double()) return "java/lang/Double";
+    return "java/lang/Object";
+}
+
+bool HostBridge::is_host_instance(const Value& v, const std::string& cn) {
+    if (v.is_null()) return false;
+    const auto& obj = v.as_ref();
+    (void)dynamic_cast<StringObj*>(obj.get());
+    if (dynamic_cast<StringObj*>(obj.get())) {
+        return cn == "java/lang/String" || cn == "java/lang/CharSequence" || cn == "java/lang/Comparable";
+    }
+    if (auto* a = dynamic_cast<ArrayObj*>(obj.get())) {
+        if (cn.rfind("[", 0) == 0) {
+            if (a->component != 'L') {
+                std::string prim(1, a->component);
+                return prim == cn;
+            }
+            return true;
+        }
+        return cn == "java/lang/Cloneable" || cn == "java/io/Serializable" ||
+               (a->component == 'B' && cn == "[Z") || cn == "java/lang/Object";
+    }
+    if (auto* thr = dynamic_cast<JThrowableObj*>(obj.get())) return library_is_a(thr->class_name, cn);
+    if (auto* jc = dynamic_cast<JClassObj*>(obj.get())) {
+        return cn == "java/lang/Class" || cn == "java/io/Serializable" ||
+               (jc->name.rfind("[", 0) == 0 && cn == "java/lang/Object");
+    }
+    if (auto* lam = dynamic_cast<JLambda*>(obj.get())) return cn == "java/lang/Object" || cn == lam->sam_name;
+    if (auto* ho = dynamic_cast<HostObj*>(obj.get())) {
+        if (Javax::is_host_class(ho->runtime_class)) {
+            // javax.microedition superclass hierarchy.
+            if (cn == "java/lang/Object") return true;
+            if (ho->runtime_class == cn) return true;
+            if (ho->runtime_class == "javax/microedition/lcdui/GameCanvas") {
+                return cn == "javax/microedition/lcdui/Canvas" ||
+                       cn == "javax/microedition/lcdui/Displayable";
+            }
+            if (ho->runtime_class.rfind("javax/microedition/lcdui/", 0) == 0) {
+                if (cn == "javax/microedition/lcdui/Displayable" || cn == "javax/microedition/lcdui/Item") {
+                    if (auto* d = ho->as<microemu::lcdui::Displayable>()) return d != nullptr;
+                    if (auto* it = ho->as<microemu::lcdui::Item>()) return it != nullptr;
+                }
+            }
+            return false;
+        }
+        const std::string& rc = ho->runtime_class;
+        if (rc == "java/lang/Integer" || rc == "java/lang/Boolean" || rc == "java/lang/Byte" ||
+            rc == "java/lang/Short" || rc == "java/lang/Character") {
+            return cn == rc || cn == "java/lang/Number" || cn == "java/lang/Comparable";
+        }
+        if (rc == "java/lang/Thread") return cn == "java/lang/Thread" || cn == "java/lang/Runnable";
+        if (rc == "java/io/PrintStream") {
+            return cn == "java/io/PrintStream" || cn == "java/io/OutputStream" || cn == "java/lang/Object";
+        }
+        if (rc == "java/util/Vector") {
+            return cn == "java/util/Vector" || cn == "java/util/List" || cn == "java/util/Collection";
+        }
+        if (rc == "java/util/Hashtable") return cn == "java/util/Hashtable" || cn == "java/util/Map";
+        if (rc == "java/util/Properties") {
+            return cn == "java/util/Properties" || cn == "java/util/Hashtable" ||
+                   cn == "java/util/Dictionary" || cn == "java/util/Map";
+        }
+        if (rc == "java/util/StringTokenizer") return cn == "java/util/StringTokenizer" || cn == "java/util/Enumeration";
+        if (cn == rc || cn == "java/lang/Object") return true;
+        if (cn == "java/io/InputStream" || cn == "java/io/OutputStream") {
+            return ho->as<JStreamObj>() != nullptr;
+        }
+        if (cn == "javax/microedition/io/Connection") return ho->as<JConnectionObj>() != nullptr;
+    }
+    return false;
+}
+
+std::optional<Value> HostBridge::get_static_field(const std::string& owner, const std::string& name) {
+    if (Javax::is_host_class(owner)) return Javax::get_static(owner, name);
+    return Libraries::get_static_field(owner, name);
+}
+
+Value HostBridge::invoke_static(Vm& vm, const std::string& owner, const std::string& name,
+                                const std::string& desc, const std::vector<Value>& args) {
+    if (Javax::is_host_class(owner)) {
+        if (auto r = Javax::invoke_static(vm, owner, name, desc, args)) return *r;
+    }
+    Value result;
+    if (Libraries::try_invoke_static(owner, name, desc, args, result)) return result;
+    throw std::runtime_error("MissingMethodException: " + owner + "." + name + desc +
+                             " is not supported yet");
+}
+
+Value HostBridge::new_library(Vm& vm, const std::string& cls, const std::string& desc,
+                              const std::vector<Value>& args) {
+    if (cls.rfind("javax/microedition/lcdui/", 0) == 0) {
+        Value v = Javax::new_lcdui(vm, cls, desc, args);
+        if (!v.is_null()) return v;
+    }
+    Value lib = Libraries::new_instance(vm, cls, desc, args);
+    if (!lib.is_null()) return lib;
+    if (cls == "java/lang/Object") return Value(std::make_shared<Object>());
+    if (cls == "java/lang/StringBuilder" || cls == "java/lang/StringBuffer") {
+        auto sb = std::make_shared<JStringBuilderObj>();
+        if (!args.empty()) sb->value = Libraries::str(args[0]);
+        return Value(sb);
+    }
+    if (is_throwable_name(cls)) {
+        std::optional<std::string> msg;
+        Value cause;
+        if (desc == "(Ljava/lang/String;)V" && !args.empty()) msg = java_format::to_utf8(jstring_value(args[0]));
+        else if (desc == "(Ljava/lang/Throwable;)V" && !args.empty()) {
+            cause = args[0];
+            msg = java_format::to_utf8(Libraries::str(cause));
+        } else if (desc == "(Ljava/lang/String;Ljava/lang/Throwable;)V" && args.size() >= 2) {
+            msg = java_format::to_utf8(jstring_value(args[0]));
+            cause = args[1];
+        }
+        return Value(std::make_shared<JThrowableObj>(cls, msg, cause));
+    }
+    throw std::runtime_error("library class not supported yet: " + dotted(cls));
+}
+
+void HostBridge::init_library_super(Vm& vm, JObject& obj, const std::string& owner,
+                                    const std::string& desc, const std::vector<Value>& args) {
+    obj.host_class = owner;
+    if (owner == "java/lang/Object") return;
+    if (owner == "javax/microedition/lcdui/Canvas" ||
+        owner == "javax/microedition/lcdui/game/GameCanvas" ||
+        owner == "com/nokia/mid/ui/FullCanvas") {
+        auto self = obj.shared_from_this();
+        obj.host = std::static_pointer_cast<void>(
+            std::static_pointer_cast<HostObj>(Javax::new_interp_canvas(vm, self, owner)->as_ref()));
+        return;
+    }
+    if (owner.rfind("javax/microedition/lcdui/", 0) == 0) {
+        Value host = Javax::new_lcdui(vm, owner, desc, args);
+        if (host.is_ref()) {
+            obj.host = std::static_pointer_cast<void>(std::dynamic_pointer_cast<HostObj>(host.as_ref()));
+        }
+        return;
+    }
+    if (owner == "javax/microedition/midlet/MIDlet") {
+        obj.host = std::make_shared<Object>();
+        return;
+    }
+    Libraries::init_super(vm, obj, owner, desc, args);
+    if (obj.host) return;
+    if (is_throwable_name(owner)) {
+        std::string key = Vm::field_key("detailMessage", "Ljava/lang/String;");
+        obj.set_field(key, desc == "(Ljava/lang/String;)V" && !args.empty() ? args[0] : Value::null(), -1);
+    }
+}
+
+Value HostBridge::invoke_virtual_on_object(Vm& vm, JObject& obj, const std::string& owner,
+                                           const std::string& name, const std::string& desc,
+                                           const std::vector<Value>& args) {
+    if (obj.host) {
+        if (auto ho = std::dynamic_pointer_cast<HostObj>(obj.host)) {
+            Value hv(ho);
+            Value r;
+            bool handled = false;
+            Value om = make_object_method_result(name + desc, hv, args, handled);
+            if (handled) return om;
+            if (auto jr = Javax::invoke_on_host(vm, hv, owner, name, desc, args)) return *jr;
+            if (Libraries::try_invoke_virtual(hv, owner, name, desc, args, r)) return r;
+            throw std::runtime_error("MissingMethodException: " + owner + "." + name + desc);
+        }
+        Value hv = jthread_host_value(obj.host, obj.host_class);
+        Value r;
+        if (Libraries::try_invoke_virtual(hv, owner, name, desc, args, r)) return r;
+        throw std::runtime_error("MissingMethodException: " + owner + "." + name + desc);
+    }
+    if (name == "getMessage" && desc == "()Ljava/lang/String;") {
+        return obj.get_field(Vm::field_key("detailMessage", "Ljava/lang/String;"), "detailMessage", -1, "");
+    }
+    if (name == "getLocalizedMessage" && desc == "()Ljava/lang/String;") {
+        return obj.get_field(Vm::field_key("detailMessage", "Ljava/lang/String;"), "detailMessage", -1, "");
+    }
+    if (name == "fillInStackTrace" && desc == "()Ljava/lang/Throwable;") {
+        return Value(obj.shared_from_this());
+    }
+    if (name == "printStackTrace" && desc == "()V") {
+        Vm::log(dotted(obj.cls ? obj.cls->name : "java/lang/Throwable"));
+        return Value::null();
+    }
+    Value r;
+    bool handled = false;
+    Value om = make_object_method_result(name + desc, Value(obj.shared_from_this()), args, handled);
+    if (handled) return om;
+    throw std::runtime_error("MissingMethodException: " + owner + "." + name + desc +
+                             " on " + (obj.cls ? obj.cls->name : "?"));
+}
+
+Value HostBridge::invoke_virtual(Vm& vm, const Value& recv, const std::string& owner,
+                                 const std::string& name, const std::string& desc,
+                                 const std::vector<Value>& args) {
+    if (recv.is_null()) throw JavaThrow("java/lang/NullPointerException", owner + "." + name);
+    const std::string sig = name + desc;
+    if (auto* cls = dynamic_cast<JClassObj*>(recv.as_ref().get())) {
+        if (sig == "getName()Ljava/lang/String;") return make_jstring(java_format::from_utf8(cls->dotted_name()));
+        if (sig == "toString()Ljava/lang/String;") {
+            JClass* jc = vm.class_table().get(cls->name);
+            bool is_if = cls->is_interface || (jc && jc->is_interface);
+            return make_jstring(java_format::from_utf8(std::string(is_if ? "interface " : "class ") + cls->dotted_name()));
+        }
+        if (sig == "hashCode()I") return Value(java_format::string_hash(java_format::from_utf8(cls->dotted_name())));
+        if (sig == "equals(Ljava/lang/Object;)Z") {
+            auto* o = !args.empty() && args[0].is_ref() ? dynamic_cast<JClassObj*>(args[0].as_ref().get()) : nullptr;
+            return Value(static_cast<std::int32_t>((o && o->name == cls->name) || recv.as_ref() == args[0].as_ref()));
+        }
+        if (sig == "getSimpleName()Ljava/lang/String;") {
+            std::string dn = cls->dotted_name();
+            auto dot = dn.rfind('.');
+            return make_jstring(java_format::from_utf8(dot == std::string::npos ? dn : dn.substr(dot + 1)));
+        }
+        if (sig == "getResourceAsStream(Ljava/lang/String;)Ljava/io/InputStream;") {
+            std::string rn = java_format::to_utf8(jstring_value(args.at(0)));
+            const auto& loader = Javax::resource_loader();
+            if (loader) {
+                if (auto bytes = loader(rn)) {
+                    return Value(std::make_shared<HostObj>("java/io/InputStream",
+                                                           std::make_shared<JStreamObj>(false, std::move(*bytes))));
+                }
+            }
+            return Value::null();
+        }
+        if (sig == "isInterface()Z") {
+            JClass* jc = vm.class_table().get(cls->name);
+            return Value(static_cast<std::int32_t>(cls->is_interface || (jc && jc->is_interface)));
+        }
+        if (sig == "isArray()Z") return Value(static_cast<std::int32_t>(!cls->name.empty() && cls->name[0] == '['));
+        if (sig == "isInstance(Ljava/lang/Object;)Z") {
+            return Value(static_cast<std::int32_t>(!args.empty() && vm.is_instance(args[0], cls->name)));
+        }
+        if (sig == "getSuperclass()Ljava/lang/Class;") {
+            JClass* jc = vm.class_table().get(cls->name);
+            if (cls->is_interface || (jc && jc->is_interface) || cls->name == "java/lang/Object") return Value::null();
+            if (jc && jc->super_name) return Value(JClassObj::of(*jc->super_name));
+            auto it = throwable_parent().find(cls->name);
+            if (it == throwable_parent().end()) it = javax_parent().find(cls->name);
+            return Value(JClassObj::of(it == throwable_parent().end() ? "java/lang/Object" : it->second));
+        }
+        if (sig == "isAssignableFrom(Ljava/lang/Class;)Z") {
+            auto* o = !args.empty() && args[0].is_ref() ? dynamic_cast<JClassObj*>(args[0].as_ref().get()) : nullptr;
+            if (!o) throw JavaThrow("java/lang/NullPointerException", "isAssignableFrom");
+            if (cls->name == "java/lang/Object" || o->name == cls->name) return Value(static_cast<std::int32_t>(1));
+            JClass* oc = vm.class_table().get(o->name);
+            return Value(static_cast<std::int32_t>(oc ? vm.is_subclass_name(oc, cls->name)
+                                                      : library_is_a(o->name, cls->name)));
+        }
+        if (sig == "newInstance()Ljava/lang/Object;") {
+            JClass* jc = vm.class_table().get(cls->name);
+            if (jc) return Value(vm.new_instance(cls->name, "()V", {}));
+            return new_library(vm, cls->name, "()V", {});
+        }
+        throw std::runtime_error("MissingMethodException: java/lang/Class." + sig);
+    }
+    if (auto* s = dynamic_cast<StringObj*>(recv.as_ref().get())) {
+        Value r;
+        if (Libraries::try_string(s->value, name, desc, args, r)) return r;
+        throw std::runtime_error("MissingMethodException: String." + sig);
+    }
+    if (auto* arr = dynamic_cast<ArrayObj*>(recv.as_ref().get())) {
+        (void)arr;
+        if (sig == "clone()Ljava/lang/Object;") {
+            auto copy = std::make_shared<ArrayObj>(arr->component, arr->length());
+            copy->elements = arr->elements;
+            return Value(copy);
+        }
+        Value r;
+        bool handled = false;
+        Value om = make_object_method_result(sig, recv, args, handled);
+        if (handled) return om;
+    }
+    if (auto* thr = dynamic_cast<JThrowableObj*>(recv.as_ref().get())) {
+        if (name == "getMessage" || name == "getLocalizedMessage") {
+            return thr->message ? make_jstring(java_format::from_utf8(*thr->message)) : Value::null();
+        }
+        if (name == "getCause") return thr->cause;
+        if (name == "initCause") { thr->cause = args.at(0); return recv; }
+        if (name == "toString") {
+            return make_jstring(java_format::from_utf8(dotted(thr->class_name) +
+                                                       (thr->message ? ": " + *thr->message : "")));
+        }
+        if (name == "printStackTrace") {
+            Vm::log(dotted(thr->class_name) + (thr->message ? ": " + *thr->message : ""));
+            return Value::null();
+        }
+        if (name == "fillInStackTrace") return recv;
+        throw std::runtime_error("MissingMethodException: " + thr->class_name + "." + sig);
+    }
+    if (auto* lam = dynamic_cast<JLambda*>(recv.as_ref().get())) {
+        (void)lam;
+        Value r;
+        bool handled = false;
+        Value om = make_object_method_result(sig, recv, args, handled);
+        if (handled) return om;
+    }
+    if (auto* ho = dynamic_cast<HostObj*>(recv.as_ref().get())) {
+        if (Javax::is_host_class(ho->runtime_class)) {
+            if (auto jr = Javax::invoke_on_host(vm, recv, owner, name, desc, args)) return *jr;
+        }
+        Value r;
+        if (Libraries::try_invoke_virtual(recv, owner, name, desc, args, r)) return r;
+        Value om;
+        bool handled = false;
+        om = make_object_method_result(sig, recv, args, handled);
+        if (handled) return om;
+    }
+    throw std::runtime_error("MissingMethodException: " + owner + "." + name + desc);
+}
+
+}  // namespace microemu::interp

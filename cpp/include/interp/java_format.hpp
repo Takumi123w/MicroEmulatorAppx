@@ -28,4 +28,8 @@ std::u16string fold_case(std::u16string_view s);
 // String.hashCode, with 32-bit wrapping arithmetic.
 std::int32_t string_hash(std::u16string_view s);
 
+// UTF-16 <-> UTF-8 (including surrogate pairs) for host bridges and resource names.
+std::string to_utf8(std::u16string_view s);
+std::u16string from_utf8(std::string_view s);
+
 }  // namespace microemu::interp::java_format

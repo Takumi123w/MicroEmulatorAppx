@@ -20,6 +20,7 @@ public:
 
     // Appends an item and returns its index. The Form does not own items.
     int append(Item& item);
+    int append(std::unique_ptr<Item> item);
     int append(std::u16string str);
 
     void insert(int item_num, Item& item);

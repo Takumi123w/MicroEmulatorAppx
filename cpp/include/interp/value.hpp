@@ -17,6 +17,8 @@ namespace microemu::interp {
 class Object {
 public:
     virtual ~Object() = default;
+    // Internal Java class name for host objects; interpreted JObject overrides this with its class.
+    virtual const char* java_class_name() const noexcept { return "java/lang/Object"; }
 };
 
 using Ref = std::shared_ptr<Object>;
@@ -68,9 +70,44 @@ private:
 class StringObj final : public Object {
 public:
     explicit StringObj(std::u16string v) : value(std::move(v)) {}
+    const char* java_class_name() const noexcept override { return "java/lang/String"; }
     std::u16string value;
 };
 
 // Java `char` values are carried as int (their UTF-16 code unit), as in the C# host bridges.
+
+inline bool is_cat2(const Value& v) noexcept { return v.is_long() || v.is_double(); }
+
+inline std::int32_t as_int(const Value& v) {
+    if (v.is_int()) return v.as_int();
+    if (v.is_long()) return static_cast<std::int32_t>(v.as_long());
+    if (v.is_float()) return static_cast<std::int32_t>(v.as_float());
+    if (v.is_double()) return static_cast<std::int32_t>(v.as_double());
+    return 0;  // null / unboxing handled by the VM before host calls
+}
+
+inline std::int64_t as_long(const Value& v) {
+    if (v.is_long()) return v.as_long();
+    if (v.is_int()) return v.as_int();
+    if (v.is_float()) return static_cast<std::int64_t>(v.as_float());
+    if (v.is_double()) return static_cast<std::int64_t>(v.as_double());
+    return 0;
+}
+
+inline float as_float(const Value& v) {
+    if (v.is_float()) return v.as_float();
+    if (v.is_double()) return static_cast<float>(v.as_double());
+    if (v.is_long()) return static_cast<float>(v.as_long());
+    if (v.is_int()) return static_cast<float>(v.as_int());
+    return 0;
+}
+
+inline double as_double(const Value& v) {
+    if (v.is_double()) return v.as_double();
+    if (v.is_float()) return v.as_float();
+    if (v.is_long()) return static_cast<double>(v.as_long());
+    if (v.is_int()) return v.as_int();
+    return 0;
+}
 
 }  // namespace microemu::interp

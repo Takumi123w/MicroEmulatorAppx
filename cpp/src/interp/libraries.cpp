@@ -1,0 +1,1241 @@
+// Port of uwp-template/Interp/Libraries.cs.
+#include "interp/libraries.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <limits>
+#include <stdexcept>
+
+#include "interp/host_bridge.hpp"
+#include "interp/java_collections.hpp"
+#include "interp/java_format.hpp"
+#include "interp/java_throw.hpp"
+#include "interp/java_util.hpp"
+#include "interp/vm.hpp"
+
+namespace microemu::interp {
+
+namespace {
+
+std::optional<Value> unhandled_value;
+
+std::u16string from_ascii(std::string_view s) { return java_format::from_utf8(s); }
+std::string to_ascii(const std::u16string& s) { return java_format::to_utf8(s); }
+
+Value jstr(const std::u16string& s) { return make_jstring(s); }
+Value jstr(std::string_view s) { return make_jstring(java_format::from_utf8(s)); }
+
+std::int32_t bool_v(bool b) { return b ? 1 : 0; }
+bool truthy(const Value& v) { return as_int(v) != 0; }
+
+std::u16string u16_arg(const std::size_t i, const std::vector<Value>& args) {
+    return i < args.size() ? jstring_value(args[i]) : std::u16string();
+}
+
+std::shared_ptr<ArrayObj> char_array(const std::u16string& s) {
+    auto a = std::make_shared<ArrayObj>('C', s.size());
+    for (std::size_t i = 0; i < s.size(); ++i) a->elements[i] = Value(static_cast<std::int32_t>(s[i]));
+    return a;
+}
+
+bool char_array_to_u16(const Value& v, std::u16string& out, int off, int len) {
+    if (!v.is_ref()) return false;
+    auto* a = dynamic_cast<ArrayObj*>(v.as_ref().get());
+    if (!a || a->component != 'C') return false;
+    int n = static_cast<int>(a->length());
+    if (off < 0 || len < 0 || off > n - len) {
+        throw JavaThrow("java/lang/StringIndexOutOfBoundsException", "offset " + std::to_string(off));
+    }
+    out.clear();
+    out.reserve(static_cast<std::size_t>(len));
+    for (int i = off; i < off + len; ++i) out.push_back(static_cast<char16_t>(as_int(a->elements[static_cast<std::size_t>(i)])));
+    return true;
+}
+
+bool byte_array_to_bytes(const Value& v, std::vector<std::uint8_t>& out, int off, int len) {
+    if (!v.is_ref()) return false;
+    auto* a = dynamic_cast<ArrayObj*>(v.as_ref().get());
+    if (!a || a->component != 'B') return false;
+    int n = static_cast<int>(a->length());
+    if (off < 0 || len < 0 || off > n - len) {
+        throw JavaThrow("java/lang/ArrayIndexOutOfBoundsException", "offset " + std::to_string(off));
+    }
+    out.resize(static_cast<std::size_t>(len));
+    for (int i = 0; i < len; ++i) out[static_cast<std::size_t>(i)] = static_cast<std::uint8_t>(as_int(a->elements[static_cast<std::size_t>(off + i)]));
+    return true;
+}
+
+Value bytes_to_byte_array(const std::vector<std::uint8_t>& data) {
+    auto a = std::make_shared<ArrayObj>('B', data.size());
+    for (std::size_t i = 0; i < data.size(); ++i) {
+        a->elements[i] = Value(static_cast<std::int32_t>(static_cast<std::int8_t>(data[i])));
+    }
+    return Value(a);
+}
+
+std::string name_of(const Value& v) {
+    return v.is_ref() && v.as_ref() ? v.as_ref()->java_class_name() : "java/lang/Object";
+}
+
+bool is_string(const Value& v) {
+    return v.is_ref() && dynamic_cast<StringObj*>(v.as_ref().get()) != nullptr;
+}
+
+bool is_array(const Value& v) {
+    return v.is_ref() && dynamic_cast<ArrayObj*>(v.as_ref().get()) != nullptr;
+}
+
+void check_bounds(int idx, int len) {
+    if (idx < 0 || idx >= len) {
+        throw JavaThrow("java/lang/StringIndexOutOfBoundsException", "index " + std::to_string(idx));
+    }
+}
+
+// ---------- java.lang.Math / primitive wrappers ----------
+
+bool math_call(const std::string& name, const std::vector<Value>& a, Value& result) {
+    if (name == "abs" && a.size() == 1) {
+        if (a[0].is_long()) { auto x = as_long(a[0]); result = Value(x < 0 ? -x : x); return true; }
+        if (a[0].is_float()) { result = Value(std::fabs(as_float(a[0]))); return true; }
+        if (a[0].is_double()) { result = Value(std::fabs(as_double(a[0]))); return true; }
+        auto x = as_int(a[0]); result = Value(x < 0 ? -x : x); return true;
+    }
+    if (name == "min" && a.size() == 2) {
+        if (a[0].is_long()) { result = Value(std::min(as_long(a[0]), as_long(a[1]))); return true; }
+        if (a[0].is_float()) { result = Value(std::fmin(as_float(a[0]), as_float(a[1]))); return true; }
+        if (a[0].is_double()) { result = Value(std::fmin(as_double(a[0]), as_double(a[1]))); return true; }
+        result = Value(std::min(as_int(a[0]), as_int(a[1]))); return true;
+    }
+    if (name == "max" && a.size() == 2) {
+        if (a[0].is_long()) { result = Value(std::max(as_long(a[0]), as_long(a[1]))); return true; }
+        if (a[0].is_float()) { result = Value(std::fmax(as_float(a[0]), as_float(a[1]))); return true; }
+        if (a[0].is_double()) { result = Value(std::fmax(as_double(a[0]), as_double(a[1]))); return true; }
+        result = Value(std::max(as_int(a[0]), as_int(a[1]))); return true;
+    }
+    if (name == "sqrt" && a.size() == 1) { result = Value(std::sqrt(as_double(a[0]))); return true; }
+    if (name == "sin" && a.size() == 1) { result = Value(std::sin(as_double(a[0]))); return true; }
+    if (name == "cos" && a.size() == 1) { result = Value(std::cos(as_double(a[0]))); return true; }
+    if (name == "tan" && a.size() == 1) { result = Value(std::tan(as_double(a[0]))); return true; }
+    if (name == "asin" && a.size() == 1) { result = Value(std::asin(as_double(a[0]))); return true; }
+    if (name == "acos" && a.size() == 1) { result = Value(std::acos(as_double(a[0]))); return true; }
+    if (name == "atan" && a.size() == 1) { result = Value(std::atan(as_double(a[0]))); return true; }
+    if (name == "atan2" && a.size() == 2) { result = Value(std::atan2(as_double(a[0]), as_double(a[1]))); return true; }
+    if (name == "exp" && a.size() == 1) { result = Value(std::exp(as_double(a[0]))); return true; }
+    if (name == "log" && a.size() == 1) { result = Value(std::log(as_double(a[0]))); return true; }
+    if (name == "pow" && a.size() == 2) { result = Value(std::pow(as_double(a[0]), as_double(a[1]))); return true; }
+    if (name == "ceil" && a.size() == 1) { result = Value(std::ceil(as_double(a[0]))); return true; }
+    if (name == "floor" && a.size() == 1) { result = Value(std::floor(as_double(a[0]))); return true; }
+    if (name == "round" && a.size() == 1) {
+        if (a[0].is_float()) result = Value(static_cast<std::int32_t>(std::floor(static_cast<double>(as_float(a[0])) + 0.5)));
+        else result = Value(static_cast<std::int64_t>(std::floor(as_double(a[0]) + 0.5)));
+        return true;
+    }
+    if (name == "random") { result = Value(static_cast<double>(std::rand()) / (RAND_MAX + 1.0)); return true; }
+    return false;
+}
+
+bool integer_call(const std::string& owner, const std::string& name, const std::vector<Value>& a,
+                  Value& result) {
+    if (owner == "java/lang/Integer") {
+        if (name == "parseInt") {
+            if (a.size() == 1) { result = Value(java_format::parse_int(jstring_value(a[0]), 10)); return true; }
+            if (a.size() == 2) { result = Value(java_format::parse_int(jstring_value(a[0]), as_int(a[1]))); return true; }
+        }
+        if (name == "valueOf") {
+            if (!a.empty()) {
+                if (is_string(a[0])) { result = Value(java_format::parse_int(jstring_value(a[0]), 10)); return true; }
+                result = Value(as_int(a[0]));
+                return true;
+            }
+        }
+        if (name == "toString" && a.size() == 1) {
+            result = jstr(std::to_string(as_int(a[0])));
+            return true;
+        }
+        if (name == "toHexString" && a.size() == 1) {
+            char buf[16];
+            std::snprintf(buf, sizeof(buf), "%x", static_cast<std::uint32_t>(as_int(a[0])));
+            result = jstr(buf);
+            return true;
+        }
+        if (name == "toBinaryString" && a.size() == 1) {
+            std::uint32_t v = static_cast<std::uint32_t>(as_int(a[0]));
+            std::string s;
+            for (int i = 31; i >= 0; --i) s.push_back((v >> i) & 1 ? '1' : '0');
+            result = jstr(s);
+            return true;
+        }
+    }
+    if (owner == "java/lang/Long") {
+        if (name == "parseLong") {
+            if (a.size() == 1) { result = Value(java_format::parse_long(jstring_value(a[0]), 10)); return true; }
+            if (a.size() == 2) { result = Value(java_format::parse_long(jstring_value(a[0]), as_int(a[1]))); return true; }
+        }
+        if (name == "valueOf" && !a.empty()) {
+            result = Value(is_string(a[0]) ? java_format::parse_long(jstring_value(a[0]), 10) : as_long(a[0]));
+            return true;
+        }
+        if (name == "toString" && a.size() == 1) { result = jstr(std::to_string(as_long(a[0]))); return true; }
+    }
+    if (owner == "java/lang/Double" || owner == "java/lang/Float") {
+        double d = 0;
+        if (name == "parseDouble" || name == "parseFloat") {
+            std::string s = to_ascii(jstring_value(a.at(0)));
+            char* end = nullptr;
+            d = std::strtod(s.c_str(), &end);
+            if (end == s.c_str()) throw JavaThrow("java/lang/NumberFormatException", s);
+            result = Value(owner == "java/lang/Float" ? static_cast<float>(d) : d);
+            return true;
+        }
+        if (name == "valueOf" && !a.empty()) {
+            if (is_string(a[0])) {
+                std::string s = to_ascii(jstring_value(a[0]));
+                char* end = nullptr;
+                d = std::strtod(s.c_str(), &end);
+                if (end == s.c_str()) throw JavaThrow("java/lang/NumberFormatException", s);
+            } else {
+                d = as_double(a[0]);
+            }
+            result = Value(owner == "java/lang/Float" ? static_cast<float>(d) : d);
+            return true;
+        }
+        if (name == "toString" && !a.empty()) {
+            result = jstr(owner == "java/lang/Float" ? java_format::to_string_float(as_float(a[0]))
+                                                     : java_format::to_string(as_double(a[0])));
+            return true;
+        }
+        if (name == "isNaN" && !a.empty()) {
+            result = Value(bool_v(owner == "java/lang/Float" ? std::isnan(as_float(a[0]))
+                                                            : std::isnan(as_double(a[0]))));
+            return true;
+        }
+        if (name == "isInfinite" && !a.empty()) {
+            result = Value(bool_v(owner == "java/lang/Float" ? std::isinf(as_float(a[0]))
+                                                             : std::isinf(as_double(a[0]))));
+            return true;
+        }
+    }
+    if (owner == "java/lang/Boolean") {
+        if (name == "valueOf" && !a.empty()) {
+            bool b = is_string(a[0]) ? to_ascii(jstring_value(a[0])) == "true"
+                                     : (a[0].is_int() ? truthy(a[0]) : false);
+            result = Value(std::make_shared<JBoxedObj>("Boolean", bool_v(b)));
+            return true;
+        }
+        if (name == "parseBoolean" && !a.empty()) {
+            result = Value(bool_v(to_ascii(jstring_value(a[0])) == "true"));
+            return true;
+        }
+        if (name == "toString" && !a.empty()) {
+            result = jstr(truthy(a[0]) ? "true" : "false");
+            return true;
+        }
+    }
+    if (owner == "java/lang/Character") {
+        if (name == "valueOf" && !a.empty()) {
+            result = Value(std::make_shared<JBoxedObj>("Character", as_int(a[0])));
+            return true;
+        }
+        if (name == "isDigit" && !a.empty()) {
+            result = Value(bool_v(as_int(a[0]) >= '0' && as_int(a[0]) <= '9'));
+            return true;
+        }
+        if (name == "isLetter" && !a.empty()) {
+            int c = as_int(a[0]);
+            result = Value(bool_v((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')));
+            return true;
+        }
+        if (name == "isWhitespace" && !a.empty()) {
+            int c = as_int(a[0]);
+            result = Value(bool_v(c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f'));
+            return true;
+        }
+        if (name == "toUpperCase" && !a.empty()) {
+            int c = as_int(a[0]);
+            result = Value(c >= 'a' && c <= 'z' ? c - 32 : c);
+            return true;
+        }
+        if (name == "toLowerCase" && !a.empty()) {
+            int c = as_int(a[0]);
+            result = Value(c >= 'A' && c <= 'Z' ? c + 32 : c);
+            return true;
+        }
+        if (name == "toString" && !a.empty()) {
+            result = jstr(std::u16string(1, static_cast<char16_t>(as_int(a[0]))));
+            return true;
+        }
+    }
+    return false;
+}
+
+std::u16string jstring_to_string(const std::u16string& s, const std::string& name,
+                                 const std::vector<Value>& a, bool& handled) {
+    handled = true;
+    const int n = static_cast<int>(s.size());
+    if (name == "length") return from_ascii(std::to_string(n));
+    if (name == "isEmpty") return from_ascii(n == 0 ? "true" : "false");
+    if (name == "charAt") {
+        int i = as_int(a.at(0));
+        check_bounds(i, n);
+        return std::u16string(1, s[static_cast<std::size_t>(i)]);
+    }
+    if (name == "substring") {
+        int start = as_int(a.at(0));
+        int end = a.size() > 1 ? as_int(a.at(1)) : n;
+        if (start < 0 || end < start || end > n) {
+            throw JavaThrow("java/lang/StringIndexOutOfBoundsException", "substring");
+        }
+        return s.substr(static_cast<std::size_t>(start), static_cast<std::size_t>(end - start));
+    }
+    if (name == "concat") return s + jstring_value(a.at(0));
+    if (name == "toLowerCase") return java_format::fold_case(s);
+    if (name == "toUpperCase") {
+        std::u16string out = s;
+        for (char16_t& c : out) if (c >= u'a' && c <= u'z') c = static_cast<char16_t>(c - 32);
+        return out;
+    }
+    if (name == "trim") {
+        std::size_t i = 0, j = s.size();
+        while (i < j && s[i] <= u' ') ++i;
+        while (j > i && s[j - 1] <= u' ') --j;
+        return s.substr(i, j - i);
+    }
+    if (name == "replace") {
+        if (a.size() >= 2 && is_string(a[0]) && is_string(a[1])) {
+            std::u16string from = jstring_value(a[0]), to = jstring_value(a[1]);
+            if (from.empty()) return s;
+            std::u16string out;
+            for (std::size_t i = 0; i < s.size();) {
+                if (s.compare(i, from.size(), from) == 0) { out += to; i += from.size(); }
+                else out.push_back(s[i++]);
+            }
+            return out;
+        }
+        if (a.size() >= 2 && a[0].is_int() && a[1].is_int()) {
+            std::u16string out = s;
+            char16_t from = static_cast<char16_t>(as_int(a[0])), to = static_cast<char16_t>(as_int(a[1]));
+            for (char16_t& c : out) if (c == from) c = to;
+            return out;
+        }
+    }
+    if (name == "indexOf" || name == "lastIndexOf") {
+        std::u16string needle;
+        if (is_string(a.at(0))) needle = jstring_value(a[0]);
+        else needle = std::u16string(1, static_cast<char16_t>(as_int(a[0])));
+        std::size_t from = name == "indexOf" ? (a.size() > 1 ? static_cast<std::size_t>(std::max(0, as_int(a[1]))) : 0)
+                                             : (a.size() > 1 ? static_cast<std::size_t>(std::min(n - 1, as_int(a[1]))) : s.size());
+        std::size_t pos = name == "indexOf" ? s.find(needle, std::min(from, s.size()))
+                                            : (from < s.size() ? s.rfind(needle, from) : s.rfind(needle));
+        return from_ascii(std::to_string(pos == std::u16string::npos ? -1 : static_cast<int>(pos)));
+    }
+    if (name == "startsWith" || name == "endsWith") {
+        std::u16string p = jstring_value(a.at(0));
+        bool ok = name == "startsWith" ? (s.size() >= p.size() && s.compare(0, p.size(), p) == 0)
+                                       : (s.size() >= p.size() && s.compare(s.size() - p.size(), p.size(), p) == 0);
+        return from_ascii(ok ? "true" : "false");
+    }
+    if (name == "toString" || name == "intern") return s;
+    if (name == "valueOf") {
+        if (a.empty()) return u"null";
+        return Libraries::str(a[0]);
+    }
+    handled = false;
+    return {};
+}
+
+bool string_method(const std::u16string& s, const std::string& name, const std::string& desc,
+                   const std::vector<Value>& a, Value& result) {
+    bool handled = false;
+    const std::string sig = name + desc;
+    if (sig == "equals(Ljava/lang/Object;)Z") {
+        result = Value(bool_v(is_string(a.at(0)) && jstring_value(a[0]) == s));
+        return true;
+    }
+    if (sig == "equalsIgnoreCase(Ljava/lang/String;)Z") {
+        result = Value(bool_v(java_format::fold_case(jstring_value(a.at(0))) == java_format::fold_case(s)));
+        return true;
+    }
+    if (sig == "compareTo(Ljava/lang/String;)I") {
+        result = Value(java_format::compare_to(s, jstring_value(a.at(0))));
+        return true;
+    }
+    if (sig == "compareToIgnoreCase(Ljava/lang/String;)I") {
+        result = Value(java_format::compare_to(java_format::fold_case(s), java_format::fold_case(jstring_value(a.at(0)))));
+        return true;
+    }
+    if (sig == "hashCode()I") { result = Value(java_format::string_hash(s)); return true; }
+    if (sig == "charAt(I)C") {
+        int i = as_int(a.at(0));
+        check_bounds(i, static_cast<int>(s.size()));
+        result = Value(static_cast<std::int32_t>(s[static_cast<std::size_t>(i)]));
+        return true;
+    }
+    if (sig == "length()I") { result = Value(static_cast<std::int32_t>(s.size())); return true; }
+    if (sig == "toCharArray()[C") { result = Value(char_array(s)); return true; }
+    if (sig == "getBytes()[B" || sig == "getBytes(Ljava/lang/String;)[B") {
+        auto bytes = java_format::to_utf8(s);
+        auto arr = std::make_shared<ArrayObj>('B', bytes.size());
+        for (std::size_t i = 0; i < bytes.size(); ++i) {
+            arr->elements[i] = Value(static_cast<std::int32_t>(static_cast<std::int8_t>(bytes[i])));
+        }
+        result = Value(arr);
+        return true;
+    }
+    std::u16string text = jstring_to_string(s, name, a, handled);
+    if (handled) { result = jstr(text); return true; }
+    return false;
+}
+
+bool StringBuilder_call(const std::shared_ptr<JStringBuilderObj>& sb, const std::string& name,
+                        const std::string& desc, const std::vector<Value>& a, Value& result) {
+    std::u16string& s = sb->value;
+    if (name == "append") {
+        std::u16string add;
+        if (a.empty()) add = u"null";
+        else if (is_string(a[0])) add = jstring_value(a[0]);
+        else if (a[0].is_ref() && dynamic_cast<ArrayObj*>(a[0].as_ref().get()) &&
+                 static_cast<ArrayObj*>(a[0].as_ref().get())->component == 'C') {
+            std::u16string cs;
+            char_array_to_u16(a[0], cs, a.size() >= 3 ? as_int(a[1]) : 0,
+                              a.size() >= 3 ? as_int(a[2])
+                                            : static_cast<int>(static_cast<ArrayObj*>(a[0].as_ref().get())->length()));
+            add = cs;
+        } else if (a[0].is_double()) add = from_ascii(java_format::to_string(as_double(a[0])));
+        else if (a[0].is_float()) add = from_ascii(java_format::to_string_float(as_float(a[0])));
+        else if (a[0].is_long()) add = from_ascii(std::to_string(as_long(a[0])));
+        else if (a[0].is_int()) {
+            if (desc.find("(C)") == 0) add = std::u16string(1, static_cast<char16_t>(as_int(a[0])));
+            else if (desc.find("(Z)") == 0) add = truthy(a[0]) ? u"true" : u"false";
+            else add = from_ascii(std::to_string(as_int(a[0])));
+        } else {
+            add = Libraries::str(a[0]);
+        }
+        s += add;
+        result = Value(sb);
+        return true;
+    }
+    if (name == "insert") {
+        int off = as_int(a.at(0));
+        if (off < 0 || off > static_cast<int>(s.size())) {
+            throw JavaThrow("java/lang/StringIndexOutOfBoundsException", "insert offset");
+        }
+        std::u16string add;
+        if (a.size() > 1) {
+            if (is_string(a[1])) add = jstring_value(a[1]);
+            else if (a[1].is_double()) add = from_ascii(java_format::to_string(as_double(a[1])));
+            else if (a[1].is_float()) add = from_ascii(java_format::to_string_float(as_float(a[1])));
+            else if (a[1].is_long()) add = from_ascii(std::to_string(as_long(a[1])));
+            else if (desc.find("(IC)") == 0) add = std::u16string(1, static_cast<char16_t>(as_int(a[1])));
+            else if (desc.find("(IZ)") == 0) add = truthy(a[1]) ? u"true" : u"false";
+            else add = Libraries::str(a[1]);
+        }
+        s.insert(static_cast<std::size_t>(off), add);
+        result = Value(sb);
+        return true;
+    }
+    if (name == "delete") {
+        int start = as_int(a.at(0)), end = std::min(as_int(a.at(1)), static_cast<int>(s.size()));
+        if (start < 0 || start > end) throw JavaThrow("java/lang/StringIndexOutOfBoundsException", "delete");
+        s.erase(static_cast<std::size_t>(start), static_cast<std::size_t>(end - start));
+        result = Value(sb); return true;
+    }
+    if (name == "deleteCharAt") {
+        int i = as_int(a.at(0));
+        check_bounds(i, static_cast<int>(s.size()));
+        s.erase(static_cast<std::size_t>(i), 1);
+        result = Value(sb); return true;
+    }
+    if (name == "replace") {
+        int start = as_int(a.at(0)), end = std::min(as_int(a.at(1)), static_cast<int>(s.size()));
+        if (start < 0 || start > end) throw JavaThrow("java/lang/StringIndexOutOfBoundsException", "replace");
+        s.replace(static_cast<std::size_t>(start), static_cast<std::size_t>(end - start), jstring_value(a.at(2)));
+        result = Value(sb); return true;
+    }
+    if (name == "reverse") {
+        std::reverse(s.begin(), s.end());
+        result = Value(sb); return true;
+    }
+    if (name == "toString") { result = jstr(s); return true; }
+    if (name == "length") { result = Value(static_cast<std::int32_t>(s.size())); return true; }
+    if (name == "capacity") { result = Value(static_cast<std::int32_t>(std::max<std::size_t>(16, s.size()))); return true; }
+    if (name == "ensureCapacity") { return true; }
+    if (name == "setLength") {
+        int len = as_int(a.at(0));
+        if (len < 0) throw JavaThrow("java/lang/StringIndexOutOfBoundsException", "setLength");
+        s.resize(static_cast<std::size_t>(len), u'\0');
+        return true;
+    }
+    if (name == "charAt") {
+        int i = as_int(a.at(0));
+        check_bounds(i, static_cast<int>(s.size()));
+        result = Value(static_cast<std::int32_t>(s[static_cast<std::size_t>(i)]));
+        return true;
+    }
+    if (name == "setCharAt") {
+        int i = as_int(a.at(0));
+        check_bounds(i, static_cast<int>(s.size()));
+        s[static_cast<std::size_t>(i)] = static_cast<char16_t>(as_int(a.at(1)));
+        return true;
+    }
+    if (name == "substring" || name == "subSequence") {
+        int start = as_int(a.at(0));
+        int end = a.size() > 1 ? as_int(a.at(1)) : static_cast<int>(s.size());
+        if (start < 0 || end < start || end > static_cast<int>(s.size())) {
+            throw JavaThrow("java/lang/StringIndexOutOfBoundsException", "substring");
+        }
+        result = jstr(s.substr(static_cast<std::size_t>(start), static_cast<std::size_t>(end - start)));
+        return true;
+    }
+    if (name == "indexOf") {
+        int from = a.size() > 1 ? as_int(a[1]) : 0;
+        auto pos = s.find(jstring_value(a.at(0)), static_cast<std::size_t>(std::max(0, from)));
+        result = Value(static_cast<std::int32_t>(pos == std::u16string::npos ? -1 : static_cast<int>(pos)));
+        return true;
+    }
+    if (name == "lastIndexOf") {
+        std::u16string needle = jstring_value(a.at(0));
+        int from = a.size() > 1 ? std::min(as_int(a[1]), static_cast<int>(s.size()) - 1)
+                                : static_cast<int>(s.size()) - 1;
+        auto pos = from < 0 ? std::u16string::npos : s.rfind(needle, static_cast<std::size_t>(from));
+        result = Value(static_cast<std::int32_t>(pos == std::u16string::npos ? -1 : static_cast<int>(pos)));
+        return true;
+    }
+    if (name == "getChars" && a.size() >= 4) {
+        int src_begin = as_int(a[0]), src_end = as_int(a[1]);
+        int dst_begin = as_int(a[3]);
+        auto* dst = dynamic_cast<ArrayObj*>(a[2].as_ref().get());
+        if (!dst || dst->component != 'C') return false;
+        for (int i = src_begin; i < src_end; ++i) {
+            int di = dst_begin + (i - src_begin);
+            if (di >= 0 && static_cast<std::size_t>(di) < dst->length()) {
+                dst->elements[static_cast<std::size_t>(di)] = Value(static_cast<std::int32_t>(s[static_cast<std::size_t>(i)]));
+            }
+        }
+        return true;
+    }
+    return false;
+}
+
+bool stream_call(const std::shared_ptr<JStreamObj>& st, const std::string& name,
+                 const std::vector<Value>& a, Value& result) {
+    if (name == "read") {
+        if (st->is_output) return false;
+        if (st->pos >= st->data.size()) { result = Value(static_cast<std::int32_t>(-1)); return true; }
+        if (a.empty()) {
+            result = Value(static_cast<std::int32_t>(st->data[st->pos++]));
+            return true;
+        }
+        auto* dst = dynamic_cast<ArrayObj*>(a[0].as_ref().get());
+        if (!dst) return false;
+        int off = a.size() > 1 ? as_int(a[1]) : 0;
+        int len = a.size() > 2 ? as_int(a[2]) : static_cast<int>(dst->length() - static_cast<std::size_t>(off));
+        if (len <= 0) { result = Value(static_cast<std::int32_t>(0)); return true; }
+        int n = static_cast<int>(std::min<std::size_t>(static_cast<std::size_t>(len), st->data.size() - st->pos));
+        for (int i = 0; i < n; ++i) {
+            int di = off + i;
+            if (di >= 0 && static_cast<std::size_t>(di) < dst->length()) {
+                dst->elements[static_cast<std::size_t>(di)] =
+                    Value(static_cast<std::int32_t>(st->data[st->pos + static_cast<std::size_t>(i)]));
+            }
+        }
+        st->pos += static_cast<std::size_t>(n);
+        result = Value(static_cast<std::int32_t>(n));
+        return true;
+    }
+    if (name == "write") {
+        if (a.empty()) return false;
+        if (a[0].is_int()) {
+            if (st->is_output) {
+                st->data.push_back(static_cast<std::uint8_t>(as_int(a[0])));
+            }
+            return true;
+        }
+        auto* src = dynamic_cast<ArrayObj*>(a[0].as_ref().get());
+        if (!src) return false;
+        int off = a.size() > 1 ? as_int(a[1]) : 0;
+        int len = a.size() > 2 ? as_int(a[2]) : static_cast<int>(src->length() - static_cast<std::size_t>(off));
+        if (st->is_output) {
+            for (int i = 0; i < len; ++i) {
+                int si = off + i;
+                if (si >= 0 && static_cast<std::size_t>(si) < src->length()) {
+                    st->data.push_back(static_cast<std::uint8_t>(as_int(src->elements[static_cast<std::size_t>(si)])));
+                }
+            }
+        }
+        return true;
+    }
+    if (name == "available") {
+        result = Value(static_cast<std::int32_t>(st->data.size() - std::min(st->pos, st->data.size())));
+        return true;
+    }
+    if (name == "skip") {
+        std::int64_t n = as_long(a.at(0));
+        std::int64_t skipped = std::min<std::int64_t>(std::max<std::int64_t>(0, n),
+                                                      static_cast<std::int64_t>(st->data.size() - st->pos));
+        st->pos += static_cast<std::size_t>(skipped);
+        result = Value(skipped);
+        return true;
+    }
+    if (name == "close") { st->closed = true; return true; }
+    if (name == "flush") { return true; }
+    if (name == "mark") { st->mark_pos = st->pos; return true; }
+    if (name == "reset") { st->pos = st->mark_pos; return true; }
+    if (name == "markSupported") { result = Value(static_cast<std::int32_t>(1)); return true; }
+    if (name == "toByteArray") { result = bytes_to_byte_array(st->data); return true; }
+    if (name == "size") { result = Value(static_cast<std::int32_t>(st->data.size())); return true; }
+    if (name == "readByte") {
+        if (st->pos >= st->data.size()) throw JavaThrow("java/io/EOFException", "readByte");
+        result = Value(static_cast<std::int32_t>(static_cast<std::int8_t>(st->data[st->pos++])));
+        return true;
+    }
+    if (name == "readShort" || name == "readUnsignedShort" || name == "readChar" ||
+        name == "readInt" || name == "readLong" || name == "readBoolean" || name == "readFully" ||
+        name == "writeByte" || name == "writeShort" || name == "writeInt" || name == "writeLong" ||
+        name == "writeBoolean" || name == "writeChars") {
+        // DataInput/DataOutput on a byte buffer (big endian).
+        auto rd = [&](int n) -> std::uint64_t {
+            if (st->pos + static_cast<std::size_t>(n) > st->data.size()) {
+                throw JavaThrow("java/io/EOFException", name);
+            }
+            std::uint64_t v = 0;
+            for (int i = 0; i < n; ++i) v = (v << 8) | st->data[st->pos++];
+            return v;
+        };
+        auto wr = [&](std::uint64_t v, int n) {
+            for (int i = n - 1; i >= 0; --i) {
+                st->data.push_back(static_cast<std::uint8_t>((v >> (i * 8)) & 0xFF));
+            }
+        };
+        if (name == "readShort") { result = Value(static_cast<std::int32_t>(static_cast<std::int16_t>(rd(2)))); return true; }
+        if (name == "readUnsignedShort" || name == "readChar") { result = Value(static_cast<std::int32_t>(rd(2))); return true; }
+        if (name == "readInt") { result = Value(static_cast<std::int32_t>(rd(4))); return true; }
+        if (name == "readLong") { result = Value(static_cast<std::int64_t>(rd(8))); return true; }
+        if (name == "readBoolean") { result = Value(static_cast<std::int32_t>(rd(1) != 0)); return true; }
+        if (name == "readFully") {
+            auto* dst = dynamic_cast<ArrayObj*>(a[0].as_ref().get());
+            if (!dst) return false;
+            int off = a.size() > 1 ? as_int(a[1]) : 0;
+            int len = a.size() > 2 ? as_int(a[2]) : static_cast<int>(dst->length() - static_cast<std::size_t>(off));
+            for (int i = 0; i < len; ++i) {
+                int di = off + i;
+                if (di >= 0 && static_cast<std::size_t>(di) < dst->length()) {
+                    dst->elements[static_cast<std::size_t>(di)] = Value(static_cast<std::int32_t>(static_cast<std::int8_t>(rd(1))));
+                } else {
+                    rd(1);
+                }
+            }
+            return true;
+        }
+        if (name == "writeByte") { wr(static_cast<std::uint8_t>(as_int(a.at(0))), 1); return true; }
+        if (name == "writeShort") { wr(static_cast<std::uint16_t>(as_int(a.at(0))), 2); return true; }
+        if (name == "writeInt") { wr(static_cast<std::uint32_t>(as_int(a.at(0))), 4); return true; }
+        if (name == "writeLong") { wr(static_cast<std::uint64_t>(as_long(a.at(0))), 8); return true; }
+        if (name == "writeBoolean") { wr(truthy(a.at(0)) ? 1 : 0, 1); return true; }
+        if (name == "writeChars") {
+            for (char16_t c : jstring_value(a.at(0))) wr(c, 2);
+            return true;
+        }
+    }
+    return false;
+}
+
+bool connection_call(const std::shared_ptr<JConnectionObj>& c, const std::string& name,
+                     const std::vector<Value>& a, Value& result) {
+    if (name == "openInputStream" || name == "openDataInputStream") { result = Value(c->input); return true; }
+    if (name == "openOutputStream" || name == "openDataOutputStream") { result = Value(c->output); return true; }
+    if (name == "close") {
+        if (c->on_flush) c->on_flush(c->url, c->output->data);
+        c->input->closed = true;
+        c->output->closed = true;
+        return true;
+    }
+    if (name == "getHeaderField") { result = jstr(c->headers[to_ascii(jstring_value(a.at(0)))]); return true; }
+    if (name == "getHeaderFieldInt") {
+        auto it = c->headers.find(to_ascii(jstring_value(a.at(0))));
+        result = Value(static_cast<std::int32_t>(it == c->headers.end() ? as_int(a.at(1)) : std::atoi(it->second.c_str())));
+        return true;
+    }
+    if (name == "getResponseCode") { result = Value(c->response_code); return true; }
+    if (name == "getLength") { result = Value(static_cast<std::int32_t>(c->input->data.size())); return true; }
+    if (name == "getType") { result = jstr("application/octet-stream"); return true; }
+    if (name == "getEncoding") { result = Value::null(); return true; }
+    if (name == "getURL" || name == "getHost" || name == "getFile" || name == "getPath" ||
+        name == "getProtocol" || name == "getQuery" || name == "getRef") { result = jstr(c->url); return true; }
+    if (name == "getPort") { result = Value(static_cast<std::int32_t>(-1)); return true; }
+    return false;
+}
+
+}  // namespace
+
+JRandomObj::JRandomObj(std::int64_t seed) {
+    if (seed < 0) {
+        std::random_device rd;
+        seed = (static_cast<std::int64_t>(rd()) << 32) | rd();
+    }
+    rng_.seed(static_cast<std::uint64_t>(seed));
+}
+std::int32_t JRandomObj::next_int() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return static_cast<std::int32_t>(rng_() >> 32);
+}
+std::int32_t JRandomObj::next_int(std::int32_t bound) {
+    if (bound <= 0) throw JavaThrow("java/lang/IllegalArgumentException", "bound must be positive");
+    std::lock_guard<std::mutex> lock(mutex_);
+    return static_cast<std::int32_t>(std::uniform_int_distribution<std::int32_t>(0, bound - 1)(rng_));
+}
+std::int64_t JRandomObj::next_long() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return static_cast<std::int64_t>(rng_());
+}
+float JRandomObj::next_float() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return static_cast<float>(std::generate_canonical<double, 24>(rng_));
+}
+double JRandomObj::next_double() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return std::generate_canonical<double, 53>(rng_);
+}
+bool JRandomObj::next_boolean() { return next_int() < 0; }
+
+JBoxedObj::JBoxedObj(std::string kind, std::int32_t value)
+    : kind_(std::move(kind)), class_name_("java/lang/" + kind_), value_(value) {}
+
+void JPrintStreamObj::print(const std::u16string& s) { Vm::log(to_ascii(s)); }
+void JPrintStreamObj::println(const std::u16string& s) { Vm::log(to_ascii(s) + "\n"); }
+
+JStreamObj::JStreamObj(bool is_output, std::vector<std::uint8_t> data)
+    : data(std::move(data)), is_output(is_output) {}
+
+namespace {
+thread_local std::shared_ptr<JThreadObj> current_java_thread;
+}  // namespace
+
+JThreadObj::JThreadObj(Vm* vm) : vm_(vm) {}
+
+std::shared_ptr<JThreadObj> JThreadObj::current() {
+    if (!current_java_thread) {
+        current_java_thread = std::make_shared<JThreadObj>(Vm::current);
+        current_java_thread->name = "main";
+    }
+    return current_java_thread;
+}
+
+bool JThreadObj::clear_interrupted() {
+    auto t = current();
+    bool r = t->is_interrupted();
+    t->interrupted_.store(false, std::memory_order_release);
+    return r;
+}
+
+void JThreadObj::interrupt() {
+    interrupted_.store(true, std::memory_order_release);
+    std::lock_guard<std::mutex> lock(sleep_mutex_);
+    sleep_cv_.notify_all();
+}
+
+bool JThreadObj::is_alive() const noexcept {
+    return started_.load(std::memory_order_acquire) && !finished_.load(std::memory_order_acquire);
+}
+
+void JThreadObj::join(std::int64_t ms) {
+    if (!started_.load(std::memory_order_acquire)) return;
+    Vm::release_gil_while_blocked();
+    try {
+        std::unique_lock<std::mutex> lock(sleep_mutex_);
+        if (ms <= 0) {
+            sleep_cv_.wait(lock, [&] { return finished_.load(std::memory_order_acquire); });
+        } else {
+            sleep_cv_.wait_for(lock, std::chrono::milliseconds(ms),
+                               [&] { return finished_.load(std::memory_order_acquire); });
+        }
+    } catch (...) {
+        Vm::reacquire_gil_after_blocking();
+        throw;
+    }
+    Vm::reacquire_gil_after_blocking();
+}
+
+void JThreadObj::start(const Value& target, const Value& self) {
+    target_ = target;
+    self_ = self;
+    Value runnable = target.is_null() ? self : target;
+    if (runnable.is_null()) return;
+    Vm* vm = vm_;
+    started_.store(true, std::memory_order_release);
+    thread_ = std::thread([this, vm, runnable] {
+        current_java_thread = shared_from_this();
+        try {
+            if (vm && !vm->stopped()) {
+                std::string owner_name = runnable.as_ref() ? std::string(runnable.as_ref()->java_class_name())
+                                                           : "java/lang/Runnable";
+                vm->invoke_virtual_internal(182, runnable, owner_name, "run", "()V", {});
+            }
+        } catch (const JavaThrow& e) {
+            Vm::log("MIDlet thread stopped: " + e.what());
+        } catch (const std::exception& e) {
+            Vm::log(std::string("MIDlet thread stopped: ") + e.what());
+        }
+        finished_.store(true, std::memory_order_release);
+        {
+            std::lock_guard<std::mutex> lock(sleep_mutex_);
+            sleep_cv_.notify_all();
+        }
+    });
+    thread_.detach();
+}
+
+void JThreadObj::sleep(std::int64_t ms) {
+    auto cur = current();
+    Vm* vm = cur ? cur->vm_ : Vm::current;
+    if (vm && vm->stopped()) throw JavaThrow("java/lang/VirtualMachineError", "VM stopped");
+    if (ms <= 0) return;
+    Vm::release_gil_while_blocked();
+    try {
+        std::unique_lock<std::mutex> lock(cur->sleep_mutex_);
+        cur->sleep_cv_.wait_for(lock, std::chrono::milliseconds(ms), [&] {
+            return cur->interrupted_.load(std::memory_order_acquire) ||
+                   (vm && vm->stopped());
+        });
+    } catch (...) {
+        Vm::reacquire_gil_after_blocking();
+        throw;
+    }
+    Vm::reacquire_gil_after_blocking();
+    if (vm && vm->stopped()) throw JavaThrow("java/lang/VirtualMachineError", "VM stopped");
+}
+
+std::shared_ptr<Value> Libraries::unhandled() {
+    static auto v = std::make_shared<Value>(std::make_shared<Object>());
+    return v;
+}
+
+std::u16string Libraries::str(const Value& v) {
+    if (v.is_null()) return u"null";
+    if (v.is_int()) return from_ascii(std::to_string(v.as_int()));
+    if (v.is_long()) return from_ascii(std::to_string(v.as_long()));
+    if (v.is_float()) return from_ascii(java_format::to_string_float(v.as_float()));
+    if (v.is_double()) return from_ascii(java_format::to_string(v.as_double()));
+    if (v.is_ref()) {
+        if (auto* s = dynamic_cast<StringObj*>(v.as_ref().get())) return s->value;
+        if (auto* sb = dynamic_cast<JStringBuilderObj*>(v.as_ref().get())) return sb->value;
+        if (auto* b = dynamic_cast<JBoxedObj*>(v.as_ref().get())) {
+            if (b->kind() == "Boolean") return b->value() ? u"true" : u"false";
+            if (b->kind() == "Character") return std::u16string(1, static_cast<char16_t>(b->value()));
+            return from_ascii(std::to_string(b->value()));
+        }
+        if (auto* jo = dynamic_cast<JObject*>(v.as_ref().get())) {
+            if (Vm::current) {
+                try {
+                    Value r = Vm::current->invoke_virtual_internal(182, v, "java/lang/Object",
+                                                                    "toString", "()Ljava/lang/String;", {});
+                    return jstring_value(r);
+                } catch (...) {
+                    return u"null";
+                }
+            }
+        }
+        if (auto* thr = dynamic_cast<JThrowableObj*>(v.as_ref().get())) {
+            return from_ascii(thr->class_name + (thr->message ? ": " + *thr->message : ""));
+        }
+    }
+    return u"null";
+}
+
+std::optional<Value> Libraries::get_static_field(const std::string& owner, const std::string& name) {
+    static auto stdout_obj = std::make_shared<JPrintStreamObj>();
+    static auto runtime_obj = std::make_shared<JRuntimeObj>();
+    static auto true_obj = std::make_shared<JBoxedObj>("Boolean", 1);
+    static auto false_obj = std::make_shared<JBoxedObj>("Boolean", 0);
+    const std::string key = owner + "." + name;
+    static const std::map<std::string, Value> constants = {
+        {"java/lang/Math.PI", Value(3.14159265358979323846)},
+        {"java/lang/Math.E", Value(2.7182818284590452354)},
+        {"java/lang/Character.MIN_VALUE", Value(static_cast<std::int32_t>(0))},
+        {"java/lang/Character.MAX_VALUE", Value(static_cast<std::int32_t>(65535))},
+        {"java/lang/Character.SIZE", Value(static_cast<std::int32_t>(16))},
+        {"java/lang/Character.BYTES", Value(static_cast<std::int32_t>(2))},
+        {"java/lang/Byte.MIN_VALUE", Value(static_cast<std::int32_t>(-128))},
+        {"java/lang/Byte.MAX_VALUE", Value(static_cast<std::int32_t>(127))},
+        {"java/lang/Byte.SIZE", Value(static_cast<std::int32_t>(8))},
+        {"java/lang/Byte.BYTES", Value(static_cast<std::int32_t>(1))},
+        {"java/lang/Short.MIN_VALUE", Value(static_cast<std::int32_t>(-32768))},
+        {"java/lang/Short.MAX_VALUE", Value(static_cast<std::int32_t>(32767))},
+        {"java/lang/Short.SIZE", Value(static_cast<std::int32_t>(16))},
+        {"java/lang/Short.BYTES", Value(static_cast<std::int32_t>(2))},
+        {"java/lang/Integer.MAX_VALUE", Value(std::numeric_limits<std::int32_t>::max())},
+        {"java/lang/Integer.MIN_VALUE", Value(std::numeric_limits<std::int32_t>::min())},
+        {"java/lang/Integer.SIZE", Value(static_cast<std::int32_t>(32))},
+        {"java/lang/Integer.BYTES", Value(static_cast<std::int32_t>(4))},
+        {"java/lang/Long.MAX_VALUE", Value(std::numeric_limits<std::int64_t>::max())},
+        {"java/lang/Long.MIN_VALUE", Value(std::numeric_limits<std::int64_t>::min())},
+        {"java/lang/Long.SIZE", Value(static_cast<std::int32_t>(64))},
+        {"java/lang/Long.BYTES", Value(static_cast<std::int32_t>(8))},
+        {"java/lang/Float.MAX_VALUE", Value(std::numeric_limits<float>::max())},
+        {"java/lang/Float.MIN_VALUE", Value(std::numeric_limits<float>::min())},
+        {"java/lang/Float.NaN", Value(std::numeric_limits<float>::quiet_NaN())},
+        {"java/lang/Float.POSITIVE_INFINITY", Value(std::numeric_limits<float>::infinity())},
+        {"java/lang/Float.NEGATIVE_INFINITY", Value(-std::numeric_limits<float>::infinity())},
+        {"java/lang/Float.SIZE", Value(static_cast<std::int32_t>(32))},
+        {"java/lang/Float.BYTES", Value(static_cast<std::int32_t>(4))},
+        {"java/lang/Double.MAX_VALUE", Value(std::numeric_limits<double>::max())},
+        {"java/lang/Double.MIN_VALUE", Value(std::numeric_limits<double>::min())},
+        {"java/lang/Double.NaN", Value(std::numeric_limits<double>::quiet_NaN())},
+        {"java/lang/Double.POSITIVE_INFINITY", Value(std::numeric_limits<double>::infinity())},
+        {"java/lang/Double.NEGATIVE_INFINITY", Value(-std::numeric_limits<double>::infinity())},
+        {"java/lang/Double.SIZE", Value(static_cast<std::int32_t>(64))},
+        {"java/lang/Double.BYTES", Value(static_cast<std::int32_t>(8))},
+        {"java/lang/Integer.TYPE", Value(JClassObj::of("int"))},
+        {"java/lang/Long.TYPE", Value(JClassObj::of("long"))},
+        {"java/lang/Double.TYPE", Value(JClassObj::of("double"))},
+        {"java/lang/Float.TYPE", Value(JClassObj::of("float"))},
+        {"java/lang/Boolean.TYPE", Value(JClassObj::of("boolean"))},
+        {"java/lang/Byte.TYPE", Value(JClassObj::of("byte"))},
+        {"java/lang/Short.TYPE", Value(JClassObj::of("short"))},
+        {"java/lang/Character.TYPE", Value(JClassObj::of("char"))},
+        {"java/lang/Void.TYPE", Value(JClassObj::of("void"))},
+    };
+    auto it = constants.find(key);
+    if (it != constants.end()) return it->second;
+    if (key == "java/lang/System.out" || key == "java/lang/System.err") return Value(std::static_pointer_cast<Object>(stdout_obj));
+    if (key == "java/lang/Boolean.TRUE") return Value(std::static_pointer_cast<Object>(true_obj));
+    if (key == "java/lang/Boolean.FALSE") return Value(std::static_pointer_cast<Object>(false_obj));
+    return JavaUtil::get_static_field(owner, name);
+}
+
+Value Libraries::new_instance(Vm& vm, const std::string& cls, const std::string& desc,
+                              const std::vector<Value>& a) {
+    if (cls == "java/util/Vector") {
+        auto v = std::make_shared<JVectorObj>();
+        return Value(v);
+    }
+    if (cls == "java/util/Random") {
+        return Value(std::make_shared<JRandomObj>(desc == "(J)V" && !a.empty() ? as_long(a[0]) : -1));
+    }
+    if (cls == "java/util/Hashtable") return Value(std::make_shared<JHashtableObj>());
+    if (cls == "java/util/Date") {
+        return Value(std::make_shared<JDateObj>(desc == "(J)V" && !a.empty() ? as_long(a[0]) : 0));
+    }
+    if (cls == "java/lang/StringBuffer" || cls == "java/lang/StringBuilder") {
+        auto sb = std::make_shared<JStringBuilderObj>();
+        if (!a.empty()) sb->value = str(a[0]);
+        return Value(sb);
+    }
+    if (cls == "java/lang/Integer") return Value(static_cast<std::int32_t>(a.empty() ? 0 : as_int(a[0])));
+    if (cls == "java/lang/Character") {
+        return Value(std::make_shared<JBoxedObj>("Character", a.empty() ? 0 : as_int(a[0])));
+    }
+    if (cls == "java/lang/Byte" || cls == "java/lang/Short") {
+        std::int32_t v = 0;
+        if (!a.empty()) {
+            if (is_string(a[0])) {
+                v = java_format::parse_int(jstring_value(a[0]), 10);
+            } else {
+                v = as_int(a[0]);
+            }
+        }
+        if (cls == "java/lang/Byte") v = static_cast<std::int8_t>(v);
+        else v = static_cast<std::int16_t>(v);
+        return Value(std::make_shared<JBoxedObj>(cls == "java/lang/Byte" ? "Byte" : "Short", v));
+    }
+    if (cls == "java/lang/Long") return Value(a.empty() ? 0LL : as_long(a[0]));
+    if (cls == "java/lang/Double") return Value(a.empty() ? 0.0 : as_double(a[0]));
+    if (cls == "java/lang/Float") return Value(a.empty() ? 0.0f : as_float(a[0]));
+    if (cls == "java/lang/Boolean") {
+        bool b = false;
+        if (!a.empty()) {
+            b = is_string(a[0]) ? to_ascii(jstring_value(a[0])) == "true"
+                                : (a[0].is_int() ? truthy(a[0]) : false);
+        }
+        return Value(std::make_shared<JBoxedObj>("Boolean", bool_v(b)));
+    }
+    if (cls == "java/lang/Thread") {
+        auto t = std::make_shared<JThreadObj>(&vm);
+        if (!a.empty()) {
+            if (is_string(a[0])) t->name = to_ascii(jstring_value(a[0]));
+            else t = t;  // target applied in init_super / <init>
+        }
+        if (a.size() > 1 && is_string(a[1])) t->name = to_ascii(jstring_value(a[1]));
+        return Value(t);
+    }
+    if (cls == "java/lang/Object") return Value(std::make_shared<Object>());
+    if (cls == "java/lang/String") {
+        if (a.empty()) return jstr(u"");
+        std::u16string chars;
+        if (char_array_to_u16(a[0], chars, a.size() >= 3 ? as_int(a[1]) : 0,
+                              a.size() >= 3 ? as_int(a[2])
+                                            : static_cast<int>(static_cast<ArrayObj*>(a[0].as_ref().get())->length()))) {
+            return jstr(chars);
+        }
+        std::vector<std::uint8_t> bytes;
+        if (byte_array_to_bytes(a[0], bytes, a.size() >= 3 ? as_int(a[1]) : 0,
+                                a.size() >= 3 ? as_int(a[2])
+                                              : static_cast<int>(static_cast<ArrayObj*>(a[0].as_ref().get())->length()))) {
+            return jstr(std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
+        }
+        return jstr(str(a[0]));
+    }
+    Value v = JavaUtil::new_instance(cls, a);
+    if (!v.is_null()) return v;
+    return JavaCollections::new_instance(cls, a);
+}
+
+void Libraries::init_super(Vm& vm, JObject& obj, const std::string& owner,
+                           const std::string& desc, const std::vector<Value>& args) {
+    (void)desc;
+    if (owner == "java/lang/Thread") {
+        auto t = std::make_shared<JThreadObj>(&vm);
+        if (!args.empty()) {
+            t->target_ = args[0];
+            if (is_string(args[0])) t->name = to_ascii(jstring_value(args[0]));
+        }
+        obj.host = std::static_pointer_cast<void>(t);
+    }
+}
+
+bool Libraries::try_invoke_static(const std::string& owner, const std::string& name,
+                                  const std::string& desc, const std::vector<Value>& a,
+                                  Value& result) {
+    if (owner == "java/lang/Math") return math_call(name, a, result);
+    if (owner == "java/lang/Integer" || owner == "java/lang/Long" || owner == "java/lang/Double" ||
+        owner == "java/lang/Float" || owner == "java/lang/Boolean" || owner == "java/lang/Character") {
+        return integer_call(owner, name, a, result);
+    }
+    if (owner == "java/lang/String" && name == "valueOf") {
+        result = jstr(a.empty() ? u"null" : str(a[0]));
+        return true;
+    }
+    if (owner == "java/lang/System") {
+        if (name == "arraycopy" && a.size() >= 5) {
+            auto* src = dynamic_cast<ArrayObj*>(a[0].as_ref().get());
+            auto* dst = dynamic_cast<ArrayObj*>(a[2].as_ref().get());
+            if (!src || !dst) throw JavaThrow("java/lang/NullPointerException", "arraycopy");
+            int sp = as_int(a[1]), dp = as_int(a[3]), n = as_int(a[4]);
+            if (sp < 0 || dp < 0 || n < 0 || sp > static_cast<int>(src->length()) - n ||
+                dp > static_cast<int>(dst->length()) - n) {
+                throw JavaThrow("java/lang/ArrayIndexOutOfBoundsException", "arraycopy");
+            }
+            for (int i = 0; i < n; ++i) dst->elements[static_cast<std::size_t>(dp + i)] = src->elements[static_cast<std::size_t>(sp + i)];
+            return true;
+        }
+        if (name == "currentTimeMillis") {
+            result = Value(std::chrono::duration_cast<std::chrono::milliseconds>(
+                               std::chrono::system_clock::now().time_since_epoch()).count());
+            return true;
+        }
+        if (name == "nanoTime") {
+            result = Value(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                               std::chrono::steady_clock::now().time_since_epoch()).count());
+            return true;
+        }
+        if (name == "gc" || name == "exit") { return true; }
+        if (name == "getProperty") { result = jstr(a.size() > 1 ? jstring_value(a[1]) : u""); return true; }
+    }
+    if (owner == "java/lang/Runtime" && name == "getRuntime") {
+        static auto rt = std::make_shared<JRuntimeObj>();
+        result = Value(std::static_pointer_cast<Object>(rt));
+        return true;
+    }
+    if (owner == "java/lang/Thread") {
+        if (name == "currentThread") { result = Value(std::static_pointer_cast<Object>(JThreadObj::current())); return true; }
+        if (name == "sleep") { JThreadObj::sleep(as_long(a.at(0))); return true; }
+        if (name == "yield") { Vm::yield_thread(); return true; }
+        if (name == "interrupted") { result = Value(bool_v(JThreadObj::clear_interrupted())); return true; }
+        if (name == "activeCount") { result = Value(static_cast<std::int32_t>(1)); return true; }
+    }
+    if (owner == "java/lang/Class" && name == "forName") {
+        result = Value(JClassObj::of(to_ascii(jstring_value(a.at(0)))));
+        return true;
+    }
+    return JavaUtil::try_invoke_static(owner, name, desc, a, result) ||
+           JavaCollections::try_invoke(Value::null(), name, desc, a, result);
+}
+
+bool Libraries::try_string(const std::u16string& s, const std::string& name,
+                           const std::string& desc, const std::vector<Value>& a, Value& result) {
+    return string_method(s, name, desc, a, result);
+}
+
+bool Libraries::try_invoke_virtual(const Value& recv, const std::string& owner,
+                                   const std::string& name, const std::string& desc,
+                                   const std::vector<Value>& a, Value& result) {
+    if (!recv.is_ref()) return false;
+    const auto& obj = recv.as_ref();
+    const std::string sig = name + desc;
+
+    if (auto* sb = dynamic_cast<JStringBuilderObj*>(obj.get())) {
+        return StringBuilder_call(std::static_pointer_cast<JStringBuilderObj>(obj), name, desc, a, result);
+    }
+    if (auto* v = dynamic_cast<JVectorObj*>(obj.get())) {
+        if (name == "addElement" || name == "add") { v->items.push_back(a.at(0)); return true; }
+        if (name == "insertElementAt") {
+            std::size_t i = std::min(static_cast<std::size_t>(std::max(0, as_int(a.at(1)))), v->items.size());
+            v->items.insert(v->items.begin() + static_cast<std::ptrdiff_t>(i), a.at(0));
+            return true;
+        }
+        if (name == "elementAt" || name == "get") { result = v->items.at(static_cast<std::size_t>(as_int(a.at(0)))); return true; }
+        if (name == "firstElement") { result = v->items.front(); return true; }
+        if (name == "lastElement") { result = v->items.back(); return true; }
+        if (name == "setElementAt" || name == "set") {
+            v->items.at(static_cast<std::size_t>(as_int(a.at(1)))) = a.at(0); return true;
+        }
+        if (name == "removeElementAt" || name == "remove") {
+            std::size_t i = static_cast<std::size_t>(as_int(a.at(0)));
+            result = v->items.at(i);
+            v->items.erase(v->items.begin() + static_cast<std::ptrdiff_t>(i));
+            return true;
+        }
+        if (name == "removeElement") {
+            for (std::size_t i = 0; i < v->items.size(); ++i) {
+                if (value_equal(v->items[i], a.at(0))) {
+                    v->items.erase(v->items.begin() + static_cast<std::ptrdiff_t>(i));
+                    result = Value(static_cast<std::int32_t>(1)); return true;
+                }
+            }
+            result = Value(static_cast<std::int32_t>(0)); return true;
+        }
+        if (name == "removeAllElements" || name == "clear") { v->items.clear(); return true; }
+        if (name == "size") { result = Value(static_cast<std::int32_t>(v->items.size())); return true; }
+        if (name == "isEmpty") { result = Value(bool_v(v->items.empty())); return true; }
+        if (name == "contains") {
+            for (const auto& x : v->items) if (value_equal(x, a.at(0))) { result = Value(static_cast<std::int32_t>(1)); return true; }
+            result = Value(static_cast<std::int32_t>(0)); return true;
+        }
+        if (name == "indexOf") {
+            int idx = -1;
+            for (std::size_t i = 0; i < v->items.size(); ++i) if (value_equal(v->items[i], a.at(0))) { idx = static_cast<int>(i); break; }
+            result = Value(idx); return true;
+        }
+        if (name == "elements") { result = Value(std::make_shared<JEnumerationObj>(v->items)); return true; }
+        if (name == "toArray") {
+            auto arr = std::make_shared<ArrayObj>('L', v->items.size());
+            arr->elements = v->items;
+            result = Value(arr); return true;
+        }
+        if (name == "copyInto") {
+            auto* dst = dynamic_cast<ArrayObj*>(a.at(0).as_ref().get());
+            if (!dst) return false;
+            for (std::size_t i = 0; i < v->items.size() && i < dst->length(); ++i) dst->elements[i] = v->items[i];
+            return true;
+        }
+        if (name == "capacity") { result = Value(static_cast<std::int32_t>(std::max<std::size_t>(v->items.size(), 8))); return true; }
+        if (name == "ensureCapacity" || name == "setSize") { return true; }
+        return false;
+    }
+    if (auto* r = dynamic_cast<JRandomObj*>(obj.get())) {
+        if (name == "nextInt") { result = Value(a.empty() ? r->next_int() : r->next_int(as_int(a[0]))); return true; }
+        if (name == "nextLong") { result = Value(r->next_long()); return true; }
+        if (name == "nextFloat") { result = Value(r->next_float()); return true; }
+        if (name == "nextDouble") { result = Value(r->next_double()); return true; }
+        if (name == "nextBoolean") { result = Value(bool_v(r->next_boolean())); return true; }
+        if (name == "setSeed") { return true; }
+        return false;
+    }
+    if (auto* h = dynamic_cast<JHashtableObj*>(obj.get())) {
+        std::u16string k = str(a.at(0));
+        if (name == "put") {
+            auto it = h->entries.find(k);
+            result = it == h->entries.end() ? Value::null() : it->second;
+            h->entries[k] = a.at(1);
+            return true;
+        }
+        if (name == "get") {
+            auto it = h->entries.find(k);
+            result = it == h->entries.end() ? Value::null() : it->second;
+            return true;
+        }
+        if (name == "remove") {
+            auto it = h->entries.find(k);
+            result = it == h->entries.end() ? Value::null() : it->second;
+            if (it != h->entries.end()) h->entries.erase(it);
+            return true;
+        }
+        if (name == "containsKey") { result = Value(bool_v(h->entries.count(k) != 0)); return true; }
+        if (name == "size") { result = Value(static_cast<std::int32_t>(h->entries.size())); return true; }
+        if (name == "isEmpty") { result = Value(bool_v(h->entries.empty())); return true; }
+        if (name == "clear") { h->entries.clear(); return true; }
+        if (name == "keys") {
+            std::vector<Value> keys;
+            for (const auto& kv : h->entries) keys.push_back(jstr(kv.first));
+            result = Value(std::make_shared<JEnumerationObj>(std::move(keys))); return true;
+        }
+        if (name == "elements") {
+            std::vector<Value> vals;
+            for (const auto& kv : h->entries) vals.push_back(kv.second);
+            result = Value(std::make_shared<JEnumerationObj>(std::move(vals))); return true;
+        }
+        return false;
+    }
+    if (auto* d = dynamic_cast<JDateObj*>(obj.get())) {
+        if (sig == "getTime()J") { result = Value(d->time_millis); return true; }
+        if (sig == "setTime(J)V") { d->time_millis = as_long(a.at(0)); return true; }
+        if (sig == "toString()Ljava/lang/String;") { result = jstr("java.util.Date[time=" + std::to_string(d->time_millis) + "]"); return true; }
+        return false;
+    }
+    if (auto* b = dynamic_cast<JBoxedObj*>(obj.get())) {
+        if (name == "intValue") { result = Value(b->value()); return true; }
+        if (name == "longValue") { result = Value(static_cast<std::int64_t>(b->value())); return true; }
+        if (name == "floatValue") { result = Value(static_cast<float>(b->value())); return true; }
+        if (name == "doubleValue") { result = Value(static_cast<double>(b->value())); return true; }
+        if (name == "booleanValue") { result = Value(bool_v(b->value() != 0)); return true; }
+        if (name == "toString") {
+            if (b->kind() == "Boolean") result = jstr(b->value() ? u"true" : u"false");
+            else if (b->kind() == "Character") result = jstr(std::u16string(1, static_cast<char16_t>(b->value())));
+            else result = jstr(std::to_string(b->value()));
+            return true;
+        }
+        if (name == "hashCode") { result = Value(b->value()); return true; }
+        if (name == "equals" && !a.empty()) {
+            auto* o = dynamic_cast<JBoxedObj*>(a[0].as_ref().get());
+            result = Value(bool_v(o && o->kind() == b->kind() && o->value() == b->value()));
+            return true;
+        }
+        if (name == "compareTo" && !a.empty()) {
+            auto* o = dynamic_cast<JBoxedObj*>(a[0].as_ref().get());
+            result = o ? Value(b->value() - o->value()) : Value(static_cast<std::int32_t>(1));
+            return true;
+        }
+        return false;
+    }
+    if (auto* rt = dynamic_cast<JRuntimeObj*>(obj.get())) {
+        (void)rt;
+        if (name == "freeMemory") { result = Value(std::numeric_limits<std::int32_t>::max() / 4); return true; }
+        if (name == "totalMemory") { result = Value(std::numeric_limits<std::int32_t>::max() / 2); return true; }
+        if (name == "gc") { return true; }
+        return false;
+    }
+    if (auto* ps = dynamic_cast<JPrintStreamObj*>(obj.get())) {
+        if (name == "print") { ps->print(a.empty() ? u"null" : str(a[0])); return true; }
+        if (name == "println") { ps->println(a.empty() ? u"" : str(a[0])); return true; }
+        if (name == "flush" || name == "close") { return true; }
+        return false;
+    }
+    if (auto* t = dynamic_cast<JThreadObj*>(obj.get())) {
+        if (sig == "start()V") {
+            t->start(t->target_.is_null() ? t->self_ : t->target_, t->self_);
+            return true;
+        }
+        if (name == "join") { t->join(a.empty() ? 0 : as_long(a[0])); return true; }
+        if (name == "interrupt") { t->interrupt(); return true; }
+        if (name == "isInterrupted") { result = Value(bool_v(t->is_interrupted())); return true; }
+        if (name == "isAlive") { result = Value(bool_v(t->is_alive())); return true; }
+        if (name == "setName") { t->name = to_ascii(jstring_value(a.at(0))); return true; }
+        if (name == "getName") { result = jstr(t->name); return true; }
+        if (name == "setPriority") { t->priority = as_int(a.at(0)); return true; }
+        if (name == "getPriority") { result = Value(t->priority); return true; }
+        if (name == "setDaemon") { t->daemon = truthy(a.at(0)); return true; }
+        if (name == "isDaemon") { result = Value(bool_v(t->daemon)); return true; }
+        return false;
+    }
+    if (auto* st = dynamic_cast<JStreamObj*>(obj.get())) {
+        return stream_call(std::static_pointer_cast<JStreamObj>(obj), name, a, result);
+    }
+    if (auto* c = dynamic_cast<JConnectionObj*>(obj.get())) {
+        return connection_call(std::static_pointer_cast<JConnectionObj>(obj), name, a, result);
+    }
+    (void)owner;
+    return JavaUtil::try_invoke_virtual(recv, name, desc, a, result) ||
+           JavaCollections::try_invoke(recv, name, desc, a, result);
+}
+
+}  // namespace microemu::interp

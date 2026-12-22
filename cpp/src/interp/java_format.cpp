@@ -182,4 +182,82 @@ std::int32_t string_hash(std::u16string_view s) {
     return static_cast<std::int32_t>(h);
 }
 
+std::string to_utf8(std::u16string_view s) {
+    std::string out;
+    out.reserve(s.size());
+    for (std::size_t i = 0; i < s.size(); ++i) {
+        std::uint32_t cp = s[i];
+        if (cp >= 0xD800 && cp <= 0xDBFF && i + 1 < s.size()) {
+            std::uint32_t lo = s[i + 1];
+            if (lo >= 0xDC00 && lo <= 0xDFFF) {
+                cp = 0x10000u + ((cp - 0xD800u) << 10) + (lo - 0xDC00u);
+                ++i;
+            }
+        }
+        if (cp < 0x80) {
+            out.push_back(static_cast<char>(cp));
+        } else if (cp < 0x800) {
+            out.push_back(static_cast<char>(0xC0u | (cp >> 6)));
+            out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
+        } else if (cp < 0x10000) {
+            out.push_back(static_cast<char>(0xE0u | (cp >> 12)));
+            out.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu)));
+            out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
+        } else {
+            out.push_back(static_cast<char>(0xF0u | (cp >> 18)));
+            out.push_back(static_cast<char>(0x80u | ((cp >> 12) & 0x3Fu)));
+            out.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu)));
+            out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
+        }
+    }
+    return out;
+}
+
+std::u16string from_utf8(std::string_view s) {
+    std::u16string out;
+    out.reserve(s.size());
+    std::size_t i = 0;
+    while (i < s.size()) {
+        auto b0 = static_cast<unsigned char>(s[i]);
+        std::uint32_t cp = 0;
+        std::size_t extra = 0;
+        if (b0 < 0x80) {
+            cp = b0;
+        } else if ((b0 & 0xE0) == 0xC0 && i + 1 < s.size()) {
+            cp = b0 & 0x1Fu;
+            extra = 1;
+        } else if ((b0 & 0xF0) == 0xE0 && i + 2 < s.size()) {
+            cp = b0 & 0x0Fu;
+            extra = 2;
+        } else if ((b0 & 0xF8) == 0xF0 && i + 3 < s.size()) {
+            cp = b0 & 0x07u;
+            extra = 3;
+        } else {
+            out.push_back(static_cast<char16_t>(b0));
+            ++i;
+            continue;
+        }
+        bool ok = true;
+        for (std::size_t k = 1; k <= extra; ++k) {
+            auto bk = static_cast<unsigned char>(s[i + k]);
+            if ((bk & 0xC0) != 0x80) { ok = false; break; }
+            cp = (cp << 6) | (bk & 0x3Fu);
+        }
+        if (!ok) {
+            out.push_back(static_cast<char16_t>(b0));
+            ++i;
+            continue;
+        }
+        i += extra + 1;
+        if (cp <= 0xFFFF) {
+            out.push_back(static_cast<char16_t>(cp));
+        } else {
+            cp -= 0x10000u;
+            out.push_back(static_cast<char16_t>(0xD800u + (cp >> 10)));
+            out.push_back(static_cast<char16_t>(0xDC00u + (cp & 0x3FFu)));
+        }
+    }
+    return out;
+}
+
 }  // namespace microemu::interp::java_format
