@@ -35,6 +35,12 @@ public:
     int clip_width() const noexcept { return clip_w_; }
     int clip_height() const noexcept { return clip_h_; }
 
+    // Clip in device pixels, as used by the sprite culling test (no translation removed).
+    int raw_clip_x() const noexcept { return clip_x_; }
+    int raw_clip_y() const noexcept { return clip_y_; }
+    int raw_clip_width() const noexcept { return clip_w_; }
+    int raw_clip_height() const noexcept { return clip_h_; }
+
     // Color as 0x00RRGGBB (MIDP getColor) and the full ARGB value.
     int color() const noexcept { return static_cast<int>(static_cast<std::uint32_t>(color_) & 0x00FFFFFFu); }
     std::uint32_t argb_color() const noexcept { return color_; }
