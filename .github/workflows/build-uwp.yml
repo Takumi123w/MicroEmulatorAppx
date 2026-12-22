@@ -111,3 +111,11 @@ jobs:
         with:
           name: microemu-uwp-cxx-appx
           path: out/appx/**
+
+      - name: Upload generated XAML sources for diagnosis
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: microemu-uwp-cxx-generated
+          path: cpp/uwp/Generated Files/**
+          if-no-files-found: warn
