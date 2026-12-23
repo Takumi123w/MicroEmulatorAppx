@@ -18,6 +18,9 @@
 namespace microemu::interp {
 namespace {
 
+std::int32_t bool_v(bool b) { return b ? 1 : 0; }
+bool truthy(const Value& v) { return as_int(v) != 0; }
+
 Value invoke(Vm& vm, const Value& inner, const char* owner, const char* name, const char* desc,
              std::vector<Value> args) {
     if (inner.is_null()) throw JavaThrow("java/lang/NullPointerException", owner);

@@ -160,24 +160,33 @@ Done in this change:
   `rebuild`, `isKeptUpdated`, `keepUpdated`. With keepUpdated the enumeration is rebuilt
   before each access, so it picks up changes made since its last rebuild.
 
+Verified (expected output pinned in `tests/rt_interp_test.cpp`, from a JVM run where the JDK has the
+class, or from the rt source where it does not):
+- `RtCollections.java`: Vector, Stack, Hashtable, StringBuffer, Objects and seeded Random, including
+  exception paths. Compared with the JDK.
+- `RtHashOrder.java`: Hashtable key/element order, rehash and null handling. Compared with a JVM run of a
+  copy of `Runtime/src/java/util/Hashtable.java` (the rt algorithm, not the JDK's).
+- `RtTimer.java`: Timer/TimerTask validation messages and cancel/schedule state. Compared with the JDK.
+- `RtTimerRun.java`: a periodic task runs until cancelled and then stops (timing-dependent, so only those
+  properties are asserted; stable over repeated runs).
+- `RtStreams.java`: DataOutputStream over a user OutputStream, `size()` over a pre-filled buffer, enum
+  `values`/`valueOf`/`name`/`compareTo` through compiled code.
+- `RtRecords.java`: MIDlet RecordFilter and RecordComparator callbacks through RMS, and the closed-store
+  exception after the handle closes. Uses compile-only MIDP stubs in `tests/midp_stubs/`, which are kept
+  out of the fixtures.
+- `tests/rms_test.cpp`: stores outlive their last handle (MIDP); enumeration after close throws.
+
+Fixed in these passes: `DataOutputStream.size()` counts its own writes; array `clone()` for primitive and
+reference arrays; `String.getBytes()` and `char[]` use the VM's array classes; `StringBuffer(int)` sizes
+the buffer; library objects answer `instanceof` by their class; user subclasses of `TimerTask` keep their
+state; `Hashtable` uses the rt bucket layout and calls the keys' own `hashCode`/`equals`; calls on a boxed
+Integer/Long/Float/Double (kept unboxed by the VM) answer like `java.lang` does; `new Integer(x)` and
+other value boxes no longer come back null from the `new` placeholder; in-memory RMS stores stay cached
+after their last close.
+
 Not done yet:
-- `DataOutputStream` over a user-defined (interpreted) `OutputStream` throws
-  "not supported yet"; only host streams are wired.
-- `DataOutputStream.size()` returns the underlying buffer size, not Java's
-  `written` counter. Differs when wrapping a stream that already has data.
-- Enum: no test runs a compiled enum class end to end (`values()`/`valueOf` on
-  user enums); only `Enum` base methods are pinned.
-- Behaviour of most collection and StringBuffer methods is checked only for
-  their exception paths and existence, not against Java results.
-- `byte[]` is still built as `ArrayObj('B')` in `libraries.cpp` (around line 609).
-  It should be `ByteArray` like everywhere else. The RMS sites in `javax.cpp` are fixed.
-- RMS gaps: a `RecordEnumeration` keeps working after its handle is closed (MIDP
-  would throw); the VM-level dispatch (`javax.cpp`) and the MIDlet callbacks are not
-  covered by a test, only the core in `rms_test`; the C# reference
-  `uwp-template/Interp/Rms.cs` still has the older single-handle model.
-- Not compiled or run on MSVC/ARM yet; the `build-arm-uwp-cxx` job has to run.
-- The UWP shell (`cpp/uwp`) is not updated for these APIs and has not been built
-  since `9bd29ed`.
+- Not compiled or run on MSVC/ARM here; the `build-arm-uwp-cxx` CI job has to run.
+- The UWP shell (`cpp/uwp`, C++/CX) cannot be built on Linux and has not been built since `9bd29ed`.
 
 ## Known open items
 

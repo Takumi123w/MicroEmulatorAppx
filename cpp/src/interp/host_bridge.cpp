@@ -2,7 +2,10 @@
 // javax.microedition and library exception classes.
 #include "interp/host_bridge.hpp"
 
+#include <bit>
+#include <cmath>
 #include <map>
+#include <optional>
 #include <stdexcept>
 
 #include "interp/java_collections.hpp"
@@ -18,6 +21,34 @@
 namespace microemu::interp {
 
 namespace {
+
+template <typename T>
+Ref clone_prim(const Ref& r) {
+    if (auto* p = dynamic_cast<PrimArray<T>*>(r.get())) {
+        auto c = std::make_shared<PrimArray<T>>(p->data.size());
+        c->data = p->data;
+        return c;
+    }
+    return nullptr;
+}
+
+// Java array clone(): a shallow copy of a primitive or reference array. Null for other objects
+// (and for the generic ArrayObj, which has its own branch).
+Ref clone_array(const Ref& r) {
+    if (auto c = clone_prim<std::int8_t>(r)) return c;
+    if (auto c = clone_prim<std::uint16_t>(r)) return c;
+    if (auto c = clone_prim<std::int16_t>(r)) return c;
+    if (auto c = clone_prim<std::int32_t>(r)) return c;
+    if (auto c = clone_prim<std::int64_t>(r)) return c;
+    if (auto c = clone_prim<float>(r)) return c;
+    if (auto c = clone_prim<double>(r)) return c;
+    if (auto* ra = dynamic_cast<RefArray*>(r.get())) {
+        auto c = std::make_shared<RefArray>(ra->data.size());
+        c->data = ra->data;
+        return c;
+    }
+    return nullptr;
+}
 
 const std::map<std::string, std::string>& throwable_parent() {
     static const std::map<std::string, std::string> m = {
@@ -191,6 +222,60 @@ std::string HostLibrary::runtime_class_name(const Value& v) {
     return "java/lang/Object";
 }
 
+// Library supertypes of a host runtime class (CLDC-visible hierarchy). nullopt when the class is
+// not in the table, so callers keep their own rules.
+std::optional<bool> runtime_class_is_a(const std::string& runtime_class, const std::string& cn) {
+    const std::string& rc = runtime_class;
+    if (rc == "java/lang/Integer" || rc == "java/lang/Boolean" || rc == "java/lang/Byte" ||
+        rc == "java/lang/Short" || rc == "java/lang/Character") {
+        return cn == rc || cn == "java/lang/Number" || cn == "java/lang/Comparable";
+    }
+    if (rc == "java/lang/Thread") return cn == "java/lang/Thread" || cn == "java/lang/Runnable";
+    if (rc == "java/io/PrintStream") {
+        return cn == "java/io/PrintStream" || cn == "java/io/OutputStream" || cn == "java/lang/Object";
+    }
+    if (rc == "java/util/Vector") {
+        return cn == "java/util/Vector" || cn == "java/util/List" || cn == "java/util/Collection" ||
+               cn == "java/lang/Cloneable" || cn == "java/io/Serializable";
+    }
+    if (rc == "java/util/Stack") {
+        return cn == "java/util/Stack" || cn == "java/util/Vector" || cn == "java/util/List" ||
+               cn == "java/util/Collection" || cn == "java/lang/Cloneable" || cn == "java/io/Serializable";
+    }
+    if (rc == "java/util/ArrayList" || rc == "java/util/LinkedList") {
+        return cn == rc || cn == "java/util/List" || cn == "java/util/Collection" ||
+               cn == "java/lang/Cloneable" || cn == "java/io/Serializable";
+    }
+    if (rc == "java/util/HashSet") {
+        return cn == "java/util/HashSet" || cn == "java/util/Set" || cn == "java/util/Collection" ||
+               cn == "java/lang/Cloneable" || cn == "java/io/Serializable";
+    }
+    if (rc == "java/util/HashMap") {
+        return cn == "java/util/HashMap" || cn == "java/util/Map" ||
+               cn == "java/lang/Cloneable" || cn == "java/io/Serializable";
+    }
+    if (rc == "java/util/Hashtable") {
+        return cn == "java/util/Hashtable" || cn == "java/util/Dictionary" || cn == "java/util/Map" ||
+               cn == "java/lang/Cloneable" || cn == "java/io/Serializable";
+    }
+    if (rc == "java/util/Properties") {
+        return cn == "java/util/Properties" || cn == "java/util/Hashtable" ||
+               cn == "java/util/Dictionary" || cn == "java/util/Map";
+    }
+    if (rc == "java/util/GregorianCalendar" || rc == "java/util/Calendar") {
+        return cn == "java/util/GregorianCalendar" || cn == "java/util/Calendar" ||
+               cn == "java/lang/Comparable" || cn == "java/lang/Cloneable";
+    }
+    if (rc == "java/util/Date") {
+        return cn == "java/util/Date" || cn == "java/lang/Comparable" || cn == "java/lang/Cloneable";
+    }
+    if (rc == "java/util/StringTokenizer") return cn == "java/util/StringTokenizer" || cn == "java/util/Enumeration";
+    if (rc == "java/util/Timer") return cn == "java/util/Timer";
+    if (rc == "java/util/TimerTask") return cn == "java/util/TimerTask" || cn == "java/lang/Runnable";
+    if (cn == rc || cn == "java/lang/Object") return true;
+    return std::nullopt;
+}
+
 bool HostLibrary::is_host_instance(const Value& v, const std::string& cn) {
     if (v.is_null()) return false;
     const auto& obj = v.as_ref();
@@ -215,6 +300,12 @@ bool HostLibrary::is_host_instance(const Value& v, const std::string& cn) {
                (jc->name.rfind("[", 0) == 0 && cn == "java/lang/Object");
     }
     if (auto* lam = dynamic_cast<JLambda*>(obj.get())) return cn == "java/lang/Object" || cn == lam->sam_name;
+    if (auto* ho0 = dynamic_cast<HostObj*>(obj.get()); !ho0) {
+        if (const char* jn = obj->java_class_name(); jn && jn[0] != '\0' && jn[0] != '[') {
+            if (cn == jn || cn == "java/lang/Object") return true;
+            if (auto r = runtime_class_is_a(jn, cn)) return *r;
+        }
+    }
     if (auto* ho = dynamic_cast<HostObj*>(obj.get())) {
         if (Javax::is_host_class(ho->runtime_class)) {
             // javax.microedition superclass hierarchy.
@@ -232,55 +323,8 @@ bool HostLibrary::is_host_instance(const Value& v, const std::string& cn) {
             }
             return false;
         }
-        const std::string& rc = ho->runtime_class;
-        if (rc == "java/lang/Integer" || rc == "java/lang/Boolean" || rc == "java/lang/Byte" ||
-            rc == "java/lang/Short" || rc == "java/lang/Character") {
-            return cn == rc || cn == "java/lang/Number" || cn == "java/lang/Comparable";
-        }
-        if (rc == "java/lang/Thread") return cn == "java/lang/Thread" || cn == "java/lang/Runnable";
-        if (rc == "java/io/PrintStream") {
-            return cn == "java/io/PrintStream" || cn == "java/io/OutputStream" || cn == "java/lang/Object";
-        }
-        if (rc == "java/util/Vector") {
-            return cn == "java/util/Vector" || cn == "java/util/List" || cn == "java/util/Collection" ||
-                   cn == "java/lang/Cloneable" || cn == "java/io/Serializable";
-        }
-        if (rc == "java/util/Stack") {
-            return cn == "java/util/Stack" || cn == "java/util/Vector" || cn == "java/util/List" ||
-                   cn == "java/util/Collection" || cn == "java/lang/Cloneable" || cn == "java/io/Serializable";
-        }
-        if (rc == "java/util/ArrayList" || rc == "java/util/LinkedList") {
-            return cn == rc || cn == "java/util/List" || cn == "java/util/Collection" ||
-                   cn == "java/lang/Cloneable" || cn == "java/io/Serializable";
-        }
-        if (rc == "java/util/HashSet") {
-            return cn == "java/util/HashSet" || cn == "java/util/Set" || cn == "java/util/Collection" ||
-                   cn == "java/lang/Cloneable" || cn == "java/io/Serializable";
-        }
-        if (rc == "java/util/HashMap") {
-            return cn == "java/util/HashMap" || cn == "java/util/Map" ||
-                   cn == "java/lang/Cloneable" || cn == "java/io/Serializable";
-        }
-        if (rc == "java/util/Hashtable") {
-            return cn == "java/util/Hashtable" || cn == "java/util/Dictionary" || cn == "java/util/Map" ||
-                   cn == "java/lang/Cloneable" || cn == "java/io/Serializable";
-        }
-        if (rc == "java/util/Properties") {
-            return cn == "java/util/Properties" || cn == "java/util/Hashtable" ||
-                   cn == "java/util/Dictionary" || cn == "java/util/Map";
-        }
-        if (rc == "java/util/GregorianCalendar" || rc == "java/util/Calendar") {
-            return cn == "java/util/GregorianCalendar" || cn == "java/util/Calendar" ||
-                   cn == "java/lang/Comparable" || cn == "java/lang/Cloneable";
-        }
-        if (rc == "java/util/Date") {
-            return cn == "java/util/Date" || cn == "java/lang/Comparable" || cn == "java/lang/Cloneable";
-        }
-        if (rc == "java/util/StringTokenizer") return cn == "java/util/StringTokenizer" || cn == "java/util/Enumeration";
-        if (rc == "java/util/Timer") return cn == "java/util/Timer";
-        if (rc == "java/util/TimerTask") return cn == "java/util/TimerTask" || cn == "java/lang/Runnable";
-        if (cn == rc || cn == "java/lang/Object") return true;
-        if (auto* fs = ho->as<JFilterStreamObj>()) {
+        if (auto r = runtime_class_is_a(ho->runtime_class, cn)) return *r;
+        if (auto* fs = ho->has_cast() ? ho->as<JFilterStreamObj>() : nullptr) {
             if (fs->java_class == "java/io/DataInputStream") return cn == "java/io/InputStream";
             if (fs->java_class == "java/io/DataOutputStream") return cn == "java/io/OutputStream";
             return false;  // InputStreamReader stands alone in CLDC
@@ -544,8 +588,11 @@ Value HostLibrary::invoke_virtual_on_object(Vm& vm, JObject& obj, const std::str
                      " owner=" + owner + " sig=" + name + desc);
             throw std::runtime_error("MissingMethodException: " + owner + "." + name + desc);
         }
-        Value hv = jthread_host_value(obj.host, obj.host_class);
+        // Library object the class extends (Thread, TimerTask, ...): dispatch on the object itself.
+        Value direct(obj.host);
         Value r;
+        if (Libraries::try_invoke_virtual(direct, owner, name, desc, args, r)) return r;
+        Value hv = jthread_host_value(obj.host, obj.host_class);
         if (Libraries::try_invoke_virtual(hv, owner, name, desc, args, r)) return r;
         Vm::log("[MissingMethod] recv=JObject(host) host_class=" + obj.host_class +
                  " owner=" + owner + " sig=" + name + desc);
@@ -576,10 +623,96 @@ Value HostLibrary::invoke_virtual_on_object(Vm& vm, JObject& obj, const std::str
                              " on " + (obj.cls ? obj.cls->name : "?"));
 }
 
+// Object methods on a primitive value. The VM keeps a boxed Integer/Long/Float/Double as the raw
+// primitive, so these answer as java.lang.Integer etc. do (hashCode, equals, toString, compareTo and
+// the xxxValue conversions).
+bool boxed_primitive_call(const Value& recv, const std::string& name, const std::string& desc,
+                          const std::vector<Value>& a, Value& result) {
+    const std::string sig = name + desc;
+    auto text = [](std::string s) { return make_jstring(java_format::from_utf8(s)); };
+    auto cmp = [](auto x, auto y) -> std::int32_t { return x < y ? -1 : (x > y ? 1 : 0); };
+    if (recv.is_int()) {
+        const std::int32_t v = recv.as_int();
+        if (sig == "hashCode()I") { result = Value(v); return true; }
+        if (sig == "equals(Ljava/lang/Object;)Z") { result = Value(static_cast<std::int32_t>(!a.empty() && a[0].is_int() && a[0].as_int() == v)); return true; }
+        if (sig == "toString()Ljava/lang/String;") { result = text(std::to_string(v)); return true; }
+        if (sig == "compareTo(Ljava/lang/Object;)I") { result = Value(cmp(v, as_int(a.at(0)))); return true; }
+        if (sig == "intValue()I") { result = Value(v); return true; }
+        if (sig == "longValue()J") { result = Value(static_cast<std::int64_t>(v)); return true; }
+        if (sig == "doubleValue()D") { result = Value(static_cast<double>(v)); return true; }
+        if (sig == "floatValue()F") { result = Value(static_cast<float>(v)); return true; }
+        return false;
+    }
+    if (recv.is_long()) {
+        const std::int64_t v = recv.as_long();
+        if (sig == "hashCode()I") {
+            result = Value(static_cast<std::int32_t>(static_cast<std::uint64_t>(v) ^ (static_cast<std::uint64_t>(v) >> 32)));
+            return true;
+        }
+        if (sig == "equals(Ljava/lang/Object;)Z") { result = Value(static_cast<std::int32_t>(!a.empty() && a[0].is_long() && a[0].as_long() == v)); return true; }
+        if (sig == "toString()Ljava/lang/String;") { result = text(std::to_string(v)); return true; }
+        if (sig == "compareTo(Ljava/lang/Object;)I") { result = Value(cmp(v, as_long(a.at(0)))); return true; }
+        if (sig == "intValue()I") { result = Value(static_cast<std::int32_t>(v)); return true; }
+        if (sig == "longValue()J") { result = Value(v); return true; }
+        if (sig == "doubleValue()D") { result = Value(static_cast<double>(v)); return true; }
+        if (sig == "floatValue()F") { result = Value(static_cast<float>(v)); return true; }
+        return false;
+    }
+    if (recv.is_double()) {
+        const double v = recv.as_double();
+        // Double.doubleToLongBits: NaN has one canonical bit pattern.
+        const std::uint64_t bits = std::isnan(v) ? 0x7ff8000000000000ULL : std::bit_cast<std::uint64_t>(v);
+        if (sig == "hashCode()I") { result = Value(static_cast<std::int32_t>(bits ^ (bits >> 32))); return true; }
+        if (sig == "equals(Ljava/lang/Object;)Z") {
+            const bool same = !a.empty() && a[0].is_double() &&
+                              (std::isnan(v) ? std::isnan(a[0].as_double()) : (std::bit_cast<std::uint64_t>(a[0].as_double()) == bits));
+            result = Value(static_cast<std::int32_t>(same));
+            return true;
+        }
+        if (sig == "toString()Ljava/lang/String;") { result = text(java_format::to_string(v)); return true; }
+        if (sig == "compareTo(Ljava/lang/Object;)I") {
+            const double o = as_double(a.at(0));
+            if (v < o) { result = Value(-1); return true; }
+            if (v > o) { result = Value(1); return true; }
+            const std::uint64_t ob = std::isnan(o) ? 0x7ff8000000000000ULL : std::bit_cast<std::uint64_t>(o);
+            result = Value(bits == ob ? 0 : (bits < ob ? -1 : 1));
+            return true;
+        }
+        if (sig == "doubleValue()D") { result = Value(v); return true; }
+        if (sig == "floatValue()F") { result = Value(static_cast<float>(v)); return true; }
+        if (sig == "intValue()I") { result = Value(static_cast<std::int32_t>(v)); return true; }
+        if (sig == "longValue()J") { result = Value(static_cast<std::int64_t>(v)); return true; }
+        return false;
+    }
+    if (recv.is_float()) {
+        const float v = recv.as_float();
+        const std::uint32_t bits = std::isnan(v) ? 0x7fc00000u : std::bit_cast<std::uint32_t>(v);
+        if (sig == "hashCode()I") { result = Value(static_cast<std::int32_t>(bits)); return true; }
+        if (sig == "equals(Ljava/lang/Object;)Z") {
+            const bool same = !a.empty() && a[0].is_float() &&
+                              (std::isnan(v) ? std::isnan(a[0].as_float()) : (std::bit_cast<std::uint32_t>(a[0].as_float()) == bits));
+            result = Value(static_cast<std::int32_t>(same));
+            return true;
+        }
+        if (sig == "toString()Ljava/lang/String;") { result = text(java_format::to_string_float(v)); return true; }
+        if (sig == "floatValue()F") { result = Value(v); return true; }
+        if (sig == "doubleValue()D") { result = Value(static_cast<double>(v)); return true; }
+        if (sig == "intValue()I") { result = Value(static_cast<std::int32_t>(v)); return true; }
+        if (sig == "longValue()J") { result = Value(static_cast<std::int64_t>(v)); return true; }
+        return false;
+    }
+    return false;
+}
+
 Value HostLibrary::invoke_virtual(Vm& vm, const Value& recv, const std::string& owner,
                                  const std::string& name, const std::string& desc,
                                  const std::vector<Value>& args) {
     if (recv.is_null()) throw JavaThrow("java/lang/NullPointerException", owner + "." + name);
+    if (!recv.is_ref()) {
+        Value prim;
+        if (boxed_primitive_call(recv, name, desc, args, prim)) return prim;
+        throw std::runtime_error("MissingMethodException: " + owner + "." + name + desc);
+    }
     const std::string sig = name + desc;
     std::shared_ptr<JClassObj> cls_holder;
     JClassObj* cls = dynamic_cast<JClassObj*>(recv.as_ref().get());
@@ -673,6 +806,9 @@ Value HostLibrary::invoke_virtual(Vm& vm, const Value& recv, const std::string& 
         if (Libraries::try_string(s->value, name, desc, args, r)) return r;
         throw std::runtime_error("MissingMethodException: String." + sig);
     }
+    if (sig == "clone()Ljava/lang/Object;") {
+        if (auto c = clone_array(recv.as_ref())) return Value(c);
+    }
     if (auto* arr = dynamic_cast<ArrayObj*>(recv.as_ref().get())) {
         (void)arr;
         if (sig == "clone()Ljava/lang/Object;") {
@@ -710,7 +846,7 @@ Value HostLibrary::invoke_virtual(Vm& vm, const Value& recv, const std::string& 
         if (handled) return om;
     }
     if (auto* ho = dynamic_cast<HostObj*>(recv.as_ref().get())) {
-        if (auto* fs = ho->as<JFilterStreamObj>()) {
+        if (auto* fs = ho->has_cast() ? ho->as<JFilterStreamObj>() : nullptr) {
             Value r;
             if (Libraries::try_invoke_filter_stream(vm, std::shared_ptr<JFilterStreamObj>(ho->payload, fs),
                                                     name, desc, args, r)) {
@@ -725,9 +861,23 @@ Value HostLibrary::invoke_virtual(Vm& vm, const Value& recv, const std::string& 
                 }
             }
         }
+        if (ho->runtime_class == "java/io/DataOutputStream") {
+            if (auto* st = ho->as<JStreamObj>()) {
+                if (name == "size" && desc == "()I") {
+                    return Value(static_cast<std::int32_t>(ho->written));
+                }
+                auto target = std::shared_ptr<JStreamObj>(ho->payload, st);
+                const std::size_t before = target->data.size();
+                Value r;
+                if (Libraries::try_invoke_virtual(Value(target), owner, name, desc, args, r)) {
+                    ho->written += target->data.size() - before;
+                    return r;
+                }
+            }
+        }
         if (ho->runtime_class == "java/io/DataInputStream" ||
-            ho->runtime_class == "java/io/DataOutputStream" ||
-            ho->runtime_class == "java/io/ByteArrayInputStream") {
+            ho->runtime_class == "java/io/ByteArrayInputStream" ||
+            ho->runtime_class == "java/io/ByteArrayOutputStream") {
             if (auto* st = ho->as<JStreamObj>()) {
                 Value r;
                 if (Libraries::try_invoke_virtual(Value(std::shared_ptr<JStreamObj>(ho->payload, st)),
@@ -786,9 +936,8 @@ Value HostLibrary::invoke_virtual(Vm& vm, const Value& recv, const std::string& 
 
 namespace microemu::interp {
 
-Ref LibraryHost::new_library(Vm& vm, const std::string& cls, const std::string& desc, const std::vector<Value>& args) {
-    Value v = HostLibrary::new_library(vm, cls, desc, args);
-    return v.is_ref() ? v.as_ref() : Ref();
+Value LibraryHost::new_library(Vm& vm, const std::string& cls, const std::string& desc, const std::vector<Value>& args) {
+    return HostLibrary::new_library(vm, cls, desc, args);
 }
 
 Value LibraryHost::invoke_static(Vm& vm, const std::string& owner, const std::string& name, const std::string& desc,

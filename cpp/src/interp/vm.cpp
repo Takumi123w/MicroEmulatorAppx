@@ -410,9 +410,9 @@ int Vm::find_handler(const JMethod& m, int at, const Ref& ex) {
 }
 
 void Vm::replace_ref(std::vector<Value>& stack, std::size_t sp, std::vector<Value>& locals, const Ref& old_ref,
-                     const Ref& new_ref) {
+                     const Value& new_value) {
     auto swap_in = [&](Value& v) {
-        if (v.is_ref() && v.as_ref() == old_ref) v = Value(new_ref);
+        if (v.is_ref() && v.as_ref() == old_ref) v = new_value;
     };
     for (std::size_t i = 0; i < sp && i < stack.size(); ++i) swap_in(stack[i]);
     for (Value& v : locals) swap_in(v);

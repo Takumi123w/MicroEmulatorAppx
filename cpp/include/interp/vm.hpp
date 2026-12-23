@@ -44,7 +44,8 @@ public:
     virtual ~HostBridge() = default;
 
     // `new X` of a library class followed by its <init>. Returns the constructed host object.
-    virtual Ref new_library(Vm& vm, const std::string& cls, const std::string& desc, const std::vector<Value>& args) = 0;
+    // Built object of a library class. Boxed Integer/Long/Float/Double come back as primitive values.
+    virtual Value new_library(Vm& vm, const std::string& cls, const std::string& desc, const std::vector<Value>& args) = 0;
     virtual Value invoke_static(Vm& vm, const std::string& owner, const std::string& name, const std::string& desc,
                                 const std::vector<Value>& args) = 0;
     virtual Value invoke_virtual(Vm& vm, const Value& recv, const std::string& owner, const std::string& name,
@@ -131,7 +132,7 @@ public:
 
     // Replaces every reference to `old_ref` in the stack prefix and locals (uninitialised `new` placeholders).
     static void replace_ref(std::vector<Value>& stack, std::size_t sp, std::vector<Value>& locals, const Ref& old_ref,
-                            const Ref& new_ref);
+                            const Value& new_value);
 
 private:
     ClassTable& classes_;

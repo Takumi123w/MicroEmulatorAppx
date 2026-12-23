@@ -95,8 +95,10 @@ public:
     using Filter = std::function<bool(const RecordBytes&)>;
     using Comparator = std::function<int(const RecordBytes&, const RecordBytes&)>;
 
+    // `alive` is the owning handle's open flag (false once that handle is closed). Null means the
+    // enumeration is not tied to a handle.
     JRecordEnumeration(std::shared_ptr<const JRecordStore> store, Filter filter, Comparator comparator,
-                       bool keep_updated = false);
+                       bool keep_updated = false, std::shared_ptr<const bool> alive = nullptr);
 
     bool has_next();
     bool has_previous();
@@ -105,19 +107,22 @@ public:
     int previous_record_id();
     RecordBytes previous_record();
     int num_records();
-    void reset() noexcept { pos_ = 0; }
+    void reset();
     // Re-applies filter and comparator. The position is kept, clamped to the new size.
     void rebuild();
-    bool is_kept_updated() const noexcept { return keep_updated_; }
+    bool is_kept_updated() const;
     void set_keep_updated(bool on);
     void destroy() noexcept {}
 
 private:
+    // MIDP: every use after the store is closed throws RecordStoreNotOpenException.
+    void require_open() const;
     void sync() {
         if (keep_updated_) rebuild();
     }
 
     std::shared_ptr<const JRecordStore> store_;
+    std::shared_ptr<const bool> alive_;
     Filter filter_;
     Comparator comparator_;
     std::vector<int> ids_;
@@ -133,6 +138,7 @@ public:
     JRecordStoreHandle(std::shared_ptr<JRecordStore> store, RecordStores* owner);
 
     bool is_open() const noexcept { return open_; }
+    std::shared_ptr<const bool> alive() const noexcept { return alive_; }
     // The shared store. Throws RecordStoreNotOpenException when this handle is closed.
     std::shared_ptr<JRecordStore> store() const;
     const std::string& name() const;
@@ -148,6 +154,8 @@ private:
     std::shared_ptr<JRecordStore> store_;
     RecordStores* owner_;
     bool open_ = true;
+    // Shared with the RecordEnumerations made from this handle; cleared on close.
+    std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
     std::vector<std::pair<const void*, int>> listeners_;  // key -> observer token
 };
 

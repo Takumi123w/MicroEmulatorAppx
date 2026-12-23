@@ -1228,7 +1228,7 @@ std::optional<Value> Javax::invoke_on_host(Vm& vm, const Value& recv, const std:
             }
             return wrap("javax/microedition/rms/RecordEnumeration",
                         std::make_shared<JRecordEnumeration>(store, std::move(filter), std::move(comparator),
-                                                             as_int(a[2]) != 0));
+                                                             as_int(a[2]) != 0, handle->alive()));
         }
     }
     if (cls == "javax/microedition/rms/RecordEnumeration") {

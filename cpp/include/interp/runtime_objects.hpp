@@ -67,6 +67,9 @@ public:
     HostObj(std::string runtime_class, std::shared_ptr<void> payload, CastFn cast = {})
         : runtime_class(std::move(runtime_class)), payload(std::move(payload)), cast_(std::move(cast)) {}
 
+    // True when this host object was built with a type-checked cast (see make_filter_host).
+    bool has_cast() const noexcept { return static_cast<bool>(cast_); }
+
     template <typename T>
     T* as() const noexcept {
         return cast_ ? static_cast<T*>(cast_(typeid(T))) : static_cast<T*>(payload.get());
@@ -76,6 +79,9 @@ public:
 
     std::string runtime_class;
     std::shared_ptr<void> payload;
+    // DataOutputStream.size(): bytes written through this wrapper. A wrapper can share its target
+    // buffer with others (DataOutputStream over a ByteArrayOutputStream), so this is per wrapper.
+    std::size_t written = 0;
 
 private:
     CastFn cast_;

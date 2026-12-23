@@ -467,7 +467,7 @@ bool JavaCollections::try_invoke(const Value& recv, const std::string& name, con
                 return true;
             }
             if (auto* other = dynamic_cast<JHashtableObj*>(args[0].as_ref().get())) {
-                for (const auto& kv : other->entries) map->entries[kv.first] = kv.second;
+                for (const auto& kv : other->pairs()) map->entries[kv.first] = kv.second;
                 return true;
             }
             return false;

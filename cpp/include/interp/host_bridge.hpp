@@ -40,7 +40,7 @@ public:
 // The VM's HostBridge, backed by the ported library layer (HostLibrary).
 class LibraryHost final : public HostBridge {
 public:
-    Ref new_library(Vm& vm, const std::string& cls, const std::string& desc, const std::vector<Value>& args) override;
+    Value new_library(Vm& vm, const std::string& cls, const std::string& desc, const std::vector<Value>& args) override;
     Value invoke_static(Vm& vm, const std::string& owner, const std::string& name, const std::string& desc,
                         const std::vector<Value>& args) override;
     Value invoke_virtual(Vm& vm, const Value& recv, const std::string& owner, const std::string& name,

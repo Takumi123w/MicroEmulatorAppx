@@ -12,6 +12,7 @@
 #include <optional>
 #include <random>
 #include <string>
+#include <utility>
 #include <thread>
 #include <unordered_map>
 #include <vector>
@@ -58,10 +59,34 @@ private:
     std::int32_t next_locked(int bits);
 };
 
+// java.util.Hashtable with the layout of Runtime/src/java/util/Hashtable.java: chained buckets
+// indexed by key.hashCode() % length, the newest entry at the head of its chain (index 0), and a
+// rehash to 2n+1 when the count reaches the table length. Iteration is bucket order, chain head
+// first, so keys()/elements() come out in the same order as the rt.
 class JHashtableObj final : public Object {
 public:
+    struct Entry {
+        std::int32_t hash;
+        Value key;
+        Value value;
+    };
+    using Chain = std::vector<Entry>;
+
+    explicit JHashtableObj(std::size_t capacity = 11) : table(capacity == 0 ? 1 : capacity) {}
     const char* java_class_name() const noexcept override { return "java/util/Hashtable"; }
-    std::unordered_map<Value, Value, ValueHash, ValueEqual> entries;
+
+    // (key, value) pairs in rt iteration order.
+    std::vector<std::pair<Value, Value>> pairs() const {
+        std::vector<std::pair<Value, Value>> out;
+        out.reserve(count);
+        for (const auto& chain : table) {
+            for (const auto& e : chain) out.emplace_back(e.key, e.value);
+        }
+        return out;
+    }
+
+    std::vector<Chain> table;
+    std::size_t count = 0;
 };
 
 class JPrintStreamObj final : public Object {

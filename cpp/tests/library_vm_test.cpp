@@ -51,9 +51,8 @@ int main() {
 
     // A library object: StringBuilder built with new + <init>, then used through virtual calls.
     {
-        Ref sb = host.new_library(vm, "java/lang/StringBuilder", "()V", {});
-        CHECK(sb != nullptr);
-        Value recv(sb);
+        Value recv = host.new_library(vm, "java/lang/StringBuilder", "()V", {});
+        CHECK(recv.is_ref() && recv.as_ref() != nullptr);
         vm.invoke_virtual_internal(182, recv, "java/lang/StringBuilder", "append",
                                    "(Ljava/lang/String;)Ljava/lang/StringBuilder;", {make_jstring(u"abc")});
         Value text = vm.invoke_virtual_internal(182, recv, "java/lang/StringBuilder", "toString",

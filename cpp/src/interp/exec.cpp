@@ -744,7 +744,7 @@ Value run(Vm& vm, JMethod& m, std::vector<Value> locals) {
                             if (op == 183 && mr.name == "<init>" && uninit != nullptr) {
                                 // `new` of a library class: build the host object and patch the placeholder.
                                 Ref old_ref = recv.as_ref();
-                                Ref host_obj = vm.host().new_library(vm, uninit->cls, mr.desc, args);
+                                Value host_obj = vm.host().new_library(vm, uninit->cls, mr.desc, args);
                                 Vm::replace_ref(stack, sp, locals, old_ref, host_obj);
                             } else {
                                 res = vm.invoke_virtual_internal(op, recv, mr.owner, mr.name, mr.desc, args);

@@ -202,13 +202,29 @@ void JRecordStore::deserialize(const RecordBytes& data) {
 // ---------------------------------------------------------------------------------------------
 
 JRecordEnumeration::JRecordEnumeration(std::shared_ptr<const JRecordStore> store, Filter filter,
-                                       Comparator comparator, bool keep_updated)
-    : store_(std::move(store)), filter_(std::move(filter)), comparator_(std::move(comparator)),
-      keep_updated_(keep_updated) {
+                                       Comparator comparator, bool keep_updated,
+                                       std::shared_ptr<const bool> alive)
+    : store_(std::move(store)), alive_(std::move(alive)), filter_(std::move(filter)),
+      comparator_(std::move(comparator)), keep_updated_(keep_updated) {
     rebuild();
 }
 
+void JRecordEnumeration::require_open() const {
+    if (alive_ && !*alive_) throw JavaThrow(kNotOpen, std::nullopt);
+}
+
+void JRecordEnumeration::reset() {
+    require_open();
+    pos_ = 0;
+}
+
+bool JRecordEnumeration::is_kept_updated() const {
+    require_open();
+    return keep_updated_;
+}
+
 void JRecordEnumeration::rebuild() {
+    require_open();
     ids_.clear();
     for (const int id : store_->record_ids()) {
         if (filter_ && !filter_(store_->raw_record(id))) continue;
@@ -225,45 +241,53 @@ void JRecordEnumeration::rebuild() {
 }
 
 void JRecordEnumeration::set_keep_updated(bool on) {
+    require_open();
     keep_updated_ = on;
     if (on) rebuild();
 }
 
 bool JRecordEnumeration::has_next() {
+    require_open();
     sync();
     return pos_ < ids_.size();
 }
 
 bool JRecordEnumeration::has_previous() {
+    require_open();
     sync();
     return pos_ > 0;
 }
 
 int JRecordEnumeration::next_record_id() {
+    require_open();
     sync();
     if (pos_ >= ids_.size()) throw JavaThrow(kInvalidRecordId, std::nullopt);
     return ids_[pos_++];
 }
 
 RecordBytes JRecordEnumeration::next_record() {
+    require_open();
     sync();
     if (pos_ >= ids_.size()) throw JavaThrow(kInvalidRecordId, std::nullopt);
     return store_->raw_record(ids_[pos_++]);
 }
 
 int JRecordEnumeration::previous_record_id() {
+    require_open();
     sync();
     if (pos_ == 0) throw JavaThrow(kInvalidRecordId, std::nullopt);
     return ids_[--pos_];
 }
 
 RecordBytes JRecordEnumeration::previous_record() {
+    require_open();
     sync();
     if (pos_ == 0) throw JavaThrow(kInvalidRecordId, std::nullopt);
     return store_->raw_record(ids_[--pos_]);
 }
 
 int JRecordEnumeration::num_records() {
+    require_open();
     sync();
     return static_cast<int>(ids_.size());
 }
@@ -305,6 +329,7 @@ void JRecordStoreHandle::remove_listener(const void* key) {
 void JRecordStoreHandle::close() {
     if (!open_) return;
     open_ = false;
+    *alive_ = false;
     for (const auto& l : listeners_) store_->remove_observer(l.second);
     listeners_.clear();
     owner_->release(store_);
@@ -353,6 +378,8 @@ void RecordStores::release(const std::shared_ptr<JRecordStore>& store) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (store->open_count_ > 0) --store->open_count_;
     if (store->open_count_ > 0) return;
+    // With no host persistence the registry holds the only copy, so the store stays cached.
+    if (!save) return;
     const auto it = stores_.find(store->name());
     if (it == stores_.end() || it->second != store) return;  // already dropped by reset()
     stores_.erase(it);

@@ -41,7 +41,7 @@ std::string library_parent(const std::string& name) {
 
 class StubHost final : public HostBridge {
 public:
-    Ref new_library(Vm&, const std::string& cls, const std::string&, const std::vector<Value>&) override {
+    Value new_library(Vm&, const std::string& cls, const std::string&, const std::vector<Value>&) override {
         throw JavaThrow("java/lang/UnsupportedOperationException", "new " + cls);
     }
     Value invoke_static(Vm&, const std::string& owner, const std::string& name, const std::string&,

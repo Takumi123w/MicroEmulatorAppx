@@ -280,12 +280,17 @@ int main() {
     run("timer_and_timertask", [&] {
         Value timer = neu("java/util/Timer", "()V", {});
         Value task = neu("java/util/TimerTask", "()V", {});
-        CHECK(vc(task, "java/util/TimerTask", "cancel", "()Z", {}).as_int() == 1);
+        // Runtime/src TimerTask.cancel: true only for a task that is scheduled and not cancelled.
         CHECK(vc(task, "java/util/TimerTask", "cancel", "()Z", {}).as_int() == 0);
+        Value pending = neu("java/util/TimerTask", "()V", {});
+        vc(timer, "java/util/Timer", "schedule", "(Ljava/util/TimerTask;J)V", {pending, J(60000)});
+        CHECK(vc(pending, "java/util/TimerTask", "cancel", "()Z", {}).as_int() == 1);
+        CHECK(vc(pending, "java/util/TimerTask", "cancel", "()Z", {}).as_int() == 0);
         CHECK(class_of_throw([&] {
                   vc(timer, "java/util/Timer", "schedule", "(Ljava/util/TimerTask;J)V", {task, J(10)});
               }) == "java/lang/IllegalStateException");
-        CHECK(vc(timer, "java/util/Timer", "purge", "()I", {}).as_int() == 0);
+        // purge() removes the cancelled task still queued from the schedule above.
+        CHECK(vc(timer, "java/util/Timer", "purge", "()I", {}).as_int() == 1);
         vc(timer, "java/util/Timer", "cancel", "()V", {});
     });
 

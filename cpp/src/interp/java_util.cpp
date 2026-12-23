@@ -552,6 +552,16 @@ JTimerObj::~JTimerObj() {
     }
 }
 
+// The TimerTask state of a task: the JTimerTaskObj itself, or the one a user subclass carries as host.
+JTimerTaskObj* timer_task_state(const Value& task) {
+    if (!task.is_ref() || !task.as_ref()) return nullptr;
+    if (auto* tt = dynamic_cast<JTimerTaskObj*>(task.as_ref().get())) return tt;
+    if (auto* jo = dynamic_cast<JObject*>(task.as_ref().get())) {
+        return dynamic_cast<JTimerTaskObj*>(jo->host.get());
+    }
+    return nullptr;
+}
+
 void JTimerObj::invoke_task_run(const Value& task_arg, Vm* vm) {
     Value task = task_arg;
     if (task.is_null() || !task.is_ref()) return;
@@ -563,6 +573,10 @@ void JTimerObj::invoke_task_run(const Value& task_arg, Vm* vm) {
         } else {
             return;
         }
+    }
+    if (auto* st = timer_task_state(task)) {
+        std::lock_guard<std::mutex> lock(st->mutex);
+        if (st->cancelled) return;
     }
     if (!vm || vm->stopped()) return;
     try {
@@ -582,6 +596,7 @@ void JTimerObj::worker_loop() {
         Vm* run_vm = nullptr;
         std::size_t task_idx = static_cast<std::size_t>(-1);
         std::uint64_t task_seq = 0;
+        bool task_one_shot = false;
 
         {
             std::unique_lock<std::mutex> lock(mutex_);
@@ -612,13 +627,17 @@ void JTimerObj::worker_loop() {
             tasks_[task_idx].executing = true;
             task_to_run = tasks_[task_idx].task;
             task_seq = tasks_[task_idx].seq;
+            task_one_shot = tasks_[task_idx].period.count() <= 0;
             run_vm = vm_ ? vm_ : Vm::current;
         }
 
         if (task_to_run.is_ref()) {
-            if (auto* tt = dynamic_cast<JTimerTaskObj*>(task_to_run.as_ref().get())) {
+            if (auto* tt = timer_task_state(task_to_run)) {
                 std::lock_guard<std::mutex> tlock(tt->mutex);
                 tt->scheduled_time_ms = current_time_millis();
+                // A one-shot task is no longer scheduled once it is due (Timer.java sets nextTime to 0),
+                // so it may be scheduled again and cancel() returns false while it runs.
+                if (task_one_shot) tt->scheduled = false;
             }
         }
 
@@ -646,25 +665,22 @@ void JTimerObj::worker_loop() {
 
 void JTimerObj::schedule(const Value& task, std::int64_t delay_ms, std::int64_t period_ms,
                          bool fixed_rate, Vm* vm) {
-    if (delay_ms < 0 || period_ms < 0) {
-        throw JavaThrow("java/lang/IllegalArgumentException", "Negative Timer delay or period");
+    // Checks and messages follow Runtime/src/java/util/Timer.java.
+    if (delay_ms < 0) throw JavaThrow("java/lang/IllegalArgumentException", "Negative delay.");
+    if (period_ms < 0) throw JavaThrow("java/lang/IllegalArgumentException", "Non-positive period.");
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (cancelled_ || stopped_) {
+        throw JavaThrow("java/lang/IllegalStateException", "Timer already cancelled.");
     }
     if (task.is_null() || !task.is_ref()) {
         throw JavaThrow("java/lang/NullPointerException", "TimerTask is null");
     }
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (cancelled_ || stopped_) {
-        throw JavaThrow("java/lang/IllegalStateException", "Timer already cancelled");
-    }
     if (vm) vm_ = vm;
 
-    if (auto* tt = dynamic_cast<JTimerTaskObj*>(task.as_ref().get())) {
+    if (auto* tt = timer_task_state(task)) {
         std::lock_guard<std::mutex> tlock(tt->mutex);
-        if (tt->cancelled) {
-            throw JavaThrow("java/lang/IllegalStateException", "TimerTask already cancelled");
-        }
-        if (tt->scheduled) {
-            throw JavaThrow("java/lang/IllegalStateException", "TimerTask already scheduled");
+        if (tt->cancelled || tt->scheduled) {
+            throw JavaThrow("java/lang/IllegalStateException", "Task already scheduled or cancelled");
         }
         tt->scheduled = true;
         tt->scheduled_time_ms = current_time_millis() + delay_ms;
@@ -691,7 +707,7 @@ void JTimerObj::cancel() {
     for (auto& t : tasks_) {
         t.cancelled = true;
         if (t.task.is_ref()) {
-            if (auto* tt = dynamic_cast<JTimerTaskObj*>(t.task.as_ref().get())) {
+            if (auto* tt = timer_task_state(t.task)) {
                 std::lock_guard<std::mutex> tlock(tt->mutex);
                 tt->cancelled = true;
             }
@@ -723,10 +739,11 @@ int JTimerObj::purge() {
 }
 
 bool JTimerTaskObj::cancel() {
+    // TimerTask.cancel (Runtime/src): true only when the task was scheduled and not yet cancelled.
     std::lock_guard<std::mutex> lock(mutex);
-    bool was_cancelled = cancelled;
+    const bool was_scheduled = !cancelled && scheduled;
     cancelled = true;
-    return !was_cancelled;
+    return was_scheduled;
 }
 
 std::int64_t JTimerTaskObj::scheduled_execution_time() const noexcept {

@@ -218,7 +218,13 @@ static void test_listeners_and_handle_lifetime() {
     CHECK(java_throw_of([&] { h->add_listener(&key, [](RecordEvent, int) {}); }) == kNotOpenCls);
     CHECK(java_throw_of([&] { (void)h->name(); }) == kNotOpenCls);
 
-    // Without host hooks nothing is persisted, so the last close leaves no store behind.
+    // A store outlives its last handle (MIDP): with no host persistence the registry keeps the only
+    // copy, so it is still listed, reopening sees its records, and it can then be deleted.
+    CHECK(reg.list() == std::vector<std::string>{"events"});
+    auto reopened = reg.open("events", false);
+    CHECK(reopened->store()->record_ids().size() == 3);
+    reopened->close();
+    reg.remove("events");
     CHECK(reg.list().empty());
 }
 
@@ -280,6 +286,29 @@ static void test_enumeration_previous_and_keep_updated() {
     CHECK(en.num_records() == 2);
 }
 
+static void test_enumeration_after_handle_close() {
+    // MIDP: an enumeration made from an open handle throws RecordStoreNotOpenException once that
+    // handle is closed, not just when the store is deleted.
+    RecordStores reg;  // no host hooks: in-memory only
+    auto handle = reg.open("closeenum", true);
+    const RecordBytes r1 = bytes({1});
+    handle->store()->add_record(&r1, 0, 1);
+    auto store = handle->store();
+    auto en = std::make_shared<JRecordEnumeration>(store, nullptr, nullptr, false, handle->alive());
+    CHECK(en->num_records() == 1);
+    CHECK(en->has_next());
+    handle->close();
+    CHECK(java_throw_of([&] { (void)en->num_records(); }) == kNotOpenCls);
+    CHECK(java_throw_of([&] { (void)en->has_next(); }) == kNotOpenCls);
+    CHECK(java_throw_of([&] { (void)en->next_record(); }) == kNotOpenCls);
+    CHECK(java_throw_of([&] { en->reset(); }) == kNotOpenCls);
+    CHECK(java_throw_of([&] { en->set_keep_updated(true); }) == kNotOpenCls);
+    // destroy() stays a no-op, and an enumeration without a handle is unaffected.
+    en->destroy();
+    JRecordEnumeration free_en(store, nullptr, nullptr);
+    CHECK(free_en.num_records() == 1);
+}
+
 int main() {
     test_add_get_set_delete();
     test_java_exceptions();
@@ -289,6 +318,7 @@ int main() {
     test_listeners_and_handle_lifetime();
     test_enumeration_filter_and_comparator();
     test_enumeration_previous_and_keep_updated();
+    test_enumeration_after_handle_close();
     if (failures == 0) std::printf("rms_test: all checks passed\n");
     return failures == 0 ? 0 : 1;
 }
