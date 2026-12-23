@@ -110,6 +110,23 @@ public:
     std::size_t mark_pos = 0;
     // InputStreamReader: low surrogate still to be returned by the next read.
     std::int32_t pending_low = -1;
+    // Concrete rt stream class (ByteArrayInputStream, DataOutputStream, ...); empty for generic buffers.
+    std::string java_class;
+    // DataOutputStream.written (only bytes written through this filter, not pre-existing buffer data).
+    std::size_t written = 0;
+};
+
+// A filter stream (DataInputStream, DataOutputStream, InputStreamReader) wrapping an interpreted
+// java.io.InputStream / OutputStream. The byte-buffer fast path uses JStreamObj instead.
+class JFilterStreamObj final : public Object {
+public:
+    const char* java_class_name() const noexcept override { return java_class.c_str(); }
+    JFilterStreamObj(std::string cls, Value inner) : java_class(std::move(cls)), inner(std::move(inner)) {}
+
+    std::string java_class;
+    Value inner;
+    std::size_t written = 0;
+    std::int32_t pending_low = -1;
 };
 
 // java.lang.Thread created or inherited by interpreted code.
@@ -184,6 +201,10 @@ public:
     // java.io.InputStreamReader over a byte stream: UTF-8 decoding as in Runtime/src/java/io.
     static bool try_invoke_reader(const std::shared_ptr<JStreamObj>& st, const std::string& name,
                                   const std::vector<Value>& args, Value& result);
+    // Filter streams over an interpreted (user-defined) InputStream / OutputStream.
+    static bool try_invoke_filter_stream(Vm& vm, const std::shared_ptr<JFilterStreamObj>& fs,
+                                         const std::string& name, const std::string& desc,
+                                         const std::vector<Value>& args, Value& result);
     // java.lang.Enum state of an enum constant (set by Enum.<init>, read by name()/ordinal()/...).
     static void enum_init(JObject& obj, const std::vector<Value>& args);
     static bool try_invoke_enum(JObject& obj, const std::string& name, const std::vector<Value>& args,

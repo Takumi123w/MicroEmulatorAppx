@@ -64,6 +64,7 @@ add_library(microemu_core STATIC
     src/interp/java_util.cpp
     src/interp/jar_class_loader.cpp
     src/interp/libraries.cpp
+    src/interp/java_filter_stream.cpp
     src/interp/javax.cpp
     src/interp/host_bridge.cpp
     src/lcdui/game/layer.cpp

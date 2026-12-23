@@ -962,11 +962,15 @@ bool stream_call(const std::shared_ptr<JStreamObj>& st, const std::string& name,
         result = Value(static_cast<std::int32_t>(n));
         return true;
     }
+    const bool is_bais = st->java_class == "java/io/ByteArrayInputStream";
+    const bool is_baos = st->java_class == "java/io/ByteArrayOutputStream";
+    const bool is_dos = st->java_class == "java/io/DataOutputStream";
     if (name == "write") {
         if (a.empty()) return false;
         if (a[0].is_int()) {
             if (st->is_output) {
                 st->data.push_back(static_cast<std::uint8_t>(as_int(a[0])));
+                if (is_dos) ++st->written;
             }
             return true;
         }
@@ -981,6 +985,7 @@ bool stream_call(const std::shared_ptr<JStreamObj>& st, const std::string& name,
                         st->data.push_back(static_cast<std::uint8_t>(ba->data[static_cast<std::size_t>(si)]));
                     }
                 }
+                if (is_dos) st->written += static_cast<std::size_t>(len);
             }
             return true;
         }
@@ -995,6 +1000,7 @@ bool stream_call(const std::shared_ptr<JStreamObj>& st, const std::string& name,
                     st->data.push_back(static_cast<std::uint8_t>(as_int(src->elements[static_cast<std::size_t>(si)])));
                 }
             }
+            if (is_dos) st->written += static_cast<std::size_t>(len);
         }
         return true;
     }
@@ -1013,10 +1019,22 @@ bool stream_call(const std::shared_ptr<JStreamObj>& st, const std::string& name,
     if (name == "close") { st->closed = true; return true; }
     if (name == "flush") { return true; }
     if (name == "mark") { st->mark_pos = st->pos; return true; }
-    if (name == "reset") { st->pos = st->mark_pos; return true; }
-    if (name == "markSupported") { result = Value(static_cast<std::int32_t>(1)); return true; }
+    if (name == "reset") {
+        if (is_baos) { st->data.clear(); st->pos = 0; return true; }
+        if (is_bais) { st->pos = st->mark_pos; return true; }
+        throw JavaThrow("java/io/IOException", "mark/reset not supported");
+    }
+    if (name == "markSupported") { result = Value(bool_v(is_bais)); return true; }
     if (name == "toByteArray") { result = bytes_to_byte_array(st->data); return true; }
-    if (name == "size") { result = Value(static_cast<std::int32_t>(st->data.size())); return true; }
+    if (name == "size") {
+        result = Value(static_cast<std::int32_t>(is_dos ? st->written : st->data.size()));
+        return true;
+    }
+    if (is_baos && name == "toString" && desc == "()Ljava/lang/String;") {
+        result = make_jstring(java_format::from_utf8(
+            std::string(reinterpret_cast<const char*>(st->data.data()), st->data.size())));
+        return true;
+    }
     if (name == "readByte") {
         if (st->pos >= st->data.size()) throw JavaThrow("java/io/EOFException", "readByte");
         result = Value(static_cast<std::int32_t>(static_cast<std::int8_t>(st->data[st->pos++])));
@@ -2219,6 +2237,10 @@ bool Libraries::try_invoke_virtual(const Value& recv, const std::string& owner,
         return connection_call(std::static_pointer_cast<JConnectionObj>(obj), name, a, result);
     }
     if (auto* ho = dynamic_cast<HostObj*>(obj.get())) {
+        if (auto* fs = ho->as<JFilterStreamObj>()) {
+            return try_invoke_filter_stream(*Vm::current, std::shared_ptr<JFilterStreamObj>(ho->payload, fs),
+                                            name, desc, a, result);
+        }
         if (ho->runtime_class == "java/io/DataInputStream") {
             if (auto* hst = ho->as<JStreamObj>()) {
                 auto st = std::shared_ptr<JStreamObj>(ho->payload, hst);

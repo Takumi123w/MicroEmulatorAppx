@@ -124,6 +124,14 @@ std::string name_of_host(const Value& v) {
     return v.is_ref() && v.as_ref() ? v.as_ref()->java_class_name() : "java/lang/Object";
 }
 
+Value make_filter_host(const std::string& cls, const Value& inner) {
+    auto fs = std::make_shared<JFilterStreamObj>(cls, inner);
+    auto cast = [fs](const std::type_info& ti) -> void* {
+        return ti == typeid(JFilterStreamObj) ? static_cast<void*>(fs.get()) : nullptr;
+    };
+    return Value(std::make_shared<HostObj>(cls, std::static_pointer_cast<void>(fs), std::move(cast)));
+}
+
 Value jthread_host_value(const std::shared_ptr<void>& host, const std::string& runtime_class) {
     if (!host) return Value::null();
     return Value(std::make_shared<HostObj>(runtime_class.empty() ? "java/lang/Thread" : runtime_class, host));
@@ -272,6 +280,11 @@ bool HostLibrary::is_host_instance(const Value& v, const std::string& cn) {
         if (rc == "java/util/Timer") return cn == "java/util/Timer";
         if (rc == "java/util/TimerTask") return cn == "java/util/TimerTask" || cn == "java/lang/Runnable";
         if (cn == rc || cn == "java/lang/Object") return true;
+        if (auto* fs = ho->as<JFilterStreamObj>()) {
+            if (fs->java_class == "java/io/DataInputStream") return cn == "java/io/InputStream";
+            if (fs->java_class == "java/io/DataOutputStream") return cn == "java/io/OutputStream";
+            return false;  // InputStreamReader stands alone in CLDC
+        }
         if (cn == "java/io/InputStream" || cn == "java/io/OutputStream") {
             return ho->as<JStreamObj>() != nullptr;
         }
@@ -385,7 +398,20 @@ Value HostLibrary::new_library(Vm& vm, const std::string& cls, const std::string
                 }
             }
         }
-        auto st = std::make_shared<JStreamObj>(false, std::move(buf));
+        // ByteArrayInputStream(byte[], int offset, int length): pos = offset,
+        // count = min(offset + length, buf.length), mark = offset.
+        std::size_t start = 0;
+        std::size_t end = buf.size();
+        if (desc == "([BII)V" && args.size() >= 3) {
+            const std::int64_t off = as_int(args[1]);
+            const std::int64_t len = as_int(args[2]);
+            start = static_cast<std::size_t>(std::clamp<std::int64_t>(off, 0, static_cast<std::int64_t>(buf.size())));
+            end = static_cast<std::size_t>(std::clamp<std::int64_t>(off + len, static_cast<std::int64_t>(start),
+                                                                   static_cast<std::int64_t>(buf.size())));
+        }
+        auto st = std::make_shared<JStreamObj>(false, std::vector<std::uint8_t>(buf.begin() + static_cast<std::ptrdiff_t>(start),
+                                                                              buf.begin() + static_cast<std::ptrdiff_t>(end)));
+        st->java_class = "java/io/ByteArrayInputStream";
         return Value(std::make_shared<HostObj>("java/io/ByteArrayInputStream", st));
     }
     if (cls == "java/io/DataInputStream") {
@@ -407,7 +433,9 @@ Value HostLibrary::new_library(Vm& vm, const std::string& cls, const std::string
                 st = std::make_shared<JStreamObj>(false, std::move(buf));
             }
         }
-        if (!st) st = std::make_shared<JStreamObj>(false);
+        if (!st) {
+            return make_filter_host(cls, args.empty() ? Value::null() : args[0]);
+        }
         return Value(std::make_shared<HostObj>("java/io/DataInputStream", st));
     }
     if (cls == "java/io/DataOutputStream") {
@@ -420,7 +448,9 @@ Value HostLibrary::new_library(Vm& vm, const std::string& cls, const std::string
                 if (auto* hst = ho->as<JStreamObj>()) st = std::shared_ptr<JStreamObj>(ho->payload, hst);
             }
         }
-        if (!st) throw std::runtime_error("DataOutputStream over a non-host stream is not supported yet");
+        if (!st) {
+            return make_filter_host(cls, args.empty() ? Value::null() : args[0]);
+        }
         return Value(std::make_shared<HostObj>("java/io/DataOutputStream", st));
     }
     if (cls == "java/io/InputStreamReader") {
@@ -442,7 +472,9 @@ Value HostLibrary::new_library(Vm& vm, const std::string& cls, const std::string
                 st = std::make_shared<JStreamObj>(false, std::move(buf));
             }
         }
-        if (!st) st = std::make_shared<JStreamObj>(false);
+        if (!st) {
+            return make_filter_host(cls, args.empty() ? Value::null() : args[0]);
+        }
         return Value(std::make_shared<HostObj>("java/io/InputStreamReader", st));
     }
     if (cls == "java/lang/StringBuilder" || cls == "java/lang/StringBuffer") {
@@ -678,6 +710,13 @@ Value HostLibrary::invoke_virtual(Vm& vm, const Value& recv, const std::string& 
         if (handled) return om;
     }
     if (auto* ho = dynamic_cast<HostObj*>(recv.as_ref().get())) {
+        if (auto* fs = ho->as<JFilterStreamObj>()) {
+            Value r;
+            if (Libraries::try_invoke_filter_stream(vm, std::shared_ptr<JFilterStreamObj>(ho->payload, fs),
+                                                    name, desc, args, r)) {
+                return r;
+            }
+        }
         if (ho->runtime_class == "java/io/InputStreamReader") {
             if (auto* st = ho->as<JStreamObj>()) {
                 Value r;
