@@ -2,6 +2,7 @@
 // native C++ lcdui, media, rms and io implementations.
 #include "interp/javax.hpp"
 
+#include <unordered_set>
 #include <algorithm>
 #include <cctype>
 #include <cstring>
@@ -877,6 +878,16 @@ std::optional<Value> Javax::invoke_on_host(Vm& vm, const Value& recv, const std:
     const std::string& cls = ho->runtime_class;
     const std::string sig = name + desc;
 
+    // Canvas/Displayable listener callbacks have empty default bodies in MIDP. The host sends input
+    // events to the canvas, so a host-level GameCanvas must accept them when the MIDlet overrides none.
+    if (owner == "javax/microedition/lcdui/Canvas" || owner == "javax/microedition/lcdui/Displayable") {
+        static const std::unordered_set<std::string> kEmptyListeners = {
+            "keyPressed(I)V",        "keyReleased(I)V",       "keyRepeated(I)V",
+            "pointerPressed(II)V",   "pointerReleased(II)V",  "pointerDragged(II)V",
+            "showNotify()V",         "hideNotify()V",         "sizeChanged(II)V",
+        };
+        if (kEmptyListeners.count(sig)) return Value::null();
+    }
     if (cls == "javax/microedition/m3g/World") {
         if (sig == "setBackground(Ljavax/microedition/m3g/Background;)V") {
             return Value::null();

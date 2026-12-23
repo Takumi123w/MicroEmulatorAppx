@@ -8,6 +8,7 @@
 
 #include "interp/class_table.hpp"
 #include "interp/host_bridge.hpp"
+#include "interp/javax.hpp"
 #include "interp/java_throw.hpp"
 #include "interp/libraries.hpp"
 #include "interp/object_model.hpp"
@@ -170,6 +171,20 @@ int main() {
         auto arr = std::make_shared<RefArray>(2);
         vc(v, "java/util/Vector", "copyInto", "([Ljava/lang/Object;)V", {Value(Ref(arr))});
         CHECK(jstring_value(arr->data[0]) == u"a");
+    }
+
+    // MIDP Canvas listeners default to empty bodies: input events sent to a host GameCanvas whose
+    // MIDlet overrides none must not throw MissingMethodException.
+    {
+        auto midlet_cls = std::make_shared<JClass>("MangaReader");
+        auto self = std::make_shared<JObject>(midlet_cls);
+        Value canvas = Javax::new_interp_canvas(vm, self, "javax/microedition/lcdui/game/GameCanvas");
+        const char* canvas_owner = "javax/microedition/lcdui/Canvas";
+        CHECK(class_of_throw([&] { vc(canvas, canvas_owner, "keyPressed", "(I)V", {I(1)}); }).empty());
+        CHECK(class_of_throw([&] { vc(canvas, canvas_owner, "keyReleased", "(I)V", {I(1)}); }).empty());
+        CHECK(class_of_throw([&] { vc(canvas, canvas_owner, "pointerPressed", "(II)V", {I(1), I(2)}); }).empty());
+        CHECK(class_of_throw([&] { vc(canvas, canvas_owner, "pointerDragged", "(II)V", {I(1), I(2)}); }).empty());
+        CHECK(class_of_throw([&] { vc(canvas, canvas_owner, "pointerReleased", "(II)V", {I(1), I(2)}); }).empty());
     }
 
     if (failures == 0) std::printf("rt classes: all checks passed\n");
