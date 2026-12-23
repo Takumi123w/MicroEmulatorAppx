@@ -131,6 +131,13 @@ struct MidletStateHost {
 std::u16string jstr_arg(const Value& v) { return jstring_value(v); }
 std::string ascii_arg(const Value& v) { return java_format::to_utf8(jstring_value(v)); }
 
+// A Java byte[] holding the given bytes (signed, as Java stores them).
+Value byte_array_value(const std::vector<std::uint8_t>& bytes) {
+    auto arr = std::make_shared<ByteArray>(bytes.size());
+    for (std::size_t i = 0; i < bytes.size(); ++i) arr->data[i] = static_cast<std::int8_t>(bytes[i]);
+    return Value(Ref(arr));
+}
+
 std::vector<std::uint8_t> bytes_from_value(const Value& v, int off, int len) {
     if (!v.is_ref() || !v.as_ref()) return {};
     if (auto* ba = dynamic_cast<ByteArray*>(v.as_ref().get())) {
@@ -731,8 +738,10 @@ std::optional<Value> Javax::invoke_static(Vm& vm, const std::string& owner, cons
         return wrap("javax/microedition/lcdui/AlertType", std::make_shared<int>(as_int(a[0])));
     }
     if (owner == "javax/microedition/rms/RecordStore" && name == "openRecordStore") {
+        // openRecordStore(String, boolean) or openRecordStore(String, boolean, int, boolean):
+        // createIfNecessary is the second argument in both.
         std::string store = ascii_arg(a[0]);
-        bool create = desc.find("Z") != std::string::npos && !a.empty() && as_int(a.back()) != 0;
+        bool create = a.size() >= 2 && as_int(a[1]) != 0;
         return wrap("javax/microedition/rms/RecordStore",
                     RecordStores::instance().open(store, create));
     }
@@ -742,6 +751,7 @@ std::optional<Value> Javax::invoke_static(Vm& vm, const std::string& owner, cons
     }
     if (owner == "javax/microedition/rms/RecordStore" && name == "listRecordStores") {
         auto names = RecordStores::instance().list();
+        if (names.empty()) return Value::null();  // MIDP: null, not an empty array
         auto arr = std::make_shared<RefArray>(names.size());
         for (std::size_t i = 0; i < names.size(); ++i) {
             arr->data[i] = make_jstring(java_format::from_utf8(names[i]));
@@ -1144,18 +1154,29 @@ std::optional<Value> Javax::invoke_on_host(Vm& vm, const Value& recv, const std:
         if (sig == "getSize()I") return Value(lm->size());
     }
     if (cls == "javax/microedition/rms/RecordStore") {
-        auto* store = ho->as<JRecordStore>();
-        if (!store) return std::nullopt;
-        auto store_ptr = std::static_pointer_cast<JRecordStore>(ho->payload);
+        auto handle = std::static_pointer_cast<JRecordStoreHandle>(ho->payload);
+        if (!handle) return std::nullopt;
+        if (sig == "closeRecordStore()V") { handle->close(); return Value::null(); }
+        if (sig == "getName()Ljava/lang/String;") return make_jstring(java_format::from_utf8(handle->name()));
+        // Everything below needs an open handle; a closed one throws RecordStoreNotOpenException.
+        auto store = handle->store();
         if (sig == "getNumRecords()I") return Value(store->num_records());
         if (sig == "getSize()I") return Value(store->size());
         if (sig == "getSizeAvailable()I") return Value(store->size_available());
         if (sig == "getNextRecordID()I") return Value(store->next_record_id());
-        if (sig == "getRecord(I)[B") {
+        if (sig == "getVersion()I") return Value(store->version());
+        if (sig == "getLastModified()J") return Value(static_cast<std::int64_t>(store->last_modified()));
+        if (sig == "getRecord(I)[B") return byte_array_value(store->get_record(as_int(a[0])));
+        if (sig == "getRecord(I[BI)I") {
             auto rec = store->get_record(as_int(a[0]));
-            auto arr = std::make_shared<ArrayObj>('B', rec.size());
-            for (std::size_t i = 0; i < rec.size(); ++i) arr->elements[i] = Value(static_cast<std::int32_t>(static_cast<std::int8_t>(rec[i])));
-            return Value(arr);
+            if (a[1].is_null()) throw JavaThrow("java/lang/NullPointerException", "buf");
+            auto* buf = dynamic_cast<ByteArray*>(a[1].as_ref().get());
+            if (!buf) return Value(0);
+            const int off = as_int(a[2]);
+            if (off < 0 || static_cast<std::size_t>(off) + rec.size() > buf->data.size())
+                throw JavaThrow("java/lang/ArrayIndexOutOfBoundsException", "buf");
+            for (std::size_t i = 0; i < rec.size(); ++i) buf->data[static_cast<std::size_t>(off) + i] = static_cast<std::int8_t>(rec[i]);
+            return Value(static_cast<std::int32_t>(rec.size()));
         }
         if (sig == "getRecordSize(I)I") return Value(store->record_size(as_int(a[0])));
         if (sig == "addRecord([BII)I") {
@@ -1168,28 +1189,62 @@ std::optional<Value> Javax::invoke_on_host(Vm& vm, const Value& recv, const std:
             return Value::null();
         }
         if (sig == "deleteRecord(I)V") { store->delete_record(as_int(a[0])); return Value::null(); }
-        if (sig == "closeRecordStore()V") { store->close(); return Value::null(); }
-        if (sig == "getName()Ljava/lang/String;") return make_jstring(java_format::from_utf8(store->name()));
+        if (sig == "addRecordListener(Ljavax/microedition/rms/RecordListener;)V") {
+            if (a[0].is_null()) throw JavaThrow("java/lang/NullPointerException", "listener");
+            // The observer runs MIDlet code; like the other canvas callbacks, its exceptions are dropped.
+            handle->add_listener(a[0].as_ref().get(), [&vm, listener = a[0], self = recv](RecordEvent ev, int id) {
+                const char* method = ev == RecordEvent::Added     ? "recordAdded"
+                                     : ev == RecordEvent::Changed ? "recordChanged"
+                                                                  : "recordDeleted";
+                try {
+                    vm.invoke_virtual_internal(182, listener, "javax/microedition/rms/RecordListener", method,
+                                               "(Ljavax/microedition/rms/RecordStore;I)V", {self, Value(id)});
+                } catch (const JavaThrow&) {
+                } catch (const std::exception&) {
+                }
+            });
+            return Value::null();
+        }
+        if (sig == "removeRecordListener(Ljavax/microedition/rms/RecordListener;)V") {
+            if (!a[0].is_null()) handle->remove_listener(a[0].as_ref().get());
+            return Value::null();
+        }
         if (sig == "enumerateRecords(Ljavax/microedition/rms/RecordFilter;Ljavax/microedition/rms/RecordComparator;Z)Ljavax/microedition/rms/RecordEnumeration;") {
+            JRecordEnumeration::Filter filter;
+            JRecordEnumeration::Comparator comparator;
+            if (!a[0].is_null()) {
+                filter = [&vm, f = a[0]](const RecordBytes& r) {
+                    return vm.invoke_virtual_internal(182, f, "javax/microedition/rms/RecordFilter", "matches",
+                                                      "([B)Z", {byte_array_value(r)})
+                               .as_int() != 0;
+                };
+            }
+            if (!a[1].is_null()) {
+                comparator = [&vm, c = a[1]](const RecordBytes& x, const RecordBytes& y) {
+                    return vm.invoke_virtual_internal(182, c, "javax/microedition/rms/RecordComparator", "compare",
+                                                      "([B[B)I", {byte_array_value(x), byte_array_value(y)})
+                        .as_int();
+                };
+            }
             return wrap("javax/microedition/rms/RecordEnumeration",
-                        std::make_shared<JRecordEnumeration>(std::static_pointer_cast<const JRecordStore>(store_ptr),
-                                                             JRecordEnumeration::Filter{},
-                                                             JRecordEnumeration::Comparator{}));
+                        std::make_shared<JRecordEnumeration>(store, std::move(filter), std::move(comparator),
+                                                             as_int(a[2]) != 0));
         }
     }
     if (cls == "javax/microedition/rms/RecordEnumeration") {
-        auto* en = ho->as<JRecordEnumeration>();
+        auto en = std::static_pointer_cast<JRecordEnumeration>(ho->payload);
         if (!en) return std::nullopt;
         if (sig == "hasNextElement()Z") return int_v(en->has_next());
+        if (sig == "hasPreviousElement()Z") return int_v(en->has_previous());
         if (sig == "nextRecordId()I") return Value(en->next_record_id());
-        if (sig == "nextRecord()[B") {
-            auto rec = en->next_record();
-            auto arr = std::make_shared<ArrayObj>('B', rec.size());
-            for (std::size_t i = 0; i < rec.size(); ++i) arr->elements[i] = Value(static_cast<std::int32_t>(static_cast<std::int8_t>(rec[i])));
-            return Value(arr);
-        }
+        if (sig == "nextRecord()[B") return byte_array_value(en->next_record());
+        if (sig == "previousRecordId()I") return Value(en->previous_record_id());
+        if (sig == "previousRecord()[B") return byte_array_value(en->previous_record());
         if (sig == "numRecords()I") return Value(en->num_records());
         if (sig == "reset()V") { en->reset(); return Value::null(); }
+        if (sig == "rebuild()V") { en->rebuild(); return Value::null(); }
+        if (sig == "isKeptUpdated()Z") return int_v(en->is_kept_updated());
+        if (sig == "keepUpdated(Z)V") { en->set_keep_updated(as_int(a[0]) != 0); return Value::null(); }
         if (sig == "destroy()V") { en->destroy(); return Value::null(); }
     }
     if ((cls.rfind("javax/microedition/io/", 0) == 0 || cls.rfind("java/io/", 0) == 0) &&

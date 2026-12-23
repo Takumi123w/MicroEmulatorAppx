@@ -145,6 +145,20 @@ Done in this change:
 - `java.lang.Enum` base for enum constants: `name`, `ordinal`, `toString`,
   `compareTo`, `getDeclaringClass`, `equals`.
 - `Object.equals`/`hashCode` on plain host-side objects.
+- `javax.microedition.rms` (`interp/rms.hpp`): each `openRecordStore` returns its own
+  handle over a shared store. Handles close independently (`closeRecordStore` is
+  idempotent; a closed handle throws `RecordStoreNotOpenException`). The last close
+  persists the store and drops the cached copy. `deleteRecordStore` on an open store
+  throws `RecordStoreException`. `listRecordStores` returns null when empty.
+  The 4-argument `openRecordStore` reads `createIfNecessary` from the second argument.
+- RMS record access: `getRecord(int)` and `nextRecord`/`previousRecord` return `byte[]`;
+  `getRecord(int, byte[], int)` copies into the caller's buffer.
+- RMS metadata and listeners: `getVersion`, `getLastModified`, `addRecordListener` and
+  `removeRecordListener` (callbacks run into the MIDlet; their exceptions are dropped).
+- RMS enumeration: `enumerateRecords` calls the MIDlet's `RecordFilter.matches` and
+  `RecordComparator.compare`; `hasPreviousElement`, `previousRecordId`, `previousRecord`,
+  `rebuild`, `isKeptUpdated`, `keepUpdated`. With keepUpdated the enumeration is rebuilt
+  before each access, so it picks up changes made since its last rebuild.
 
 Not done yet:
 - `DataOutputStream` over a user-defined (interpreted) `OutputStream` throws
@@ -155,10 +169,12 @@ Not done yet:
   user enums); only `Enum` base methods are pinned.
 - Behaviour of most collection and StringBuffer methods is checked only for
   their exception paths and existence, not against Java results.
-- `byte[]` is still built as `ArrayObj('B')` in `javax.cpp` (RMS record reads,
-  around lines 1145 and 1176) and in `libraries.cpp` (around line 609). It should
-  be `ByteArray` like everywhere else; not changed here because each consumer
-  needs auditing.
+- `byte[]` is still built as `ArrayObj('B')` in `libraries.cpp` (around line 609).
+  It should be `ByteArray` like everywhere else. The RMS sites in `javax.cpp` are fixed.
+- RMS gaps: a `RecordEnumeration` keeps working after its handle is closed (MIDP
+  would throw); the VM-level dispatch (`javax.cpp`) and the MIDlet callbacks are not
+  covered by a test, only the core in `rms_test`; the C# reference
+  `uwp-template/Interp/Rms.cs` still has the older single-handle model.
 - Not compiled or run on MSVC/ARM yet; the `build-arm-uwp-cxx` job has to run.
 - The UWP shell (`cpp/uwp`) is not updated for these APIs and has not been built
   since `9bd29ed`.

@@ -1,6 +1,7 @@
 #include "interp/rms.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <limits>
 #include <set>
 
@@ -12,6 +13,7 @@ namespace {
 constexpr const char* kInvalidRecordId = "javax/microedition/rms/InvalidRecordIDException";
 constexpr const char* kNotOpen = "javax/microedition/rms/RecordStoreNotOpenException";
 constexpr const char* kNotFound = "javax/microedition/rms/RecordStoreNotFoundException";
+constexpr const char* kStoreException = "javax/microedition/rms/RecordStoreException";
 constexpr const char* kNullPointer = "java/lang/NullPointerException";
 constexpr const char* kArrayIndex = "java/lang/ArrayIndexOutOfBoundsException";
 constexpr int kMaxStoredRecords = 1000000;
@@ -29,6 +31,12 @@ RecordBytes copy_record_data(const RecordBytes* data, int offset, int length) {
 
 void check_id(int id) {
     if (id <= 0) throw JavaThrow(kInvalidRecordId, std::nullopt);
+}
+
+std::int64_t now_ms() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+               std::chrono::system_clock::now().time_since_epoch())
+        .count();
 }
 
 void put_i32(RecordBytes& out, std::int32_t v) {
@@ -71,10 +79,37 @@ private:
 
 }  // namespace
 
+// ---------------------------------------------------------------------------------------------
+// JRecordStore
+// ---------------------------------------------------------------------------------------------
+
 JRecordStore::JRecordStore(std::string name, PersistFn persist) : name_(std::move(name)), persist_(std::move(persist)) {}
 
 void JRecordStore::persist() {
     if (persist_) persist_(*this);
+}
+
+void JRecordStore::changed(RecordEvent ev, int id) {
+    ++version_;
+    last_modified_ms_ = now_ms();
+    persist();
+    // Copy first: an observer may add or remove observers while being notified.
+    const auto snapshot = observers_;
+    for (const auto& entry : snapshot) {
+        if (entry.second) entry.second(ev, id);
+    }
+}
+
+int JRecordStore::add_observer(RecordObserver fn) {
+    const int token = next_token_++;
+    observers_.emplace_back(token, std::move(fn));
+    return token;
+}
+
+void JRecordStore::remove_observer(int token) {
+    observers_.erase(std::remove_if(observers_.begin(), observers_.end(),
+                                    [token](const auto& entry) { return entry.first == token; }),
+                     observers_.end());
 }
 
 int JRecordStore::index_of(int id) const {
@@ -89,7 +124,7 @@ int JRecordStore::add_record(const RecordBytes* data, int offset, int length) {
     const int id = next_id_++;
     ids_.push_back(id);
     records_.push_back(std::move(copy));
-    persist();
+    changed(RecordEvent::Added, id);
     return id;
 }
 
@@ -100,14 +135,14 @@ RecordBytes JRecordStore::get_record(int id) const {
 void JRecordStore::set_record(int id, const RecordBytes* data, int offset, int length) {
     const int i = index_of(id);
     records_[static_cast<std::size_t>(i)] = copy_record_data(data, offset, length);
-    persist();
+    changed(RecordEvent::Changed, id);
 }
 
 void JRecordStore::delete_record(int id) {
     const auto i = static_cast<std::size_t>(index_of(id));
     records_.erase(records_.begin() + static_cast<std::ptrdiff_t>(i));
     ids_.erase(ids_.begin() + static_cast<std::ptrdiff_t>(i));
-    persist();
+    changed(RecordEvent::Deleted, id);
 }
 
 std::vector<int> JRecordStore::record_ids() const {
@@ -162,40 +197,122 @@ void JRecordStore::deserialize(const RecordBytes& data) {
     }
 }
 
-JRecordEnumeration::JRecordEnumeration(std::shared_ptr<const JRecordStore> store, Filter filter, Comparator comparator)
-    : store_(std::move(store)) {
+// ---------------------------------------------------------------------------------------------
+// JRecordEnumeration
+// ---------------------------------------------------------------------------------------------
+
+JRecordEnumeration::JRecordEnumeration(std::shared_ptr<const JRecordStore> store, Filter filter,
+                                       Comparator comparator, bool keep_updated)
+    : store_(std::move(store)), filter_(std::move(filter)), comparator_(std::move(comparator)),
+      keep_updated_(keep_updated) {
+    rebuild();
+}
+
+void JRecordEnumeration::rebuild() {
+    ids_.clear();
     for (const int id : store_->record_ids()) {
-        if (filter && !filter(store_->raw_record(id))) continue;
+        if (filter_ && !filter_(store_->raw_record(id))) continue;
         ids_.push_back(id);
     }
-    if (!comparator) return;
-
-    // Sort the records with the host comparator, then reorder ids to follow them by content.
-    std::vector<RecordBytes> sorted;
-    sorted.reserve(ids_.size());
-    for (const int id : ids_) sorted.push_back(store_->raw_record(id));
-    std::sort(sorted.begin(), sorted.end(),
-              [&](const RecordBytes& a, const RecordBytes& b) { return comparator(a, b) < 0; });
-
-    for (std::size_t i = 0; i < ids_.size(); ++i) {
-        for (std::size_t j = i; j < ids_.size(); ++j) {
-            if (store_->raw_record(ids_[j]) == sorted[i]) {
-                std::swap(ids_[i], ids_[j]);
-                break;
-            }
-        }
+    if (comparator_) {
+        const JRecordStore& store = *store_;
+        // Stable, so records the comparator considers equal keep their store order.
+        std::stable_sort(ids_.begin(), ids_.end(), [this, &store](int a, int b) {
+            return comparator_(store.raw_record(a), store.raw_record(b)) < 0;
+        });
     }
+    if (pos_ > ids_.size()) pos_ = ids_.size();
+}
+
+void JRecordEnumeration::set_keep_updated(bool on) {
+    keep_updated_ = on;
+    if (on) rebuild();
+}
+
+bool JRecordEnumeration::has_next() {
+    sync();
+    return pos_ < ids_.size();
+}
+
+bool JRecordEnumeration::has_previous() {
+    sync();
+    return pos_ > 0;
 }
 
 int JRecordEnumeration::next_record_id() {
-    if (!has_next()) throw JavaThrow(kInvalidRecordId, std::nullopt);
+    sync();
+    if (pos_ >= ids_.size()) throw JavaThrow(kInvalidRecordId, std::nullopt);
     return ids_[pos_++];
 }
 
 RecordBytes JRecordEnumeration::next_record() {
-    if (!has_next()) throw JavaThrow(kInvalidRecordId, std::nullopt);
+    sync();
+    if (pos_ >= ids_.size()) throw JavaThrow(kInvalidRecordId, std::nullopt);
     return store_->raw_record(ids_[pos_++]);
 }
+
+int JRecordEnumeration::previous_record_id() {
+    sync();
+    if (pos_ == 0) throw JavaThrow(kInvalidRecordId, std::nullopt);
+    return ids_[--pos_];
+}
+
+RecordBytes JRecordEnumeration::previous_record() {
+    sync();
+    if (pos_ == 0) throw JavaThrow(kInvalidRecordId, std::nullopt);
+    return store_->raw_record(ids_[--pos_]);
+}
+
+int JRecordEnumeration::num_records() {
+    sync();
+    return static_cast<int>(ids_.size());
+}
+
+// ---------------------------------------------------------------------------------------------
+// JRecordStoreHandle
+// ---------------------------------------------------------------------------------------------
+
+JRecordStoreHandle::JRecordStoreHandle(std::shared_ptr<JRecordStore> store, RecordStores* owner)
+    : store_(std::move(store)), owner_(owner) {}
+
+std::shared_ptr<JRecordStore> JRecordStoreHandle::store() const {
+    if (!open_) throw JavaThrow(kNotOpen, std::nullopt);
+    return store_;
+}
+
+const std::string& JRecordStoreHandle::name() const {
+    if (!open_) throw JavaThrow(kNotOpen, std::nullopt);
+    return store_->name();
+}
+
+void JRecordStoreHandle::add_listener(const void* key, RecordObserver fn) {
+    store();  // throws when closed
+    remove_listener(key);
+    listeners_.emplace_back(key, store_->add_observer(std::move(fn)));
+}
+
+void JRecordStoreHandle::remove_listener(const void* key) {
+    for (auto it = listeners_.begin(); it != listeners_.end();) {
+        if (it->first == key) {
+            store_->remove_observer(it->second);
+            it = listeners_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
+void JRecordStoreHandle::close() {
+    if (!open_) return;
+    open_ = false;
+    for (const auto& l : listeners_) store_->remove_observer(l.second);
+    listeners_.clear();
+    owner_->release(store_);
+}
+
+// ---------------------------------------------------------------------------------------------
+// RecordStores
+// ---------------------------------------------------------------------------------------------
 
 RecordStores& RecordStores::instance() {
     static RecordStores stores;
@@ -207,23 +324,39 @@ void RecordStores::reset() {
     stores_.clear();
 }
 
-std::shared_ptr<JRecordStore> RecordStores::open(const std::string& name, bool create_if_necessary) {
+std::shared_ptr<JRecordStoreHandle> RecordStores::open(const std::string& name, bool create_if_necessary) {
     if (name.empty()) throw JavaThrow(kNotOpen, std::nullopt);
     std::lock_guard<std::mutex> lock(mutex_);
+
+    std::shared_ptr<JRecordStore> store;
     const auto it = stores_.find(name);
-    if (it != stores_.end()) return it->second;
+    if (it != stores_.end()) {
+        store = it->second;
+    } else {
+        std::optional<RecordBytes> saved = load ? load(name) : std::nullopt;
+        if (!saved && !create_if_necessary) throw JavaThrow(kNotFound, name);
 
-    std::optional<RecordBytes> saved = load ? load(name) : std::nullopt;
-    if (!saved && !create_if_necessary) throw JavaThrow(kNotFound, name);
+        // Persist through the registry; the store only knows that something changed.
+        auto persist_fn = [this](JRecordStore& s) {
+            if (save) save(s.name(), std::optional<RecordBytes>(s.serialize()));
+        };
+        store = std::make_shared<JRecordStore>(name, persist_fn);
+        if (saved) store->deserialize(*saved);
+        stores_[name] = store;
+        if (!saved) store->close();  // a created store exists on disk from the start
+    }
+    ++store->open_count_;
+    return std::make_shared<JRecordStoreHandle>(store, this);
+}
 
-    // Persist through the registry; the store only knows that something changed.
-    auto persist_fn = [this](JRecordStore& s) {
-        if (save) save(s.name(), std::optional<RecordBytes>(s.serialize()));
-    };
-    auto store = std::make_shared<JRecordStore>(name, persist_fn);
-    if (saved) store->deserialize(*saved);
-    stores_[name] = store;
-    return store;
+void RecordStores::release(const std::shared_ptr<JRecordStore>& store) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (store->open_count_ > 0) --store->open_count_;
+    if (store->open_count_ > 0) return;
+    const auto it = stores_.find(store->name());
+    if (it == stores_.end() || it->second != store) return;  // already dropped by reset()
+    stores_.erase(it);
+    store->close();  // last handle closed: persist and forget the cached copy
 }
 
 std::vector<std::string> RecordStores::list() const {
@@ -241,12 +374,17 @@ std::vector<std::string> RecordStores::list() const {
 }
 
 void RecordStores::remove(const std::string& name) {
-    bool existed;
+    bool cached = false;
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        existed = stores_.erase(name) > 0;
+        const auto it = stores_.find(name);
+        if (it != stores_.end()) {
+            if (it->second->open_count_ > 0) throw JavaThrow(kStoreException, name);
+            stores_.erase(it);
+            cached = true;
+        }
     }
-    if (!existed && (!load || !load(name))) throw JavaThrow(kNotFound, name);
+    if (!cached && (!load || !load(name))) throw JavaThrow(kNotFound, name);
     if (save) save(name, std::nullopt);
 }
 
