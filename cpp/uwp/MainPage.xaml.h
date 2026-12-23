@@ -20,10 +20,13 @@ public:
     // Called by App when the app is activated with a string argument or a file.
     void HandleActivationArgument(Platform::String^ argument);
     void HandleActivatedFile(Windows::Storage::StorageFile^ file);
+    // Called on crash or unhandled exception to persist and immediately show the log overlay.
+    void ShowCrashLog(Platform::String^ line);
 
 private:
     // Full-log buffer, appended by AppendLog (thread-safe via UI dispatcher).
     void AppendLog(Platform::String^ line);
+    void AppendLogInternal(Platform::String^ line, bool persist, bool show_overlay, bool is_crash);
     void ShowOverlay(Windows::UI::Xaml::UIElement^ overlay, bool visible);
     void ShowStartPage();
     void ShowEmulatorPanel();

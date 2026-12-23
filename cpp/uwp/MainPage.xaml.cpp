@@ -181,6 +181,52 @@ std::wstring local_root() {
     return std::wstring(ApplicationData::Current->LocalFolder->Path->Data());
 }
 
+std::wstring format_platform_ex(Platform::Exception^ ex) {
+    wchar_t hr_buf[32]{};
+    swprintf_s(hr_buf, L"0x%08X", static_cast<unsigned int>(ex != nullptr ? ex->HResult : 0));
+    std::wstring out = L"(" + std::wstring(hr_buf) + L") ";
+    if (ex != nullptr && ex->Message != nullptr && !ex->Message->IsEmpty()) {
+        out += ex->Message->Data();
+    } else {
+        out += L"(no message)";
+    }
+    return out;
+}
+
+std::mutex& log_file_mutex() {
+    static std::mutex mu;
+    return mu;
+}
+
+void persist_log_line(const std::wstring& line, bool is_crash) {
+    try {
+        OutputDebugStringW((line + L"\n").c_str());
+        std::lock_guard<std::mutex> lock(log_file_mutex());
+        std::wstring base = local_root();
+        std::wofstream ofs(base + L"\\microemu.log", std::ios::app | std::ios::binary);
+        if (ofs.is_open()) {
+            ofs << line << L"\r\n";
+            ofs.flush();
+        }
+        if (is_crash) {
+            std::wofstream crash_ofs(base + L"\\last_crash.log", std::ios::app | std::ios::binary);
+            if (crash_ofs.is_open()) {
+                crash_ofs << line << L"\r\n";
+                crash_ofs.flush();
+            }
+        }
+    } catch (...) {}
+}
+
+void clear_persisted_logs() {
+    try {
+        std::lock_guard<std::mutex> lock(log_file_mutex());
+        std::wstring base = local_root();
+        DeleteFileW((base + L"\\microemu.log").c_str());
+        DeleteFileW((base + L"\\last_crash.log").c_str());
+    } catch (...) {}
+}
+
 bool file_exists(const std::wstring& path) {
     DWORD attrs = GetFileAttributesW(path.c_str());
     return attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY);
@@ -338,20 +384,32 @@ public:
         cv_.notify_one();
     }
 
+    void set_error_handler(std::function<void(const std::wstring&)> handler) {
+        std::lock_guard<std::mutex> lk(mu_);
+        on_error_ = std::move(handler);
+    }
+
 private:
     void run() {
         for (;;) {
             std::function<void()> fn;
+            std::function<void(const std::wstring&)> err;
             {
                 std::unique_lock<std::mutex> lk(mu_);
                 cv_.wait(lk, [this]() { return stopping_ || !queue_.empty(); });
                 if (stopping_ && queue_.empty()) return;
                 fn = std::move(queue_.front());
                 queue_.pop_front();
+                err = on_error_;
             }
             try {
                 fn();
+            } catch (Platform::Exception^ ex) {
+                if (err) err(L"[Input] " + format_platform_ex(ex));
+            } catch (const std::exception& ex) {
+                if (err) err(L"[Input] " + from_utf8(ex.what()));
             } catch (...) {
+                if (err) err(L"[Input] unknown exception");
             }
         }
     }
@@ -359,6 +417,7 @@ private:
     std::mutex mu_;
     std::condition_variable cv_;
     std::deque<std::function<void()>> queue_;
+    std::function<void(const std::wstring&)> on_error_;
     bool stopping_ = true;
     std::thread worker_;
 };
@@ -440,18 +499,45 @@ MainPage::MainPage()
 
     RefreshRecentJars();
     ShowStartPage();
+
+    // If the previous session terminated with a crash log, surface it immediately on launch.
+    try {
+        std::wstring crash_path = local_root() + L"\\last_crash.log";
+        if (file_exists(crash_path)) {
+            auto lines = read_local_lines(crash_path);
+            DeleteFileW(crash_path.c_str());
+            if (!lines.empty()) {
+                std::wstring joined = L"[Previous crash detected]";
+                for (const auto& l : lines) {
+                    joined += L"\n" + from_utf8(l);
+                }
+                AppendLogInternal(ref new String(joined.c_str()), false, true, false);
+            }
+        }
+    } catch (...) {}
 }
 
 void MainPage::AppendLog(String^ line) {
+    AppendLogInternal(line, true, false, false);
+}
+
+void MainPage::ShowCrashLog(String^ line) {
+    AppendLogInternal(line, true, true, true);
+}
+
+void MainPage::AppendLogInternal(String^ line, bool persist, bool show_overlay, bool is_crash) {
     if (line == nullptr) return;
+    if (persist) {
+        persist_log_line(line->Data(), is_crash);
+    }
     if (Dispatcher != nullptr && !Dispatcher->HasThreadAccess) {
         Platform::WeakReference weak_this(this);
         Dispatcher->RunAsync(
             CoreDispatcherPriority::Normal,
-            ref new DispatchedHandler([weak_this, line]() {
+            ref new DispatchedHandler([weak_this, line, show_overlay]() {
                 auto self = weak_this.Resolve<MainPage>();
                 if (self != nullptr) {
-                    self->AppendLog(line);
+                    self->AppendLogInternal(line, false, show_overlay, false);
                 }
             }));
         return;
@@ -468,7 +554,10 @@ void MainPage::AppendLog(String^ line) {
         text = text.substr(text.size() - kMaxChars);
     }
     log_text_ = ref new String(text.c_str());
-    if (LogOverlay->Visibility == Windows::UI::Xaml::Visibility::Visible) {
+    if (show_overlay) {
+        TxtFullLog->Text = log_text_;
+        ShowOverlay(LogOverlay, true);
+    } else if (LogOverlay->Visibility == Windows::UI::Xaml::Visibility::Visible) {
         TxtFullLog->Text = log_text_;
     }
 }
@@ -850,21 +939,32 @@ void MainPage::OpenJarFile(StorageFile^ file) {
     AppendLog(L"[Open] reading " + file_name + L"...");
 
     Platform::WeakReference weak_this(this);
-    concurrency::create_task(FileIO::ReadBufferAsync(file)).then([weak_this, file_name](IBuffer^ buf) {
+    concurrency::create_task(FileIO::ReadBufferAsync(file)).then([weak_this, file_name](concurrency::task<IBuffer^> t) {
         auto self = weak_this.Resolve<MainPage>();
         if (self == nullptr) return;
-        auto bytes = buffer_to_bytes(buf);
-        if (bytes.empty()) {
-            self->AppendLog(L"[Open] error: file is empty");
-            return;
+        try {
+            IBuffer^ buf = t.get();
+            auto bytes = buffer_to_bytes(buf);
+            if (bytes.empty()) {
+                self->ShowCrashLog(L"[Open] error: file is empty");
+                return;
+            }
+            self->OpenJarBytes(to_utf8(file_name), std::move(bytes));
+        } catch (Platform::Exception^ ex) {
+            self->ShowCrashLog(L"[Open] read error: " + ref new String(format_platform_ex(ex).c_str()));
+        } catch (const std::exception& ex) {
+            self->ShowCrashLog(L"[Open] read error: " + to_platform(ex.what()));
+        } catch (...) {
+            self->ShowCrashLog(L"[Open] read error: unknown exception");
         }
-        self->OpenJarBytes(to_utf8(file_name), std::move(bytes));
     }, concurrency::task_continuation_context::use_current());
 }
 
 void MainPage::OpenJarBytes(const std::string& file_name, std::vector<std::uint8_t> bytes) {
+    AppendLog(L"[Open] step 1: read_jar name=" + to_platform(file_name) + L" bytes=" + ref new String(std::to_wstring(bytes.size()).c_str()));
     try {
         auto info = microemu::jar::read_jar(bytes);
+        AppendLog(L"[Open] step 2: session init");
         auto sess = std::make_shared<EmulatorSession>();
         sess->file_name = file_name;
         sess->scope = compute_jar_scope(info, file_name);
@@ -874,17 +974,25 @@ void MainPage::OpenJarBytes(const std::string& file_name, std::vector<std::uint8
         auto sh = safe_cast<SessionHolder^>(session_holder_);
         sh->session = sess;
 
+        AppendLog(L"[Open] step 3: AddToRecentJars");
         AddToRecentJars(sess->file_name,
                         sess->info.name.value_or(sess->file_name),
                         sess->info.version.value_or(""),
                         sess->jar_bytes);
 
         AppendLog(to_platform(sess->info.describe(sess->file_name)));
+        AppendLog(L"[Open] step 4: PopulateJarSettings");
         PopulateJarSettings();
+        AppendLog(L"[Open] step 5: LoadJarSettingsIntoUi");
         LoadJarSettingsIntoUi(sess->scope);
+        AppendLog(L"[Open] step 6: ShowOverlay(JarSettingsOverlay)");
         ShowOverlay(JarSettingsOverlay, true);
+    } catch (Platform::Exception^ ex) {
+        ShowCrashLog(L"[Open] failed: " + ref new String(format_platform_ex(ex).c_str()));
     } catch (const std::exception& ex) {
-        AppendLog(L"[Open] failed: " + to_platform(ex.what()));
+        ShowCrashLog(L"[Open] failed: " + to_platform(ex.what()));
+    } catch (...) {
+        ShowCrashLog(L"[Open] failed: unknown exception");
     }
 }
 
@@ -1035,12 +1143,27 @@ void MainPage::LaunchCurrentJar() {
         sess->classes = JarClassLoader::load(nullptr, sess->jar_bytes.data(), sess->jar_bytes.size());
         sess->host = std::make_shared<LibraryHost>();
         sess->vm = std::make_shared<Vm>(*sess->classes, *sess->host);
+    } catch (Platform::Exception^ ex) {
+        ShowCrashLog(L"[Load] class load failed: " + ref new String(format_platform_ex(ex).c_str()));
+        TxtJitStatus->Text = L"VM: load failed";
+        return;
     } catch (const std::exception& ex) {
-        AppendLog(L"[Load] class load failed: " + to_platform(ex.what()));
+        ShowCrashLog(L"[Load] class load failed: " + to_platform(ex.what()));
+        TxtJitStatus->Text = L"VM: load failed";
+        return;
+    } catch (...) {
+        ShowCrashLog(L"[Load] class load failed: unknown exception");
         TxtJitStatus->Text = L"VM: load failed";
         return;
     }
 
+    Platform::WeakReference weak_this(this);
+    sess->input.set_error_handler([weak_this](const std::wstring& msg) {
+        auto self = weak_this.Resolve<MainPage>();
+        if (self != nullptr) {
+            self->ShowCrashLog(ref new String(msg.c_str()));
+        }
+    });
     sess->input.start();
     sess->last_tick = std::chrono::steady_clock::now();
     fps_frames_ = 0;
@@ -1050,8 +1173,6 @@ void MainPage::LaunchCurrentJar() {
     std::string internal_cls = class_to_internal(main_class);
     AppendLog(L"[Launch] starting " + to_platform(internal_cls) + L" (" +
               frame_width_.ToString() + L"x" + frame_height_.ToString() + L", gen=" + gen.ToString() + L")");
-
-    Platform::WeakReference weak_this(this);
     // 15-second hang detection watchdog (matches C# StartFirstMidlet).
     concurrency::create_task([sess, internal_cls, gen, weak_this]() {
         std::this_thread::sleep_for(std::chrono::seconds(15));
@@ -1086,11 +1207,23 @@ void MainPage::LaunchCurrentJar() {
             }
         } catch (const microemu::interp::VmStoppedException&) {
             sess->startup_done.store(true);
+        } catch (Platform::Exception^ ex) {
+            sess->startup_done.store(true);
+            auto self = weak_this.Resolve<MainPage>();
+            if (self != nullptr && !sess->stop_requested.load() && self->launch_generation_ == gen) {
+                self->ShowCrashLog(L"[VM] " + ref new String(format_platform_ex(ex).c_str()));
+            }
         } catch (const std::exception& ex) {
             sess->startup_done.store(true);
             auto self = weak_this.Resolve<MainPage>();
             if (self != nullptr && !sess->stop_requested.load() && self->launch_generation_ == gen) {
-                self->AppendLog(L"[VM] " + to_platform(ex.what()));
+                self->ShowCrashLog(L"[VM] " + to_platform(ex.what()));
+            }
+        } catch (...) {
+            sess->startup_done.store(true);
+            auto self = weak_this.Resolve<MainPage>();
+            if (self != nullptr && !sess->stop_requested.load() && self->launch_generation_ == gen) {
+                self->ShowCrashLog(L"[VM] unknown exception");
             }
         }
     });
@@ -1185,8 +1318,12 @@ void MainPage::OnRenderTick(Object^ sender, Object^ e) {
             fps_frames_ = 0;
             fps_elapsed_ms_ = 0;
         }
+    } catch (Platform::Exception^ ex) {
+        ShowCrashLog(L"[Render] " + ref new String(format_platform_ex(ex).c_str()));
     } catch (const std::exception& ex) {
-        AppendLog(L"[Render] " + to_platform(ex.what()));
+        ShowCrashLog(L"[Render] " + to_platform(ex.what()));
+    } catch (...) {
+        ShowCrashLog(L"[Render] unknown exception");
     }
 }
 
@@ -1212,10 +1349,22 @@ void MainPage::BtnOpenJar_Click(Object^ sender, RoutedEventArgs^ e) {
     picker->FileTypeFilter->Append(L".jar");
 
     Platform::WeakReference weak_this(this);
-    concurrency::create_task(picker->PickSingleFileAsync()).then([weak_this](StorageFile^ file) {
+    concurrency::create_task(picker->PickSingleFileAsync()).then([weak_this](concurrency::task<StorageFile^> t) {
         auto self = weak_this.Resolve<MainPage>();
-        if (self != nullptr && file != nullptr) {
-            self->OpenJarFile(file);
+        if (self == nullptr) return;
+        try {
+            StorageFile^ file = t.get();
+            if (file != nullptr) {
+                self->OpenJarFile(file);
+            }
+        } catch (const concurrency::task_canceled&) {
+            // User cancelled picker; ignore.
+        } catch (Platform::Exception^ ex) {
+            self->ShowCrashLog(L"[Open] picker error: " + ref new String(format_platform_ex(ex).c_str()));
+        } catch (const std::exception& ex) {
+            self->ShowCrashLog(L"[Open] picker error: " + to_platform(ex.what()));
+        } catch (...) {
+            self->ShowCrashLog(L"[Open] picker error: unknown exception");
         }
     }, concurrency::task_continuation_context::use_current());
 }
@@ -1284,6 +1433,7 @@ void MainPage::BtnCopyLog_Click(Object^ sender, RoutedEventArgs^ e) {
 void MainPage::BtnClearLog_Click(Object^ sender, RoutedEventArgs^ e) {
     log_text_ = ref new String(L"");
     TxtFullLog->Text = log_text_;
+    clear_persisted_logs();
 }
 
 void MainPage::BtnCloseLog_Click(Object^ sender, RoutedEventArgs^ e) {

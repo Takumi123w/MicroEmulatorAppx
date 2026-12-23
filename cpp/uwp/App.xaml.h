@@ -15,6 +15,7 @@ protected:
 
 private:
     Windows::UI::Xaml::Controls::Frame^ EnsureRootFrame();
+    void OnUnhandledException(Platform::Object^ sender, Windows::UI::Xaml::UnhandledExceptionEventArgs^ e);
 };
 
 }  // namespace LumiaApp

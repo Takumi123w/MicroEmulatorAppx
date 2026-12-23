@@ -3,6 +3,11 @@
 #include "App.xaml.h"
 #include "MainPage.xaml.h"
 
+#include <cstdio>
+#include <fstream>
+#include <mutex>
+#include <string>
+
 using namespace LumiaApp;
 using namespace Platform;
 using namespace Windows::ApplicationModel::Activation;
@@ -12,6 +17,44 @@ using namespace Windows::Storage;
 
 App::App() {
     InitializeComponent();
+    this->UnhandledException += ref new UnhandledExceptionEventHandler(this, &App::OnUnhandledException);
+}
+
+void App::OnUnhandledException(Object^ sender, UnhandledExceptionEventArgs^ e) {
+    wchar_t hr_buf[32]{};
+    swprintf_s(hr_buf, L"0x%08X", static_cast<unsigned int>(e->Exception.Value));
+    std::wstring msg = L"[CRASH] UnhandledException (" + std::wstring(hr_buf) + L"): ";
+    if (e->Message != nullptr && !e->Message->IsEmpty()) {
+        msg += e->Message->Data();
+    } else {
+        msg += L"(no message)";
+    }
+
+    try {
+        OutputDebugStringW((msg + L"\n").c_str());
+        static std::mutex crash_log_mutex;
+        std::lock_guard<std::mutex> lock(crash_log_mutex);
+        std::wstring local_path = ApplicationData::Current->LocalFolder->Path->Data();
+        std::wofstream ofs(local_path + L"\\microemu.log", std::ios::app | std::ios::binary);
+        if (ofs.is_open()) {
+            ofs << msg << L"\r\n";
+            ofs.flush();
+        }
+        std::wofstream last_ofs(local_path + L"\\last_crash.log", std::ios::app | std::ios::binary);
+        if (last_ofs.is_open()) {
+            last_ofs << msg << L"\r\n";
+            last_ofs.flush();
+        }
+    } catch (...) {}
+
+    try {
+        auto frame = dynamic_cast<Frame^>(Window::Current != nullptr ? Window::Current->Content : nullptr);
+        auto page = dynamic_cast<MainPage^>(frame != nullptr ? frame->Content : nullptr);
+        if (page != nullptr) {
+            page->ShowCrashLog(ref new String(msg.c_str()));
+            e->Handled = true;
+        }
+    } catch (...) {}
 }
 
 Frame^ App::EnsureRootFrame() {
