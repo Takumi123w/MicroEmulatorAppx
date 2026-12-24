@@ -2,6 +2,7 @@
 // Pure C# with zero reflection or dynamic codegen (safe for UWP / .NET Native ARM).
 using System;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace MicroEmu.Rt.JavaUtil
 {
@@ -600,13 +601,13 @@ namespace MicroEmu.Rt.JavaUtil
     public class JTimer
     {
         private readonly JVector tasks = new JVector();
+        private readonly CancellationTokenSource stop = new CancellationTokenSource();
         private bool cancelled;
 
         public JTimer()
         {
-            var t = new Thread(Loop);
-            t.IsBackground = true;
-            t.Start();
+            // UWP has no System.Threading.Thread; the timer loop runs on the thread pool.
+            Task.Run(Loop);
         }
 
         public void Schedule(JTimerTask task, long delay)
@@ -636,6 +637,7 @@ namespace MicroEmu.Rt.JavaUtil
                 cancelled = true;
                 tasks.RemoveAllElements();
             }
+            stop.Cancel();
         }
 
         private void Loop()
@@ -683,8 +685,10 @@ namespace MicroEmu.Rt.JavaUtil
                 }
                 else
                 {
-                    try { Thread.Sleep((int)wait); }
-                    catch (ThreadInterruptedException) { return; }
+                    // UWP has no Thread.Sleep; wait on a cancellable thread-pool task instead.
+                    try { Task.Delay((int)wait, stop.Token).Wait(); }
+                    catch (AggregateException) { return; }
+                    catch (OperationCanceledException) { return; }
                 }
             }
         }
