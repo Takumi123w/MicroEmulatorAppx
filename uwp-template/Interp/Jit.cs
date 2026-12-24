@@ -236,7 +236,7 @@ namespace MicroEmu.Interp
                     Interlocked.Increment(ref _rejectCounts[2]);
                     return null;
                 }
-                if (!hasLoop && (callCount > 0 || insns.Length < 8))
+                if (!hasLoop && (insns.Length < 8 || (callCount > 0 && insns.Length < 24)))
                 {
                     Volatile.Write(ref m.JitState, -1);
                     Interlocked.Increment(ref _rejectCounts[3]);
