@@ -137,6 +137,7 @@ namespace MicroEmu.Interp
     public sealed class Vm
     {
         public readonly ClassTable Classes;
+        internal AotCache AotCache;
         private static readonly JMethod NoMethod = new JMethod();
         internal readonly int[] StopFlagBuf = new int[1];
         public bool Stopped

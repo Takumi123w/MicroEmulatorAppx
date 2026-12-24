@@ -6,10 +6,36 @@ using System.Threading;
 
 namespace MicroEmu.Interp
 {
+    // Per-VM inline-cache tables for AOT-compiled CLDC system classes.
+    // Eliminates string dictionary lookups, class-hierarchy walks, and cross-VM stale state.
+    internal sealed class AotCache
+    {
+        public readonly Exec.FieldRef[] Fields;
+        public readonly Exec.MemberRef[] Members;
+        public readonly string[] ClassNames;
+        public readonly JClass[] Classes;
+
+        public AotCache(Exec.FieldRef[] fields, Exec.MemberRef[] members, string[] classNames)
+        {
+            Fields = fields;
+            Members = members;
+            ClassNames = classNames;
+            Classes = new JClass[classNames.Length];
+        }
+    }
+
     public static partial class AotSystemClasses
     {
         public static bool Enabled = true;
         public static int BoundCount;
+
+        internal static AotCache GetCache(Vm vm)
+        {
+            var ac = Volatile.Read(ref vm.AotCache);
+            if (ac != null) return ac;
+            ac = CreateCache();
+            return Interlocked.CompareExchange(ref vm.AotCache, ac, null) ?? ac;
+        }
 
         // Bind AOT-compiled implementations onto every matching JMethod in cls.
         public static int BindClass(JClass cls)
@@ -45,15 +71,18 @@ namespace MicroEmu.Interp
 
     internal static class AotRt
     {
-        public static object NewObj(Vm vm, string owner)
+        public static object NewObj(Vm vm, AotCache ac, int cid)
         {
-            var c = vm.Classes.Get(owner);
-            if (c != null)
+            var c = Volatile.Read(ref ac.Classes[cid]);
+            if (c == null)
             {
-                vm.EnsureInit(c);
-                return vm.NewObject(c);
+                string owner = ac.ClassNames[cid];
+                c = vm.Classes.Get(owner);
+                if (c == null) return new Uninit(owner);
+                Volatile.Write(ref ac.Classes[cid], c);
             }
-            return new Uninit(owner);
+            if (!c.Initialized) vm.EnsureInit(c);
+            return vm.NewObject(c);
         }
 
         public static int ArrayLen(object arr)
@@ -63,11 +92,25 @@ namespace MicroEmu.Interp
             throw new InvalidOperationException("arraylength on " + arr.GetType().Name);
         }
 
-        public static object CheckCast(Vm vm, object o, string target)
+        public static object CheckCast(Vm vm, AotCache ac, int cid, object o)
         {
-            if (o != null && !vm.IsInstance(o, target))
+            if (o == null) return null;
+            var jo = o as JObject;
+            var c = Volatile.Read(ref ac.Classes[cid]);
+            if (jo != null && c != null && ReferenceEquals(jo.Cls, c)) return o;
+            string target = ac.ClassNames[cid];
+            if (!vm.IsInstance(o, target))
                 throw new JavaThrow(new JThrowable("java/lang/ClassCastException", target));
             return o;
+        }
+
+        public static int IsInstance(Vm vm, AotCache ac, int cid, object o)
+        {
+            if (o == null) return 0;
+            var jo = o as JObject;
+            var c = Volatile.Read(ref ac.Classes[cid]);
+            if (jo != null && c != null && ReferenceEquals(jo.Cls, c)) return 1;
+            return vm.IsInstance(o, ac.ClassNames[cid]) ? 1 : 0;
         }
 
         public static int IntDiv(int a, int b)
@@ -123,25 +166,25 @@ namespace MicroEmu.Interp
             return Slots.MakeObj(v);
         }
 
-        public static object InvStatic(Vm vm, string owner, string name, string desc, object[] args)
+        public static object InvStatic(Vm vm, Exec.MemberRef mr, object[] args)
         {
-            return vm.InvokeStaticInternal(owner, name, desc, args);
+            return Exec.InvokeStaticFromJit(vm, mr, args);
         }
 
-        public static object InvVirtual(Vm vm, int op, object recv, string owner, string name, string desc, object[] args)
+        public static object InvVirtual(Vm vm, int op, Exec.MemberRef mr, object recv, object[] args)
         {
-            return vm.InvokeVirtualInternal(op, recv, owner, name, desc, args);
+            return Exec.InvokeVirtualFromJit(vm, op, mr, recv, args);
         }
 
-        public static object InvSpecial(Vm vm, Slot[] s, int sp, Slot[] l, object recv, string owner, string name, string desc, object[] args)
+        public static object InvSpecial(Vm vm, Exec.MemberRef mr, Slot[] s, int sp, Slot[] l, object recv, object[] args)
         {
-            if (name == "<init>" && recv is Uninit u)
+            if (mr.Name == "<init>" && recv is Uninit u)
             {
-                object host = HostBridge.NewLibrary(vm, u.Cls, desc, args);
+                object host = HostBridge.NewLibrary(vm, u.Cls, mr.Desc, args);
                 Vm.ReplaceRef(s, sp, l, recv, host);
                 return null;
             }
-            return vm.InvokeVirtualInternal(183, recv, owner, name, desc, args);
+            return Exec.InvokeVirtualFromJit(vm, 183, mr, recv, args);
         }
     }
 }

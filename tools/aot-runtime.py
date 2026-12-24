@@ -201,7 +201,36 @@ def emit_ldc(cp, tags, idx):
     raise ValueError(f'Unsupported LDC tag {t}')
 
 
-def emit_method(method_id: int, cp, tags, m):
+def from_obj_expr(expr: str, desc: str) -> str:
+    if desc in ('I', 'Z', 'B', 'S', 'C'):
+        return f'Slots.MakeInt(Vm.AsInt({expr}))'
+    if desc == 'J':
+        return f'Slots.MakeLong(Vm.AsLong({expr}))'
+    if desc == 'F':
+        return f'Slots.MakeFloat(Vm.AsFloat({expr}))'
+    if desc == 'D':
+        return f'Slots.MakeDouble(Vm.AsDouble({expr}))'
+    return f'Slots.MakeObj({expr})'
+
+
+def emit_method(method_id: int, cp, tags, m, field_map, member_map, class_map):
+    def get_fid(fo, fn, fd):
+        key = (fo, fn, fd)
+        if key not in field_map:
+            field_map[key] = len(field_map)
+        return field_map[key]
+
+    def get_mid(co, cn, cd):
+        key = (co, cn, cd)
+        if key not in member_map:
+            member_map[key] = len(member_map)
+        return member_map[key]
+
+    def get_cid(co):
+        if co not in class_map:
+            class_map[co] = len(class_map)
+        return class_map[co]
+
     owner = m['owner']
     name = m['name']
     desc = m['desc']
@@ -216,6 +245,7 @@ def emit_method(method_id: int, cp, tags, m):
     pc = 0
     pcs = []
     targets = set()
+    needs_cache = False
     for s_pc, e_pc, h_pc, _ in handlers:
         targets.add(h_pc)
 
@@ -235,6 +265,8 @@ def emit_method(method_id: int, cp, tags, m):
     while pc < clen:
         op = code[pc]
         pcs.append(pc)
+        if op in (0xb2, 0xb3, 0xb4, 0xb5, 0xb6, 0xb7, 0xb8, 0xb9, 0xbb, 0xc0, 0xc1):
+            needs_cache = True
         if op in (0x99, 0x9a, 0x9b, 0x9c, 0x9d, 0x9e,
                   0x9f, 0xa0, 0xa1, 0xa2, 0xa3, 0xa4,
                   0xa5, 0xa6, 0xa7, 0xc6, 0xc7):
@@ -250,6 +282,8 @@ def emit_method(method_id: int, cp, tags, m):
     lines.append(f'        // {owner}.{name}{desc}')
     lines.append(f'        private static object {fn_name}(Vm vm, Slot[] l)')
     lines.append('        {')
+    if needs_cache:
+        lines.append('            AotCache ac = AotSystemClasses.GetCache(vm);')
     lines.append(f'            Slot[] s = Exec.RentStack({max_stack});')
     lines.append('            int sp = 0;')
     if handlers:
@@ -283,6 +317,7 @@ def emit_method(method_id: int, cp, tags, m):
     def emit_invoke(op: int, c_owner: str, c_name: str, c_desc: str, is_static_call: bool):
         params, ret = parse_desc(c_desc)
         nargs = len(params)
+        mid = get_mid(c_owner, c_name, c_desc)
         if nargs == 0:
             emit('object[] args = Exec.EmptyArgs;')
         else:
@@ -290,17 +325,17 @@ def emit_method(method_id: int, cp, tags, m):
             for ai in range(nargs - 1, -1, -1):
                 emit(f'args[{ai}] = Slots.Obj(s[--sp]);')
         if is_static_call:
-            emit(f'object r = AotRt.InvStatic(vm, {cs_str(c_owner)}, {cs_str(c_name)}, {cs_str(c_desc)}, args);')
+            emit(f'object r = AotRt.InvStatic(vm, ac.Members[{mid}], args);')
         else:
             emit('object recv = Slots.Obj(s[--sp]);')
             if op == 183:
-                emit(f'object r = AotRt.InvSpecial(vm, s, sp, l, recv, {cs_str(c_owner)}, {cs_str(c_name)}, {cs_str(c_desc)}, args);')
+                emit(f'object r = AotRt.InvSpecial(vm, ac.Members[{mid}], s, sp, l, recv, args);')
             else:
-                emit(f'object r = AotRt.InvVirtual(vm, {op}, recv, {cs_str(c_owner)}, {cs_str(c_name)}, {cs_str(c_desc)}, args);')
+                emit(f'object r = AotRt.InvVirtual(vm, {op}, ac.Members[{mid}], recv, args);')
         if nargs > 0:
             emit('Exec.ReturnArgs(args);')
         if ret != 'V':
-            emit(f's[sp++] = AotRt.FromObj(r, {cs_str(ret)});')
+            emit(f's[sp++] = {from_obj_expr("r", ret)};')
 
     for pc in pcs:
         if pc in targets:
@@ -559,16 +594,20 @@ def emit_method(method_id: int, cp, tags, m):
         # Fields
         elif op == 0xb2:
             fo, fn, fd = ref_parts(cp, struct.unpack_from('>H', code, pc + 1)[0])
-            emit(f's[sp++] = AotRt.FromObj(vm.GetStatic({cs_str(fo)}, {cs_str(fn)}, {cs_str(fd)}), {cs_str(fd)});')
+            fid = get_fid(fo, fn, fd)
+            emit(f's[sp++] = {from_obj_expr(f"Exec.GetStaticFromJit(vm, ac.Fields[{fid}])", fd)};')
         elif op == 0xb3:
             fo, fn, fd = ref_parts(cp, struct.unpack_from('>H', code, pc + 1)[0])
-            emit(f'vm.PutStatic({cs_str(fo)}, {cs_str(fn)}, {cs_str(fd)}, Slots.Obj(s[--sp]));')
+            fid = get_fid(fo, fn, fd)
+            emit(f'Exec.PutStaticFromJit(vm, ac.Fields[{fid}], Slots.Obj(s[--sp]));')
         elif op == 0xb4:
             fo, fn, fd = ref_parts(cp, struct.unpack_from('>H', code, pc + 1)[0])
-            emit(f's[sp - 1] = AotRt.FromObj(Vm.GetField(vm, Slots.Obj(s[sp - 1]), {cs_str(fo)}, {cs_str(fn)}, {cs_str(fd)}), {cs_str(fd)});')
+            fid = get_fid(fo, fn, fd)
+            emit(f's[sp - 1] = {from_obj_expr(f"Exec.GetFieldFromJit(vm, ac.Fields[{fid}], Slots.Obj(s[sp - 1]))", fd)};')
         elif op == 0xb5:
             fo, fn, fd = ref_parts(cp, struct.unpack_from('>H', code, pc + 1)[0])
-            emit(f'{{ object v = Slots.Obj(s[--sp]); object o = Slots.Obj(s[--sp]); Vm.PutField(vm, o, {cs_str(fo)}, {cs_str(fn)}, {cs_str(fd)}, v); }}')
+            fid = get_fid(fo, fn, fd)
+            emit(f'{{ object v = Slots.Obj(s[--sp]); object o = Slots.Obj(s[--sp]); Exec.PutFieldFromJit(vm, ac.Fields[{fid}], o, v); }}')
         # Invokes
         elif op in (0xb6, 0xb7, 0xb8, 0xb9):
             co, cn, cd = ref_parts(cp, struct.unpack_from('>H', code, pc + 1)[0])
@@ -578,7 +617,8 @@ def emit_method(method_id: int, cp, tags, m):
         # Objects & arrays
         elif op == 0xbb:
             co = cp[cp[struct.unpack_from('>H', code, pc + 1)[0]]]
-            emit(f's[sp++] = Slots.MakeObj(AotRt.NewObj(vm, {cs_str(co)}));')
+            cid = get_cid(co)
+            emit(f's[sp++] = Slots.MakeObj(AotRt.NewObj(vm, ac, {cid}));')
         elif op == 0xbc:
             emit(f's[sp - 1] = Slots.MakeObj(Exec.NewPrimArrayFromJit({code[pc + 1]}, Slots.Int(s[sp - 1])));')
         elif op == 0xbd:
@@ -589,10 +629,12 @@ def emit_method(method_id: int, cp, tags, m):
             emit('{ object exObj = Slots.Obj(s[--sp]); if (exObj == null) throw new JavaThrow(new JThrowable("java/lang/NullPointerException", "athrow")); throw new JavaThrow(exObj); }')
         elif op == 0xc0:
             co = cp[cp[struct.unpack_from('>H', code, pc + 1)[0]]]
-            emit(f's[sp - 1] = Slots.MakeObj(AotRt.CheckCast(vm, Slots.Obj(s[sp - 1]), {cs_str(co)}));')
+            cid = get_cid(co)
+            emit(f's[sp - 1] = Slots.MakeObj(AotRt.CheckCast(vm, ac, {cid}, Slots.Obj(s[sp - 1])));')
         elif op == 0xc1:
             co = cp[cp[struct.unpack_from('>H', code, pc + 1)[0]]]
-            emit(f's[sp - 1] = Slots.MakeInt(vm.IsInstance(Slots.Obj(s[sp - 1]), {cs_str(co)}) ? 1 : 0);')
+            cid = get_cid(co)
+            emit(f's[sp - 1] = Slots.MakeInt(AotRt.IsInstance(vm, ac, {cid}, Slots.Obj(s[sp - 1])));')
         # Monitors
         elif op == 0xc2:
             emit('{ object mo = Slots.Obj(s[--sp]); if (mo == null) throw new JavaThrow(new JThrowable("java/lang/NullPointerException", "monitorenter")); Monitors.Enter(mo); Vm.MonitorDepth++; }')
@@ -635,6 +677,9 @@ def main():
     z = zipfile.ZipFile(rt_jar)
     all_entries = []
     all_methods_code = []
+    field_map = {}
+    member_map = {}
+    class_map = {}
     mid = 0
     for name in sorted(z.namelist()):
         if not name.endswith('.class'):
@@ -642,7 +687,7 @@ def main():
         _, cp, tags, methods = parse_class(z.read(name))
         for m in methods:
             mid += 1
-            fn_name, code = emit_method(mid, cp, tags, m)
+            fn_name, code = emit_method(mid, cp, tags, m, field_map, member_map, class_map)
             key = f'{m["owner"]}.{m["name"]}{m["desc"]}'
             all_entries.append((key, fn_name))
             all_methods_code.append(code)
@@ -651,6 +696,7 @@ def main():
     out.append('// <auto-generated>')
     out.append('// Generated by tools/aot-runtime.py from uwp-template/Runtime/rt.jar.')
     out.append(f'// AOT-compiled system methods: {len(all_entries)}')
+    out.append(f'// Inline-cached refs: {len(field_map)} fields, {len(member_map)} members, {len(class_map)} classes')
     out.append('// Do not edit by hand; run tools/build-runtime.sh to regenerate.')
     out.append('// </auto-generated>')
     out.append('using System;')
@@ -666,6 +712,26 @@ def main():
     for key, fn_name in all_entries:
         out.append(f'            {{ {cs_str(key)}, {fn_name} }},')
     out.append('        };')
+    out.append('')
+    out.append('        private static AotCache CreateCache()')
+    out.append('        {')
+    out.append('            var fields = new Exec.FieldRef[]')
+    out.append('            {')
+    for (fo, fn, fd), _ in sorted(field_map.items(), key=lambda kv: kv[1]):
+        out.append(f'                new Exec.FieldRef {{ Owner = {cs_str(fo)}, Name = {cs_str(fn)}, Desc = {cs_str(fd)} }},')
+    out.append('            };')
+    out.append('            var members = new Exec.MemberRef[]')
+    out.append('            {')
+    for (co, cn, cd), _ in sorted(member_map.items(), key=lambda kv: kv[1]):
+        out.append(f'                new Exec.MemberRef {{ Owner = {cs_str(co)}, Name = {cs_str(cn)}, Desc = {cs_str(cd)} }},')
+    out.append('            };')
+    out.append('            var classNames = new string[]')
+    out.append('            {')
+    for co, _ in sorted(class_map.items(), key=lambda kv: kv[1]):
+        out.append(f'                {cs_str(co)},')
+    out.append('            };')
+    out.append('            return new AotCache(fields, members, classNames);')
+    out.append('        }')
     out.append('')
     out.extend(all_methods_code)
     out.append('    }')
