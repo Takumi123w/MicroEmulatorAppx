@@ -73,7 +73,7 @@ namespace MicroEmu.Interp
                 if (pref == JitBackend.ExpressionTree)
                     return IsNativeBackendAvailable() ? JitBackend.ExpressionTree : JitBackend.RegisterIR;
 #if NETFX_CORE || WINDOWS_UWP
-                return NativeThumb2Bridge.IsAvailable ? JitBackend.Thumb2 : JitBackend.RegisterIR;
+                return JitBackend.RegisterIR;
 #else
                 return IsNativeBackendAvailable() ? JitBackend.ExpressionTree : JitBackend.RegisterIR;
 #endif
