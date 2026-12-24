@@ -1753,6 +1753,79 @@ namespace MicroEmu.Interp
             return r;
         }
 
+        private static bool TryGraphicsRegFastPath(JGraphics jg, RegInvokeInfo info, int dstReg, int[] ir, object[] or)
+        {
+            var g = jg.G;
+            if (g == null) return false;
+            var mr = info.Mr;
+            int gop = mr.GfxOp;
+            if (gop == 0)
+            {
+                gop = HostSig.Resolve(HostSig.Graphics, mr.Name, mr.Desc);
+                mr.GfxOp = gop > 0 ? gop : -1;
+            }
+            if (gop < 0) return false;
+            var ar = info.ArgRegs;
+            long t0 = DateTime.UtcNow.Ticks;
+            switch (gop)
+            {
+                case (int)HostOp.G_SetColor_I:
+                    g.SetColor(ir[ar[0]]); break;
+                case (int)HostOp.G_SetColor_III:
+                    g.SetColor(ir[ar[0]], ir[ar[1]], ir[ar[2]]); break;
+                case (int)HostOp.G_GetColor:
+                    ir[dstReg] = g.Color; break;
+                case (int)HostOp.G_FillRect:
+                    g.FillRect(ir[ar[0]], ir[ar[1]], ir[ar[2]], ir[ar[3]]); break;
+                case (int)HostOp.G_DrawRect:
+                    g.DrawRect(ir[ar[0]], ir[ar[1]], ir[ar[2]], ir[ar[3]]); break;
+                case (int)HostOp.G_DrawLine:
+                    g.DrawLine(ir[ar[0]], ir[ar[1]], ir[ar[2]], ir[ar[3]]); break;
+                case (int)HostOp.G_FillTriangle:
+                    g.FillTriangle(ir[ar[0]], ir[ar[1]], ir[ar[2]], ir[ar[3]], ir[ar[4]], ir[ar[5]]); break;
+                case (int)HostOp.G_Translate:
+                    g.Translate(ir[ar[0]], ir[ar[1]]); break;
+                case (int)HostOp.G_GetTranslateX:
+                    ir[dstReg] = g.TranslateX; break;
+                case (int)HostOp.G_GetTranslateY:
+                    ir[dstReg] = g.TranslateY; break;
+                case (int)HostOp.G_SetClip:
+                    g.SetClip(ir[ar[0]], ir[ar[1]], ir[ar[2]], ir[ar[3]]); break;
+                case (int)HostOp.G_ClipRect:
+                    g.ClipRect(ir[ar[0]], ir[ar[1]], ir[ar[2]], ir[ar[3]]); break;
+                case (int)HostOp.G_GetClipX:
+                    ir[dstReg] = g.ClipX; break;
+                case (int)HostOp.G_GetClipY:
+                    ir[dstReg] = g.ClipY; break;
+                case (int)HostOp.G_GetClipWidth:
+                    ir[dstReg] = g.ClipWidth; break;
+                case (int)HostOp.G_GetClipHeight:
+                    ir[dstReg] = g.ClipHeight; break;
+                case (int)HostOp.G_DrawImage:
+                    g.DrawImage((MicroEmu.Lcdui.Image)or[ar[0]], ir[ar[1]], ir[ar[2]], ir[ar[3]]); break;
+                case (int)HostOp.G_DrawRegion:
+                    g.DrawRegion((MicroEmu.Lcdui.Image)or[ar[0]], ir[ar[1]], ir[ar[2]], ir[ar[3]], ir[ar[4]], ir[ar[5]], ir[ar[6]], ir[ar[7]], ir[ar[8]]); break;
+                case (int)HostOp.G_DrawRGB:
+                    g.DrawRGB((int[])or[ar[0]], ir[ar[1]], ir[ar[2]], ir[ar[3]], ir[ar[4]], ir[ar[5]], ir[ar[6]], ir[ar[7]] != 0); break;
+                case (int)HostOp.G_DrawString:
+                    g.DrawString((string)or[ar[0]], ir[ar[1]], ir[ar[2]], ir[ar[3]]); break;
+                case (int)HostOp.G_DrawSubstring:
+                    g.DrawSubstring((string)or[ar[0]], ir[ar[1]], ir[ar[2]], ir[ar[3]], ir[ar[4]], ir[ar[5]]); break;
+                case (int)HostOp.G_DrawChar:
+                    g.DrawChar((char)ir[ar[0]], ir[ar[1]], ir[ar[2]], ir[ar[3]]); break;
+                case (int)HostOp.G_GetFont:
+                    or[dstReg] = g.GetFont(); break;
+                case (int)HostOp.G_SetFont:
+                    g.SetFont((MicroEmu.Lcdui.Font)or[ar[0]]); break;
+                default:
+                    mr.GfxOp = -1;
+                    return false;
+            }
+            Javax._dbgGfxTicks += DateTime.UtcNow.Ticks - t0;
+            Javax._dbgGfxCalls++;
+            return true;
+        }
+
         private static object RunRegisterIr(RegMethod rm, Vm vm, Slot[] slots)
         {
             int[] ir = rm.IntCount != 0 ? RentI(rm.IntCount) : null;
@@ -1998,7 +2071,13 @@ namespace MicroEmu.Interp
 
                         case R_GETSTATIC:
                         {
-                            object v = Exec.GetStaticFromJit(vm, (Exec.FieldRef)insn.Obj);
+                            var fld = (Exec.FieldRef)insn.Obj;
+                            object v;
+                            int sidx;
+                            if (fld.StaticResolved && (sidx = fld.StaticSlotIndex) >= 0)
+                                v = Volatile.Read(ref fld.StaticDecl.StaticSlots[sidx]);
+                            else
+                                v = Exec.GetStaticFromJit(vm, fld);
                             switch ((JType)insn.Flags)
                             {
                                 case JType.Int: ir[insn.D] = Vm.AsInt(v); break;
@@ -2011,6 +2090,7 @@ namespace MicroEmu.Interp
                         }
                         case R_PUTSTATIC:
                         {
+                            var fld = (Exec.FieldRef)insn.Obj;
                             object v;
                             switch ((JType)insn.Flags)
                             {
@@ -2020,12 +2100,31 @@ namespace MicroEmu.Interp
                                 case JType.Double: v = dr[insn.A]; break;
                                 default: v = or[insn.A]; break;
                             }
-                            Exec.PutStaticFromJit(vm, (Exec.FieldRef)insn.Obj, v);
+                            int sidx;
+                            if (fld.StaticResolved && (sidx = fld.StaticSlotIndex) >= 0)
+                                Volatile.Write(ref fld.StaticDecl.StaticSlots[sidx], v);
+                            else
+                                Exec.PutStaticFromJit(vm, fld, v);
                             ip++; continue;
                         }
                         case R_GETFIELD:
                         {
-                            object v = Exec.GetFieldFromJit(vm, (Exec.FieldRef)insn.Obj, or[insn.A]);
+                            var fld = (Exec.FieldRef)insn.Obj;
+                            object recvObj = or[insn.A];
+                            object v;
+                            int sidx;
+                            if (fld.DeclResolved && (sidx = fld.SlotIndex) >= 0)
+                            {
+                                var jo = recvObj as JObject;
+                                if (jo != null && jo.FieldSlots != null && (uint)sidx < (uint)jo.FieldSlots.Length)
+                                    v = Volatile.Read(ref jo.FieldSlots[sidx]);
+                                else
+                                    v = Vm.GetFieldFast(recvObj, fld.ScopedKey, fld.FallbackKey);
+                            }
+                            else
+                            {
+                                v = Exec.GetFieldFromJit(vm, fld, recvObj);
+                            }
                             switch ((JType)insn.Flags)
                             {
                                 case JType.Int: ir[insn.D] = Vm.AsInt(v); break;
@@ -2038,6 +2137,8 @@ namespace MicroEmu.Interp
                         }
                         case R_PUTFIELD:
                         {
+                            var fld = (Exec.FieldRef)insn.Obj;
+                            object recvObj = or[insn.A];
                             object v;
                             switch ((JType)insn.Flags)
                             {
@@ -2047,12 +2148,32 @@ namespace MicroEmu.Interp
                                 case JType.Double: v = dr[insn.B]; break;
                                 default: v = or[insn.B]; break;
                             }
-                            Exec.PutFieldFromJit(vm, (Exec.FieldRef)insn.Obj, or[insn.A], v);
+                            int sidx;
+                            if (fld.DeclResolved && (sidx = fld.SlotIndex) >= 0)
+                            {
+                                var jo = recvObj as JObject;
+                                if (jo != null && jo.FieldSlots != null && (uint)sidx < (uint)jo.FieldSlots.Length)
+                                    Volatile.Write(ref jo.FieldSlots[sidx], v);
+                                else
+                                    Vm.PutFieldFast(recvObj, fld.ScopedKey, fld.FallbackKey, v);
+                            }
+                            else
+                            {
+                                Exec.PutFieldFromJit(vm, fld, recvObj, v);
+                            }
                             ip++; continue;
                         }
                         case R_INVOKE:
                         {
                             var info = (RegInvokeInfo)insn.Obj;
+                            if (info.ByteOp == 182 && info.Mr.Owner == "javax/microedition/lcdui/Graphics")
+                            {
+                                var jg = or[info.RecvReg] as JGraphics;
+                                if (jg != null && TryGraphicsRegFastPath(jg, info, insn.D, ir, or))
+                                {
+                                    ip++; continue;
+                                }
+                            }
                             int nArgs = info.ArgRegs.Length;
                             object[] args = nArgs == 0 ? Exec.EmptyArgs : Exec.RentArgs(nArgs);
                             try
