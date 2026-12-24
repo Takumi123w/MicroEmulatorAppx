@@ -211,9 +211,8 @@ namespace LumiaApp
             MicroEmu.Media.MicBridge.Sink = new UwpMicSink();
             Vm.LogSink = msg => AppendLog(msg, false);
             AppendLog("No jar loaded.\n", false);
-            // The CLDC runtime written in Java (java.util, java.io, StringBuffer) ships as an embedded jar.
-            JarClassLoader.RuntimeProvider = () => System.Reflection.IntrospectionExtensions
-                .GetTypeInfo(typeof(MainPage)).Assembly.GetManifestResourceStream("MicroEmu.rt.jar");
+            // CLDC system classes (java.util, java.io, StringBuffer) are registered directly in memory
+            // by JarClassLoader.Load via AotSystemClasses.RegisterSystemClasses; no rt.jar is embedded.
             this.Loaded += MainPage_Loaded;
             this.KeyDown += Page_KeyDown;
             this.KeyUp += Page_KeyUp;

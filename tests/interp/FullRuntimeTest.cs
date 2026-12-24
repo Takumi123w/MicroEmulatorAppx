@@ -13,8 +13,7 @@ class FullRuntimeTest {
         string jar = "../../microemu_next/microemulator/microemu-cldc/target/microemu-cldc-3.0.0-SNAPSHOT.jar";
         if (!File.Exists(jar)) { Console.WriteLine("SKIP full runtime jar not present"); return; }
 
-        JarClassLoader.RuntimeProvider = () => File.OpenRead("rt.jar");
-        var table = JarClassLoader.Load(File.OpenRead("rt.jar"));
+        var table = JarClassLoader.Load(null);
         using (var fs = File.OpenRead(jar)) JarClassLoader.AddJar(table, fs);
 
         int count = 0;

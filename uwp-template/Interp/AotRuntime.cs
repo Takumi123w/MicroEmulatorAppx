@@ -47,8 +47,9 @@ namespace MicroEmu.Interp
             {
                 var m = methods[i];
                 if (m.Code == null || m.AotCompiled != null) continue;
-                Func<Vm, Slot[], object> fn;
-                if (Methods.TryGetValue(cls.Name + "." + m.Name + m.Desc, out fn))
+                string key = cls.Name + "." + m.Name + m.Desc;
+                Func<Vm, Slot[], object> fn = AotNativeRt.Lookup(key);
+                if (fn != null || Methods.TryGetValue(key, out fn))
                 {
                     m.AotCompiled = fn;
                     m.JitState = -1; // Already AOT-compiled; skip runtime JIT.

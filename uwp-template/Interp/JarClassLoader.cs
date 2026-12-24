@@ -89,8 +89,9 @@ namespace MicroEmu.Interp
             }
         }
 
-        // Supplies rt.jar, the CLDC runtime written in Java (uwp-template/Runtime). Every loaded jar gets
-        // these classes unless it defines the same name. Returns null when no runtime is available.
+        // Optional legacy override for loading CLDC system classes from a real rt.jar (used by
+        // runtime-generation tests). The app registers them directly in memory via
+        // AotSystemClasses.RegisterSystemClasses and never needs an embedded rt.jar.
         public static Func<Stream> RuntimeProvider;
 
         // Image.createImage(String) and Class.getResourceAsStream(String) resolve resources through this delegate.
@@ -171,7 +172,11 @@ namespace MicroEmu.Interp
                     if (rt != null) AddClasses(table, rt, true);
                 }
             }
-            AddJar(table, jarStream);
+            else
+            {
+                AotSystemClasses.RegisterSystemClasses(table);
+            }
+            if (jarStream != null) AddJar(table, jarStream);
             return table;
         }
 

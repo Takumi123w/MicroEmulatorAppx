@@ -5,6 +5,7 @@ set -uo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 BUILD="$ROOT/tests/.build"
 mkdir -p "$BUILD"
+rm -f "$BUILD/rt.jar"
 
 DOTNET_BIN=${DOTNET:-$(command -v dotnet || echo "")}
 if [ -z "$DOTNET_BIN" ]; then echo "dotnet SDK not found (set DOTNET=/path/to/dotnet)"; exit 1; fi
@@ -19,7 +20,7 @@ fail=0
 compile_lib() {
   "$DOTNET_BIN" "$CSC" -nologo -nostdlib -noconfig -nullable:disable -langversion:7.3 \
     -target:library -out:"$BUILD/microemu.dll" $REFS \
-    "$ROOT"/uwp-template/Interp/*.cs "$ROOT"/uwp-template/Lcdui/*.cs "$ROOT"/uwp-template/Lcdui/Game/*.cs "$ROOT"/uwp-template/Jar/*.cs \
+    "$ROOT"/uwp-template/Interp/*.cs "$ROOT"/uwp-template/Runtime/cs/*.cs "$ROOT"/uwp-template/Lcdui/*.cs "$ROOT"/uwp-template/Lcdui/Game/*.cs "$ROOT"/uwp-template/Jar/*.cs \
     "$ROOT"/uwp-template/Io/*.cs "$ROOT"/uwp-template/Media/*.cs \
     "$ROOT"/uwp-template/Media/Vorbis/*.cs "$ROOT"/uwp-template/Media/Vorbis/Ogg/*.cs || exit 1
 }
@@ -125,6 +126,8 @@ if [ -f "$BUILD/java/fixtures/interp/hello.jar" ]; then
   (cd "$BUILD/java/fixtures/interp" && "$DOTNET_BIN" exec --runtimeconfig "$BUILD/test.runtimeconfig.json" "$BUILD/LibraryTest.dll") > "$BUILD/actual-lib.txt" 2>/dev/null
   if diff -q "$BUILD/expected-lib.txt" "$BUILD/actual-lib.txt" >/dev/null; then echo "PASS  interp LibraryTest matches java"; else echo "FAIL  interp LibraryTest differs: $(cat "$BUILD/actual-lib.txt")"; fail=$((fail+1)); fi
 fi
+# In-memory CLDC system classes (no rt.jar at runtime).
+run_test "$BUILD" 'interp/SystemClassesTest.cs'
 # Full MicroEmulator runtime jar (provided locally by microemu_next/): loading it into the C# VM.
 run_test "$BUILD" 'interp/FullRuntimeTest.cs'
 # Corpus: realistic CLDC-style programs. The JVM output is the expected output.
@@ -139,9 +142,8 @@ with zipfile.ZipFile(b + '/corpus.jar', 'w') as z:
     for f in glob.glob(b + '/classes/*.class'): z.write(f, os.path.basename(f))
 PY
   java -cp "$CJ/classes" CorpusMain > "$BUILD/corpus-expected.txt" 2>/dev/null
-  "$ROOT"/tools/build-runtime.sh "$BUILD/rt.jar" >/dev/null
   compile_test 'interp/CorpusTest.cs' && \
-    (cd "$CJ" && "$DOTNET_BIN" exec --runtimeconfig "$BUILD/test.runtimeconfig.json" "$BUILD/CorpusTest.dll" corpus.jar "$BUILD/rt.jar") > "$BUILD/corpus-actual.txt" 2>&1
+    (cd "$CJ" && "$DOTNET_BIN" exec --runtimeconfig "$BUILD/test.runtimeconfig.json" "$BUILD/CorpusTest.dll" corpus.jar) > "$BUILD/corpus-actual.txt" 2>&1
   if diff -a "$BUILD/corpus-expected.txt" "$BUILD/corpus-actual.txt" > "$BUILD/corpus-diff.txt"; then
     echo "PASS  corpus matches java"
   else
@@ -158,12 +160,12 @@ fi
 
 # Real third-party jars: load each NetBeans-built jar, start its MIDlet-1 from the manifest,
 # render a frame and send d-pad/fire input. The corpus is supplied locally, so CI skips when absent.
-if [ -d "$ROOT/NetBeansProjects" ] && [ -f "$BUILD/rt.jar" ]; then
+if [ -d "$ROOT/NetBeansProjects" ]; then
   compile_test 'midlet/RealJarsTest.cs' || fail=$((fail+1))
   ok=0; bad=0
   for jar in "$ROOT"/NetBeansProjects/*/dist/*.jar; do
     [ -f "$jar" ] || continue
-    out=$(cd "$BUILD" && "$DOTNET_BIN" exec --runtimeconfig "$BUILD/test.runtimeconfig.json" "$BUILD/RealJarsTest.dll" "$jar" "$BUILD/rt.jar" 2>&1)
+    out=$(cd "$BUILD" && "$DOTNET_BIN" exec --runtimeconfig "$BUILD/test.runtimeconfig.json" "$BUILD/RealJarsTest.dll" "$jar" 2>&1)
     if echo "$out" | tail -1 | grep -q '^OK '; then ok=$((ok+1)); else echo "FAILED jar $(basename "$jar")"; echo "$out" | tail -3; bad=$((bad+1)); fi
   done
   echo "--- real jars ---"

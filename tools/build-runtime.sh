@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Compiles the CLDC runtime written in Java (uwp-template/Runtime/src) into rt.jar.
-# The app embeds uwp-template/Runtime/rt.jar; tests build a fresh copy from the sources.
+# rt.jar is only a build-time source of truth: tools/aot-runtime.py generates the in-memory
+# C# class/method tables that the app compiles in, so no jar is embedded or opened at runtime.
 # Usage: tools/build-runtime.sh [output.jar]   (default: uwp-template/Runtime/rt.jar)
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)

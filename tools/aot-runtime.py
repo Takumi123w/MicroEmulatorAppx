@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
 """
 AOT-compiles CLDC system classes in rt.jar into pure, reflection-free C# 7.3
-(uwp-template/Interp/SystemClassesAot.g.cs) so system classes execute natively
-without the bytecode interpreter loop (safe for UWP / .NET Native ARM).
+so system classes execute natively without the bytecode interpreter loop and
+the app needs no rt.jar at runtime (safe for UWP / .NET Native ARM).
+
+Generates two files:
+  - SystemClassesAot.g.cs: AOT implementations of all 225 bytecode methods + inline caches.
+  - SystemClasses.g.cs: RegisterSystemClasses(ClassTable) building all 28 JClass
+    definitions (fields, statics, supers, interfaces, methods) directly in memory.
 
 Usage:
-    python3 tools/aot-runtime.py [input_rt.jar] [output.cs]
+    python3 tools/aot-runtime.py [input_rt.jar] [output_aot.cs] [output_registration.cs]
 """
 import os
 import re
@@ -77,7 +82,7 @@ def safe_ident(s: str) -> str:
     return re.sub(r'[^A-Za-z0-9_]', '_', s)
 
 
-def parse_class(data: bytes):
+def parse_cp(data: bytes):
     off = 8
     cp_count = struct.unpack_from('>H', data, off)[0]
     off += 2
@@ -120,7 +125,11 @@ def parse_class(data: bytes):
         else:
             raise ValueError(f'Unknown CP tag {tag}')
         i += 1
+    return cp, tags, off
 
+
+def parse_class(data: bytes):
+    cp, tags, off = parse_cp(data)
     acc, this_idx, super_idx = struct.unpack_from('>HHH', data, off)
     off += 6
     this_name = cp[cp[this_idx]]
@@ -669,10 +678,209 @@ def emit_method(method_id: int, cp, tags, m, field_map, member_map, class_map):
     return fn_name, '\n'.join(lines)
 
 
+def cs_const(cp, tags, idx):
+    """Raw C# value for a ConstantValue attribute (unboxed, unlike emit_ldc)."""
+    t = tags[idx]
+    if t == 3:
+        return str(cp[idx])
+    if t == 4:
+        return cs_float(cp[idx])
+    if t == 5:
+        return f'{cp[idx]}L'
+    if t == 6:
+        return cs_double(cp[idx])
+    if t == 8:
+        return cs_str(cp[cp[idx]])
+    raise ValueError(f'Unsupported ConstantValue tag {t}')
+
+
+def default_value(desc):
+    if desc == 'J':
+        return '0L'
+    if desc == 'F':
+        return '0f'
+    if desc == 'D':
+        return '0d'
+    if desc[0] in ('L', '['):
+        return 'null'
+    return '0'
+
+
+def parse_class_meta(data: bytes):
+    cp, tags, off = parse_cp(data)
+    acc, this_idx, super_idx = struct.unpack_from('>HHH', data, off)
+    off += 6
+    name = cp[cp[this_idx]]
+    super_name = cp[cp[super_idx]] if super_idx != 0 else None
+    ni = struct.unpack_from('>H', data, off)[0]
+    off += 2
+    interfaces = [cp[cp[struct.unpack_from('>H', data, off + 2 * k)[0]]] for k in range(ni)]
+    off += 2 * ni
+    nf = struct.unpack_from('>H', data, off)[0]
+    off += 2
+    inst_fields = []
+    static_fields = []
+    for _ in range(nf):
+        f_acc, fn_idx, fd_idx = struct.unpack_from('>HHH', data, off)
+        off += 6
+        fname, fdesc = cp[fn_idx], cp[fd_idx]
+        cv = None
+        na = struct.unpack_from('>H', data, off)[0]
+        off += 2
+        for _ in range(na):
+            aname = cp[struct.unpack_from('>H', data, off)[0]]
+            ln = struct.unpack_from('>I', data, off + 2)[0]
+            ab = data[off + 6:off + 6 + ln]
+            off += 6 + ln
+            if aname == 'ConstantValue':
+                cv = cs_const(cp, tags, (ab[0] << 8) | ab[1])
+        if f_acc & 0x0008:
+            static_fields.append((fname, fdesc, cv if cv is not None else default_value(fdesc)))
+        else:
+            inst_fields.append((fname, fdesc))
+    nm = struct.unpack_from('>H', data, off)[0]
+    off += 2
+    methods = []
+    for _ in range(nm):
+        m_acc, mn_idx, md_idx, a_c = struct.unpack_from('>HHHH', data, off)
+        off += 8
+        max_stack, max_locals, has_code = 0, 0, False
+        for _ in range(a_c):
+            aname = cp[struct.unpack_from('>H', data, off)[0]]
+            ln = struct.unpack_from('>I', data, off + 2)[0]
+            if aname == 'Code':
+                max_stack, max_locals = struct.unpack_from('>HH', data, off + 6)
+                has_code = True
+            off += 6 + ln
+        methods.append((cp[mn_idx], cp[md_idx], bool(m_acc & 0x0008), bool(m_acc & 0x0020),
+                        max_stack, max_locals, has_code))
+    return {
+        'name': name,
+        'super': super_name,
+        'interfaces': interfaces,
+        'is_interface': bool(acc & 0x0200),
+        'is_abstract': bool(acc & 0x0400),
+        'is_enum': bool(acc & 0x4000),
+        'inst_fields': inst_fields,
+        'static_fields': static_fields,
+        'methods': methods,
+    }
+
+
+def generate_registration(rt_jar: str, out_cs: str):
+    """Emit RegisterSystemClasses(ClassTable) with all 28 JClass definitions in memory."""
+    z = zipfile.ZipFile(rt_jar)
+    classes = [parse_class_meta(z.read(n)) for n in sorted(z.namelist()) if n.endswith('.class')]
+    nmethods = sum(len(c['methods']) for c in classes)
+
+    out = []
+    out.append('// <auto-generated>')
+    out.append('// Generated by tools/aot-runtime.py from uwp-template/Runtime/rt.jar.')
+    out.append(f'// In-memory CLDC system classes: {len(classes)} classes, {nmethods} AOT methods.')
+    out.append('// Replaces the embedded rt.jar so the UWP app never opens a jar for system classes.')
+    out.append('// Do not edit by hand; run tools/build-runtime.sh to regenerate.')
+    out.append('// </auto-generated>')
+    out.append('using System;')
+    out.append('')
+    out.append('namespace MicroEmu.Interp')
+    out.append('{')
+    out.append('    public static partial class AotSystemClasses')
+    out.append('    {')
+    out.append('        private static readonly byte[] EmptyCode = new byte[0];')
+    out.append('')
+    out.append('        private static JClass DefineSystemClass(ClassTable table, string name, string superName,')
+    out.append('            bool isInterface, bool isAbstract, bool isEnum, string[] interfaces,')
+    out.append('            string[][] instFields, object[] staticValues, string[] staticNames, string[] staticDescs)')
+    out.append('        {')
+    out.append('            var c = new JClass(name)')
+    out.append('            {')
+    out.append('                SuperName = superName,')
+    out.append('                IsInterface = isInterface,')
+    out.append('                IsAbstract = isAbstract,')
+    out.append('                IsEnum = isEnum,')
+    out.append('            };')
+    out.append('            for (int i = 0; i < interfaces.Length; i++) c.Interfaces.Add(interfaces[i]);')
+    out.append('            for (int i = 0; i < instFields.Length; i++) c.InstFields.Add(instFields[i]);')
+    out.append('            for (int i = 0; i < staticNames.Length; i++)')
+    out.append('            {')
+    out.append('                string tk = staticNames[i] + ":" + staticDescs[i];')
+    out.append('                object val = staticValues[i];')
+    out.append('                c.Statics[staticNames[i]] = val;')
+    out.append('                c.TypedStatics[tk] = val;')
+    out.append('                c.StaticSlotMap[tk] = i;')
+    out.append('            }')
+    out.append('            if (staticValues.Length > 0) c.StaticSlots = staticValues;')
+    out.append('            table.Add(c);')
+    out.append('            return c;')
+    out.append('        }')
+    out.append('')
+    out.append('        private static void AddAotMethod(JClass c, string name, string desc, bool isStatic, bool isSync,')
+    out.append('            int maxStack, int maxLocals, bool hasCode)')
+    out.append('        {')
+    out.append('            string key = c.Name + "." + name + desc;')
+    out.append('            Func<Vm, Slot[], object> fn = AotNativeRt.Lookup(key);')
+    out.append('            if (fn == null) Methods.TryGetValue(key, out fn);')
+    out.append('            var m = new JMethod')
+    out.append('            {')
+    out.append('                Owner = c,')
+    out.append('                Name = name,')
+    out.append('                Desc = desc,')
+    out.append('                IsStatic = isStatic,')
+    out.append('                IsSynchronized = isSync,')
+    out.append('                MaxStack = maxStack,')
+    out.append('                MaxLocals = maxLocals,')
+    out.append('                Params = ClassParser.ParamDescs(desc),')
+    out.append('                Ret = desc.Substring(desc.IndexOf(\')\') + 1),')
+    out.append('                Code = hasCode ? EmptyCode : null, // Non-null so Vm.FindMethod sees it; AotCompiled is used instead.')
+    out.append('                JitState = -1,')
+    out.append('                AotCompiled = fn,')
+    out.append('            };')
+    out.append('            c.Methods.Add(m);')
+    out.append('        }')
+    out.append('')
+    out.append('        // Populates the 28 CLDC system classes directly into a ClassTable, in the same')
+    out.append('        // order as rt.jar used to be layered under the MIDlet jar.')
+    out.append('        public static void RegisterSystemClasses(ClassTable table)')
+    out.append('        {')
+    out.append('            if (table == null) return;')
+    for c in classes:
+        out.append('            {')
+        out.append(f'                // {c["name"]}')
+        sup = cs_str(c['super']) if c['super'] else 'null'
+        ifs = ', '.join(cs_str(i) for i in c['interfaces'])
+        inst = ', '.join('new string[] { ' + ', '.join(cs_str(x) for x in f) + ' }' for f in c['inst_fields'])
+        svals = ', '.join(f[2] for f in c['static_fields'])
+        snames = ', '.join(cs_str(f[0]) for f in c['static_fields'])
+        sdescs = ', '.join(cs_str(f[1]) for f in c['static_fields'])
+        flags = ', '.join('true' if c[k] else 'false' for k in ('is_interface', 'is_abstract', 'is_enum'))
+        out.append(f'                var c = DefineSystemClass(table, {cs_str(c["name"])}, {sup},')
+        out.append(f'                    {flags}, new string[] {{ {ifs} }},')
+        out.append(f'                    new string[][] {{ {inst} }},')
+        out.append(f'                    new object[] {{ {svals} }},')
+        out.append(f'                    new string[] {{ {snames} }},')
+        out.append(f'                    new string[] {{ {sdescs} }});')
+        for mn, md, ms, msy, mst, mlo, mhc in c['methods']:
+            out.append(f'                AddAotMethod(c, {cs_str(mn)}, {cs_str(md)}, '
+                       + ('true' if ms else 'false') + ', ' + ('true' if msy else 'false')
+                       + f', {mst}, {mlo}, ' + ('true' if mhc else 'false') + ');')
+        out.append('            }')
+    out.append('            table.ResolveSupers();')
+    out.append('        }')
+    out.append('    }')
+    out.append('}')
+    out.append('')
+    with open(out_cs, 'w', encoding='utf-8') as f:
+        f.write('\n'.join(out))
+    print(f'Registered {len(classes)} classes, {nmethods} AOT methods -> {out_cs}')
+
+
 def main():
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     rt_jar = sys.argv[1] if len(sys.argv) > 1 else os.path.join(root, 'uwp-template', 'Runtime', 'rt.jar')
     out_cs = sys.argv[2] if len(sys.argv) > 2 else os.path.join(root, 'uwp-template', 'Interp', 'SystemClassesAot.g.cs')
+    reg_cs = sys.argv[3] if len(sys.argv) > 3 else os.path.join(os.path.dirname(out_cs), 'SystemClasses.g.cs')
+
+    generate_registration(rt_jar, reg_cs)
 
     z = zipfile.ZipFile(rt_jar)
     all_entries = []

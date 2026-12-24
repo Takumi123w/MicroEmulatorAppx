@@ -1,6 +1,7 @@
-// Generic "run any MIDlet jar" harness: args <jar> <rt.jar>. It reads the manifest exactly like the
-// UWP start screen does, merges the CLDC runtime, wires jar resources, starts MIDlet-1, renders a
-// few frames and sends input. A real jar needs no classes compiled into this test assembly.
+// Generic "run any MIDlet jar" harness: args <jar> (an optional second <rt.jar> arg is ignored).
+// It reads the manifest exactly like the UWP start screen does, registers the CLDC system classes
+// in memory, wires jar resources, starts MIDlet-1, renders a few frames and sends input.
+// A real jar needs no classes compiled into this test assembly.
 using System;
 using System.IO;
 using MicroEmu.Interp;
@@ -10,8 +11,8 @@ using MicroEmu.Lcdui;
 
 class RealJarsTest {
     static void Main(string[] args) {
-        if (args.Length < 2) { Console.WriteLine("usage: RealJarsTest <jar> <rt.jar>"); Environment.Exit(2); }
-        string jar = args[0], rt = args[1];
+        if (args.Length < 1) { Console.WriteLine("usage: RealJarsTest <jar>"); Environment.Exit(2); }
+        string jar = args[0];
         try {
             byte[] jarData = File.ReadAllBytes(jar);
             JarInfo info;
@@ -20,7 +21,6 @@ class RealJarsTest {
             string cls = info.Midlets[0].ClassName;
             Console.WriteLine("JAR " + Path.GetFileName(jar) + " -> " + cls);
 
-            JarClassLoader.RuntimeProvider = () => File.OpenRead(rt);
             ClassTable table;
             using (var ms = new MemoryStream(jarData)) table = JarClassLoader.Load(ms);
             var loader = JarClassLoader.ResourceLoader(jarData);

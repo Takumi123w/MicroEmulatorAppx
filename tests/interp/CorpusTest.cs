@@ -12,11 +12,9 @@ class CorpusTest
         "LangTests", "StringTests", "UtilTests", "IoTests", "MathTests", "GameTests", "ThreadTests", "LangApiTests", "JavaLangFullTests",
     };
 
-    // args: corpus.jar rt.jar (the runtime is merged into every table, as in the app)
+    // args: corpus.jar (the CLDC system classes are registered directly in memory, as in the app)
     static void Main(string[] args)
     {
-        string rtPath = args.Length > 1 ? args[1] : "rt.jar";
-        JarClassLoader.RuntimeProvider = () => File.OpenRead(rtPath);
         var sb = new StringBuilder();
         using (var fs = File.OpenRead(args.Length > 0 ? args[0] : "corpus.jar"))
         {
