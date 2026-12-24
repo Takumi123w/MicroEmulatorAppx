@@ -871,7 +871,16 @@ namespace MicroEmu.Interp
 
         private static object GraphicsCall(Graphics g, string name, string desc, object[] a)
         {
-            return GraphicsCallCore(g, name, desc, a);
+            long t0 = DateTime.UtcNow.Ticks;
+            try
+            {
+                return GraphicsCallCore(g, name, desc, a);
+            }
+            finally
+            {
+                _dbgGfxTicks += DateTime.UtcNow.Ticks - t0;
+                _dbgGfxCalls++;
+            }
         }
 
         private static object GraphicsCallCore(Graphics g, string name, string desc, object[] a)
@@ -1788,7 +1797,16 @@ namespace MicroEmu.Interp
 
         public static object InvokeDirectGraphics(JDirectGraphics dg, string name, string desc, object[] args)
         {
-            lock (FrameLock.Sync) return InvokeDirectGraphicsCore(dg, name, desc, args);
+            long t0 = DateTime.UtcNow.Ticks;
+            try
+            {
+                lock (FrameLock.Sync) return InvokeDirectGraphicsCore(dg, name, desc, args);
+            }
+            finally
+            {
+                _dbgGfxTicks += DateTime.UtcNow.Ticks - t0;
+                _dbgGfxCalls++;
+            }
         }
 
         private static object InvokeDirectGraphicsCore(JDirectGraphics dg, string name, string desc, object[] args)
