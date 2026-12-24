@@ -75,6 +75,9 @@ namespace LumiaApp
         private int _lastPointerY;
         private readonly UwpMediaSink _mediaSink;
         private byte[] _frameBytes;
+        // Cached stream over _bitmap.PixelBuffer: avoids creating a new wrapper stream on every frame.
+        private Stream _frameStream;
+        private WriteableBitmap _frameStreamBitmap;
         private Displayable _lastCmdDisplayable;
         private string _lastCmdSig;
         private volatile bool _logOverlayOpen;
@@ -186,7 +189,8 @@ namespace LumiaApp
                     "  callbacks/s=" + cb.ToString("0") + "\n" +
                     "logic=" + logicAvg.ToString("0.0") + "ms" +
                     " render=" + renderAvg.ToString("0.0") + "ms" +
-                    " copy=" + copyAvg.ToString("0.0") + "ms";
+                    " copy=" + copyAvg.ToString("0.0") + "ms\n" +
+                    Jit.RejectReport;
             }
             catch (Exception ex)
             {
@@ -538,11 +542,13 @@ namespace LumiaApp
             if (_frameBytes == null || _frameBytes.Length != byteCount)
                 _frameBytes = new byte[byteCount];
             System.Buffer.BlockCopy(frame, 0, _frameBytes, 0, byteCount);
-            using (Stream s = _bitmap.PixelBuffer.AsStream())
+            if (!ReferenceEquals(_frameStreamBitmap, _bitmap) || _frameStream == null)
             {
-                s.Seek(0, SeekOrigin.Begin);
-                s.Write(_frameBytes, 0, byteCount);
+                _frameStreamBitmap = _bitmap;
+                _frameStream = _bitmap.PixelBuffer.AsStream();
             }
+            _frameStream.Seek(0, SeekOrigin.Begin);
+            _frameStream.Write(_frameBytes, 0, byteCount);
             _bitmap.Invalidate();
             System.Threading.Interlocked.Increment(ref _framesPresented);
         }

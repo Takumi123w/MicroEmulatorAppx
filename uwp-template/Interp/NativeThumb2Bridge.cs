@@ -5,6 +5,7 @@
 // or when the OS refuses executable memory.
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
 
@@ -131,6 +132,22 @@ namespace MicroEmu.Interp
         // Native callbacks always run synchronously on the thread that entered native code,
         // so the active frame is per-thread. Nested entries save/restore it. No lock per callback.
         [ThreadStatic] private static RuntimeFrame _tlsFrame;
+        [ThreadStatic] private static Stack<RuntimeFrame> _framePool;
+
+        // Constant pools belong to the compiled RegMethod and never change, so pin them once
+        // per method instead of allocating/freeing three GCHandles on every native call.
+        private sealed class PinnedConsts
+        {
+            public readonly GCHandle Lc, Fc, Dc;
+            public PinnedConsts(Jit.RegMethod rm)
+            {
+                if (rm.LongConsts != null) Lc = GCHandle.Alloc(rm.LongConsts, GCHandleType.Pinned);
+                if (rm.FloatConsts != null) Fc = GCHandle.Alloc(rm.FloatConsts, GCHandleType.Pinned);
+                if (rm.DoubleConsts != null) Dc = GCHandle.Alloc(rm.DoubleConsts, GCHandleType.Pinned);
+            }
+        }
+        private static readonly ConditionalWeakTable<Jit.RegMethod, PinnedConsts> _pinnedConsts =
+            new ConditionalWeakTable<Jit.RegMethod, PinnedConsts>();
 
         public static int ExecMemoryMode
         {
@@ -431,15 +448,17 @@ namespace MicroEmu.Interp
             float[] fr = rm.FloatCount != 0 ? Jit.RentF(rm.FloatCount) : null;
             double[] dr = rm.DoubleCount != 0 ? Jit.RentD(rm.DoubleCount) : null;
             object[] or = rm.ObjCount != 0 ? Jit.RentO(rm.ObjCount) : null;
-            int[] or_null_stop = vm.StopFlagBuf;
 
-            var frame = new RuntimeFrame { Vm = vm, Rm = rm, Ir = ir, Lr = lr, Fr = fr, Dr = dr, Or = or };
+            var pool = _framePool ?? (_framePool = new Stack<RuntimeFrame>(16));
+            var frame = pool.Count > 0 ? pool.Pop() : new RuntimeFrame();
+            frame.Vm = vm; frame.Rm = rm; frame.Ir = ir; frame.Lr = lr;
+            frame.Fr = fr; frame.Dr = dr; frame.Or = or; frame.PendingEx = null;
             RuntimeFrame prevFrame = _tlsFrame;
             _tlsFrame = frame;
 
             GCHandle hIr = default(GCHandle), hLr = default(GCHandle), hFr = default(GCHandle),
-                     hDr = default(GCHandle), hStop = default(GCHandle),
-                     hLc = default(GCHandle), hFc = default(GCHandle), hDc = default(GCHandle);
+                     hDr = default(GCHandle);
+            var pins = _pinnedConsts.GetValue(rm, key => new PinnedConsts(key));
             try
             {
                 var pLoc = rm.ParamLocalIdx;
@@ -465,10 +484,10 @@ namespace MicroEmu.Interp
                     Lr = lr != null ? (hLr = GCHandle.Alloc(lr, GCHandleType.Pinned)).AddrOfPinnedObject() : IntPtr.Zero,
                     Fr = fr != null ? (hFr = GCHandle.Alloc(fr, GCHandleType.Pinned)).AddrOfPinnedObject() : IntPtr.Zero,
                     Dr = dr != null ? (hDr = GCHandle.Alloc(dr, GCHandleType.Pinned)).AddrOfPinnedObject() : IntPtr.Zero,
-                    Stopped = (hStop = GCHandle.Alloc(or_null_stop, GCHandleType.Pinned)).AddrOfPinnedObject(),
-                    LongConsts = rm.LongConsts != null ? (hLc = GCHandle.Alloc(rm.LongConsts, GCHandleType.Pinned)).AddrOfPinnedObject() : IntPtr.Zero,
-                    FloatConsts = rm.FloatConsts != null ? (hFc = GCHandle.Alloc(rm.FloatConsts, GCHandleType.Pinned)).AddrOfPinnedObject() : IntPtr.Zero,
-                    DoubleConsts = rm.DoubleConsts != null ? (hDc = GCHandle.Alloc(rm.DoubleConsts, GCHandleType.Pinned)).AddrOfPinnedObject() : IntPtr.Zero,
+                    Stopped = vm.StopFlagPtr,
+                    LongConsts = pins.Lc.IsAllocated ? pins.Lc.AddrOfPinnedObject() : IntPtr.Zero,
+                    FloatConsts = pins.Fc.IsAllocated ? pins.Fc.AddrOfPinnedObject() : IntPtr.Zero,
+                    DoubleConsts = pins.Dc.IsAllocated ? pins.Dc.AddrOfPinnedObject() : IntPtr.Zero,
                     VmHandle = IntPtr.Zero,
                     Helpers = _helpersPtr
                 };
@@ -511,10 +530,9 @@ namespace MicroEmu.Interp
                 if (hLr.IsAllocated) hLr.Free();
                 if (hFr.IsAllocated) hFr.Free();
                 if (hDr.IsAllocated) hDr.Free();
-                if (hStop.IsAllocated) hStop.Free();
-                if (hLc.IsAllocated) hLc.Free();
-                if (hFc.IsAllocated) hFc.Free();
-                if (hDc.IsAllocated) hDc.Free();
+                frame.Vm = null; frame.Rm = null; frame.Ir = null; frame.Lr = null;
+                frame.Fr = null; frame.Dr = null; frame.Or = null; frame.PendingEx = null;
+                if (pool.Count < 32) pool.Push(frame);
                 _tlsFrame = prevFrame;
                 if (ir != null) Jit.ReturnI(ir);
                 if (lr != null) Jit.ReturnL(lr);

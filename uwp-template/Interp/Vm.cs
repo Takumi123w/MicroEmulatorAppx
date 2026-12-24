@@ -140,6 +140,9 @@ namespace MicroEmu.Interp
         internal AotCache AotCache;
         private static readonly JMethod NoMethod = new JMethod();
         internal readonly int[] StopFlagBuf = new int[1];
+        // Pinned once per VM so the native Thumb-2 bridge does not allocate/free a GCHandle per call.
+        private readonly System.Runtime.InteropServices.GCHandle _stopFlagPin;
+        internal readonly IntPtr StopFlagPtr;
         public bool Stopped
         {
             get { return System.Threading.Volatile.Read(ref StopFlagBuf[0]) != 0; }
@@ -165,6 +168,9 @@ namespace MicroEmu.Interp
 
         public Vm(ClassTable classes)
         {
+            _stopFlagPin = System.Runtime.InteropServices.GCHandle.Alloc(StopFlagBuf,
+                System.Runtime.InteropServices.GCHandleType.Pinned);
+            StopFlagPtr = _stopFlagPin.AddrOfPinnedObject();
             Classes = classes;
             Current = this;
         }

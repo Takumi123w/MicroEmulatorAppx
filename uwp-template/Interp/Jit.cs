@@ -37,6 +37,24 @@ namespace MicroEmu.Interp
         private static int _exprCompiledCount;
         private static int _thumb2CompiledCount;
         private static int _nativeProbeState; // 0 = unknown, 1 = native emit supported, -1 = interpreted fallback
+        // Compilation rejection counters (diagnostics only, incremented once per method compile attempt).
+        // 0=eligible 1=size 2=scan 3=noloop 4=callheavy 5=types 6=backend
+        private static readonly int[] _rejectCounts = new int[7];
+        public static string LastScanReject;
+
+        public static string RejectReport
+        {
+            get
+            {
+                return "reject(eligible=" + Volatile.Read(ref _rejectCounts[0]) +
+                    " size=" + Volatile.Read(ref _rejectCounts[1]) +
+                    " scan=" + Volatile.Read(ref _rejectCounts[2]) +
+                    " noloop=" + Volatile.Read(ref _rejectCounts[3]) +
+                    " callheavy=" + Volatile.Read(ref _rejectCounts[4]) +
+                    " types=" + Volatile.Read(ref _rejectCounts[5]) +
+                    " backend=" + Volatile.Read(ref _rejectCounts[6]) + ")";
+            }
+        }
 
         public static int CompiledCount { get { return Volatile.Read(ref _compiledCount); } }
         public static int RegCompiledCount { get { return Volatile.Read(ref _regCompiledCount); } }
@@ -69,6 +87,7 @@ namespace MicroEmu.Interp
             Volatile.Write(ref _exprCompiledCount, 0);
             Volatile.Write(ref _thumb2CompiledCount, 0);
             Volatile.Write(ref _failedCount, 0);
+            for (int i = 0; i < _rejectCounts.Length; i++) Volatile.Write(ref _rejectCounts[i], 0);
         }
 
         public static bool IsNativeBackendAvailable()
@@ -193,6 +212,7 @@ namespace MicroEmu.Interp
                 if (!IsEligible(m))
                 {
                     Volatile.Write(ref m.JitState, -1);
+                    Interlocked.Increment(ref _rejectCounts[0]);
                     return null;
                 }
 
@@ -201,6 +221,7 @@ namespace MicroEmu.Interp
                 if (insns == null || insns.Length == 0 || insns.Length > 2000)
                 {
                     Volatile.Write(ref m.JitState, -1);
+                    Interlocked.Increment(ref _rejectCounts[1]);
                     return null;
                 }
 
@@ -208,19 +229,23 @@ namespace MicroEmu.Interp
                 var isBackTarget = new bool[insns.Length];
                 bool hasLoop;
                 int callCount;
-                if (!ScanTargets(insns, isTarget, isBackTarget, out hasLoop, out callCount))
+                if (!ScanTargets(insns, isTarget, isBackTarget, out hasLoop, out callCount,
+                                 ActiveBackend != JitBackend.Thumb2))
                 {
                     Volatile.Write(ref m.JitState, -1);
+                    Interlocked.Increment(ref _rejectCounts[2]);
                     return null;
                 }
                 if (!hasLoop && (callCount > 0 || insns.Length < 8))
                 {
                     Volatile.Write(ref m.JitState, -1);
+                    Interlocked.Increment(ref _rejectCounts[3]);
                     return null;
                 }
                 if (callCount > 0 && callCount * 3 > insns.Length)
                 {
                     Volatile.Write(ref m.JitState, -1);
+                    Interlocked.Increment(ref _rejectCounts[4]);
                     return null;
                 }
 
@@ -231,6 +256,7 @@ namespace MicroEmu.Interp
                 {
                     Volatile.Write(ref m.JitState, -1);
                     Interlocked.Increment(ref _failedCount);
+                    Interlocked.Increment(ref _rejectCounts[5]);
                     return null;
                 }
 
@@ -273,6 +299,7 @@ namespace MicroEmu.Interp
                 {
                     Volatile.Write(ref m.JitState, -1);
                     Interlocked.Increment(ref _failedCount);
+                    Interlocked.Increment(ref _rejectCounts[6]);
                     return null;
                 }
 
@@ -284,18 +311,21 @@ namespace MicroEmu.Interp
             {
                 Volatile.Write(ref m.JitState, -1);
                 Interlocked.Increment(ref _failedCount);
+                Interlocked.Increment(ref _rejectCounts[6]);
                 return null;
             }
             catch (NotSupportedException)
             {
                 Volatile.Write(ref m.JitState, -1);
                 Interlocked.Increment(ref _failedCount);
+                Interlocked.Increment(ref _rejectCounts[6]);
                 return null;
             }
             catch (Exception)
             {
                 Volatile.Write(ref m.JitState, -1);
                 Interlocked.Increment(ref _failedCount);
+                Interlocked.Increment(ref _rejectCounts[6]);
                 return null;
             }
         }
@@ -309,7 +339,8 @@ namespace MicroEmu.Interp
             return true;
         }
 
-        private static bool ScanTargets(Exec.DecodedInsn[] insns, bool[] isTarget, bool[] isBackTarget, out bool hasLoop, out int callCount)
+        private static bool ScanTargets(Exec.DecodedInsn[] insns, bool[] isTarget, bool[] isBackTarget,
+            out bool hasLoop, out int callCount, bool allowGraphicsCalls = false)
         {
             hasLoop = false;
             callCount = 0;
@@ -329,6 +360,7 @@ namespace MicroEmu.Interp
                     case 195: // monitorexit
                     case 197: // multianewarray
                     case 201: // jsr_w
+                        LastScanReject = "op" + op;
                         return false;
                 }
 
@@ -363,8 +395,11 @@ namespace MicroEmu.Interp
                     var mr = (Exec.MemberRef)insns[i].Obj;
                     if (mr != null)
                     {
-                        if (op == 183 && mr.Name == "<init>") return false;
-                        if (op == 182 && mr.Owner == "javax/microedition/lcdui/Graphics") return false;
+                        if (op == 183 && mr.Name == "<init>") { LastScanReject = "init"; return false; }
+                        // Managed backends dispatch host graphics calls directly; only the native
+                        // Thumb-2 backend pays a managed callback per call, so keep it conservative.
+                        if (!allowGraphicsCalls && op == 182 && mr.Owner == "javax/microedition/lcdui/Graphics")
+                        { LastScanReject = "Graphics"; return false; }
                     }
                 }
             }

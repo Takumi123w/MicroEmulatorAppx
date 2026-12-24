@@ -42,10 +42,15 @@ Findings from reading `uwp-template/Interp/Jit.cs`, `NativeThumb2Bridge.cs` and 
 3. **Hot loops are rejected.** `Jit.ScanTargets` refuses methods that call `Graphics` methods, call `<init>`, or are more than one-third calls. Rendering and game-logic methods, which are usually the hot ones, stay in the interpreter.
 4. **Failures are common.** `failed=55` against `compiled=140`, with `regIR=0` and `expr=0`, means about 28% of attempted methods fall back to the interpreter without being logged.
 
-Suggested next steps (not yet implemented):
-- Keep array and field access inside native code: emit direct loads/stores for `int[]`/`byte[]` and resolved field offsets, and reserve callbacks for allocation, class init and invokes.
-- Pin register arrays once per method invocation chain, or keep them in a per-thread frame reused across calls, instead of rent/pin/allocate on every entry.
-- Relax the eligibility rules in `ScanTargets` for methods whose calls are cheap host calls, and log the reason for each `failed` method.
+Implemented fixes:
+- Managed JIT backends (RegisterIR / ExpressionTree) now allow `javax.microedition.lcdui.Graphics` calls in `Jit.ScanTargets`; only the native Thumb-2 backend still refuses them to avoid a managed callback per draw call.
+- `NativeThumb2Bridge` pins constant pools once per compiled method (via `ConditionalWeakTable`), pins each VM's stop flag once, and reuses `RuntimeFrame` from a thread-local pool, removing 4 `GCHandle` alloc/free pairs and a frame allocation from every native JIT entry.
+- `MainPage.CopyFrameToBitmapCore` caches the stream over `WriteableBitmap.PixelBuffer`, removing a stream allocation and `AsStream()` wrapper per presented frame.
+- `Jit.RejectReport` logs the exact reason counts (eligible/size/scan/noloop/callheavy/types/backend) in the JIT overlay, so remaining failed methods are visible.
+
+Still open:
+- Keep array and field access inside native ARM code: emit direct loads/stores for `int[]`/`byte[]` and resolved field offsets, and reserve callbacks for allocation, class init and invokes.
+- Support `new`/`<init>` (and `Uninit` host-object replacement) in the JIT IR so allocation-heavy render/game methods become eligible.
 - Measure after each change with the same overlay line so results stay comparable.
 
 Scope of this review: the JIT, bridge and eligibility code above. The other ~1,000 files in the repository were not read line by line.
