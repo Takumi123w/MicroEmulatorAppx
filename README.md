@@ -47,6 +47,7 @@ Implemented fixes:
 - `NativeThumb2Bridge` pins constant pools once per compiled method (via `ConditionalWeakTable`), pins each VM's stop flag once, and reuses `RuntimeFrame` from a thread-local pool, removing 4 `GCHandle` alloc/free pairs and a frame allocation from every native JIT entry.
 - `MainPage.CopyFrameToBitmapCore` caches the stream over `WriteableBitmap.PixelBuffer`, removing a stream allocation and `AsStream()` wrapper per presented frame.
 - `Jit.RejectReport` logs the exact reason counts (eligible/size/scan/noloop/callheavy/types/backend) in the JIT overlay, so remaining failed methods are visible.
+- RegisterIR tier 1 (`OptimizeTier1` in `Interp/Jit.cs`): a RegisterIR method invoked `Jit.Tier1Threshold` times (default 1024) is re-optimized once and its entry is swapped. The pass does block-local constant propagation and folding (with strength reduction to the `*C` forms and constant branch and switch folding), block-local int copy propagation, jump threading, global-liveness removal of dead pure instructions (operations that can throw, such as `/`, array loads and field access, are kept), and unreachable-code removal. On the loop benchmarks in `tests/interp/JitTest.cs` it ran about 10-15% faster than tier 0. `tests/interp/Tier1Test.cs` checks results and exceptions against the interpreter.
 
 Still open:
 - Keep array and field access inside native ARM code: emit direct loads/stores for `int[]`/`byte[]` and resolved field offsets, and reserve callbacks for allocation, class init and invokes.

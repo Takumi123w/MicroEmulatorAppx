@@ -64,6 +64,7 @@ jar(b + '/fixtures/interp/library.jar', [b + '/classes/LibraryProg.class'])
 jar(b + '/fixtures/interp/unbox.jar', [b + '/classes/Unbox.class'])
 jar(b + '/fixtures/interp/dualcore.jar', glob.glob(b + '/classes/DualCoreTest*.class'))
 jar(b + '/fixtures/interp/jitbench.jar', [b + '/classes/JitBench.class'])
+jar(b + '/fixtures/interp/tier1bench.jar', [b + '/classes/Tier1Bench.class'])
 jar(b + '/fixtures/interp/thumb2full.jar', [b + '/classes/Thumb2FullTest.class'])
 jar(b + '/fixtures/midlet/game/demo.jar', glob.glob(b + '/game/Demo*.class') + glob.glob(b + '/game/Scene*.class'),
     'Manifest-Version: 1.0\r\nMIDlet-Name: Demo\r\nMIDlet-1: Demo,,Demo\r\nMIDlet-Version: 1.0\r\n')
@@ -105,6 +106,16 @@ if [ -f "$BUILD/java/fixtures/interp/hello.jar" ]; then
     if echo "$out" | grep -q '^FAIL' || echo "$out" | grep -qi 'Unhandled exception'; then
       echo "FAILED: JitTest"; fail=$((fail+1))
     fi
+  fi
+  if compile_test 'interp/Tier1Test.cs'; then
+    out=$(cd "$BUILD/java/fixtures/interp" && "$DOTNET_BIN" exec --runtimeconfig "$BUILD/test.runtimeconfig.json" "$BUILD/Tier1Test.dll" tier1bench.jar 2>&1)
+    echo "--- Tier1Test ---"
+    echo "$out"
+    if echo "$out" | grep -q '^FAIL' || echo "$out" | grep -qi 'Unhandled exception'; then
+      echo "FAILED: Tier1Test"; fail=$((fail+1))
+    fi
+  else
+    fail=$((fail+1))
   fi
   if "$DOTNET_BIN" "$CSC" -nologo -nostdlib -noconfig -nullable:disable -langversion:7.3 \
       -out:"$BUILD/Thumb2JitTest.dll" $REFS -r:"$BUILD/microemu.dll" \

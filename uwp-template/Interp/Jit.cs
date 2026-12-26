@@ -30,12 +30,17 @@ namespace MicroEmu.Interp
         public static volatile bool Enabled = true;
         public static volatile JitBackend PreferredBackend = JitBackend.Auto;
         public static int Threshold = 64;
+        // Tier 1 (optimizing RegisterIR): a RegisterIR method that has been invoked this many times
+        // is re-optimized once and its compiled entry is swapped. 0 or negative disables tier-up.
+        public static volatile bool Tier1Enabled = true;
+        public static int Tier1Threshold = 1024;
 
         private static int _compiledCount;
         private static int _failedCount;
         private static int _regCompiledCount;
         private static int _exprCompiledCount;
         private static int _thumb2CompiledCount;
+        private static int _tier1CompiledCount;
         private static int _nativeProbeState; // 0 = unknown, 1 = native emit supported, -1 = interpreted fallback
         // Compilation rejection counters (diagnostics only, incremented once per method compile attempt).
         // 0=eligible 1=size 2=scan 3=noloop 4=callheavy 5=types 6=backend
@@ -60,6 +65,7 @@ namespace MicroEmu.Interp
         public static int RegCompiledCount { get { return Volatile.Read(ref _regCompiledCount); } }
         public static int ExprCompiledCount { get { return Volatile.Read(ref _exprCompiledCount); } }
         public static int Thumb2CompiledCount { get { return Volatile.Read(ref _thumb2CompiledCount); } }
+        public static int Tier1CompiledCount { get { return Volatile.Read(ref _tier1CompiledCount); } }
         public static int FailedCount { get { return Volatile.Read(ref _failedCount); } }
 
         public static JitBackend ActiveBackend
@@ -86,6 +92,7 @@ namespace MicroEmu.Interp
             Volatile.Write(ref _regCompiledCount, 0);
             Volatile.Write(ref _exprCompiledCount, 0);
             Volatile.Write(ref _thumb2CompiledCount, 0);
+            Volatile.Write(ref _tier1CompiledCount, 0);
             Volatile.Write(ref _failedCount, 0);
             for (int i = 0; i < _rejectCounts.Length; i++) Volatile.Write(ref _rejectCounts[i], 0);
         }
@@ -958,7 +965,39 @@ namespace MicroEmu.Interp
         {
             var rm = BuildRegMethod(m, insns, stackIn, localTypes, reachable, isTarget, isBackTarget);
             if (rm == null) return null;
-            return (vm, slots) => RunRegisterIr(rm, vm, slots);
+            return MakeTieredRegisterIr(m, rm);
+        }
+
+        // Tier 0 entry: runs the baseline RegisterIR and counts invocations. Once the count reaches
+        // Tier1Threshold, the method is re-optimized (OptimizeTier1) and m.JitCompiled is swapped, so
+        // the next call from Exec goes straight to the optimized code. The swap is attempted once.
+        private sealed class RegTierState
+        {
+            public int Calls;
+            public int Tried;
+        }
+
+        private static Func<Vm, Slot[], object> MakeTieredRegisterIr(JMethod m, RegMethod rm)
+        {
+            var st = new RegTierState();
+            return (vm, slots) =>
+            {
+                if (st.Tried == 0 && Tier1Enabled && Tier1Threshold > 0 && ++st.Calls >= Tier1Threshold)
+                {
+                    st.Tried = 1;
+                    TierUpRegisterIr(m, rm);
+                }
+                return RunRegisterIr(rm, vm, slots);
+            };
+        }
+
+        private static void TierUpRegisterIr(JMethod m, RegMethod rm)
+        {
+            RegMethod opt = OptimizeTier1(rm);
+            if (opt == null) return;
+            Func<Vm, Slot[], object> fn = (vm, slots) => RunRegisterIr(opt, vm, slots);
+            Volatile.Write(ref m.JitCompiled, fn);
+            Interlocked.Increment(ref _tier1CompiledCount);
         }
 
         private static RegMethod BuildRegMethod(
@@ -2227,6 +2266,697 @@ namespace MicroEmu.Interp
                 if (fr != null) ReturnF(fr);
                 if (dr != null) ReturnD(dr);
                 if (or != null) ReturnO(or, rm.ObjCount);
+            }
+        }
+
+        // =====================================================================
+        // Tier 1: optimizing pass over the RegisterIR stream (hot methods only).
+        // Input is the baseline RegMethod (already peephole-optimized by tier 0).
+        // The pass works on a private copy, so tier-0 code and its switch tables
+        // stay untouched and can keep running on other threads.
+        //   - jump threading (branch -> goto chains), goto-to-next removal
+        //   - block-local constant propagation, folding and strength reduction
+        //     (CONST+op -> op-with-constant forms, constant branches folded)
+        //   - block-local copy propagation for int registers
+        //   - global liveness, dead pure-definition elimination, unreachable code removal
+        //   - compaction with branch and switch target remapping
+        // =====================================================================
+
+        // Register classes: 0=int 1=long 2=float 3=double 4=object.
+        private static readonly int[] ConvSrcCls = { 0, 0, 0, 1, 1, 1, 2, 2, 2, 3, 3, 3 };
+        private static readonly int[] ConvDstCls = { 1, 2, 3, 0, 2, 3, 0, 1, 3, 0, 1, 2 };
+        private static readonly int[] ElemCls = { 0, 1, 2, 3, 4, 0, 0, 0 };
+
+        private static int RegClassOf(JType t)
+        {
+            switch (t)
+            {
+                case JType.Int: return 0;
+                case JType.Long: return 1;
+                case JType.Float: return 2;
+                case JType.Double: return 3;
+                default: return 4;
+            }
+        }
+
+        // Describes the operands of one RegInsn: aC/bC = class of the register read by A/B (-1 = not a register),
+        // dC = class of D, dRole = 0 none, 1 write, 2 read (store value), 3 read and write.
+        // Returns false for an opcode this pass does not know, which makes tier 1 give up on the method.
+        private static bool DescribeOperands(RegInsn ins, out int aC, out int bC, out int dC, out int dRole)
+        {
+            int op = ins.Op;
+            aC = -1; bC = -1; dC = -1; dRole = 0;
+            if (op == R_NOP || op == R_CHKSTOP || op == R_GOTO || op == R_RET_V) return true;
+            if (op >= R_MOV_I && op <= R_MOV_O) { aC = op - R_MOV_I; dC = aC; dRole = 1; return true; }
+            if (op >= R_CONST_I && op <= R_CONST_O) { dC = op - R_CONST_I; dRole = 1; return true; }
+            if (op >= R_IADD && op <= R_IUSHR) { aC = 0; bC = 0; dC = 0; dRole = 1; return true; }
+            if (op >= R_IADDC && op <= R_IUSHRC) { aC = 0; dC = 0; dRole = 1; return true; }
+            if (op == R_IINC || op == R_IINC_GOTO) { dC = 0; dRole = 3; return true; }
+            if (op >= R_LADD && op <= R_LUSHR)
+            {
+                aC = 1; bC = op >= R_LSHL ? 0 : 1; dC = 1; dRole = 1; return true;
+            }
+            if (op >= R_FADD && op <= R_FREM) { aC = 2; bC = 2; dC = 2; dRole = 1; return true; }
+            if (op >= R_DADD && op <= R_DREM) { aC = 3; bC = 3; dC = 3; dRole = 1; return true; }
+            if (op >= R_INEG && op <= R_DNEG) { aC = op - R_INEG; dC = aC; dRole = 1; return true; }
+            if (op >= R_I2L && op <= R_D2F)
+            {
+                aC = ConvSrcCls[op - R_I2L]; dC = ConvDstCls[op - R_I2L]; dRole = 1; return true;
+            }
+            if (op == R_I2B || op == R_I2C || op == R_I2S) { aC = 0; dC = 0; dRole = 1; return true; }
+            if (op >= R_LCMP && op <= R_DCMPG)
+            {
+                if (op == R_LCMP) { aC = 1; bC = 1; }
+                else if (op == R_FCMPL || op == R_FCMPG) { aC = 2; bC = 2; }
+                else { aC = 3; bC = 3; }
+                dC = 0; dRole = 1; return true;
+            }
+            if (op >= R_IALOAD && op <= R_SALOAD) { aC = 4; bC = 0; dC = ElemCls[op - R_IALOAD]; dRole = 1; return true; }
+            if (op >= R_IASTORE && op <= R_SASTORE) { aC = 4; bC = 0; dC = ElemCls[op - R_IASTORE]; dRole = 2; return true; }
+            if (op == R_ARRAYLEN) { aC = 4; dC = 0; dRole = 1; return true; }
+            if (op == R_NEWARRAY || op == R_ANEWARRAY) { aC = 0; dC = 4; dRole = 1; return true; }
+            if (op == R_CHECKCAST) { aC = 4; dC = 4; dRole = 1; return true; }
+            if (op == R_INSTANCEOF) { aC = 4; dC = 0; dRole = 1; return true; }
+            if (op >= R_IFZ_BASE && op < R_IFZ_BASE + 6) { aC = 0; return true; }
+            if (op >= R_IFICMP_BASE && op < R_IFICMP_BASE + 6) { aC = 0; bC = 0; return true; }
+            if (op >= R_IFICMPC_BASE && op < R_IFICMPC_BASE + 6) { aC = 0; return true; }
+            if (op == R_IFACMPEQ || op == R_IFACMPNE) { aC = 4; bC = 4; return true; }
+            if (op == R_IFNULL || op == R_IFNONNULL) { aC = 4; return true; }
+            if (op == R_TABLESWITCH || op == R_LOOKUPSWITCH) { aC = 0; return true; }
+            if (op >= R_RET_I && op <= R_RET_O) { aC = op - R_RET_I; return true; }
+            if (op == R_GETSTATIC) { dC = RegClassOf((JType)ins.Flags); dRole = 1; return true; }
+            if (op == R_PUTSTATIC) { aC = RegClassOf((JType)ins.Flags); return true; }
+            if (op == R_GETFIELD) { aC = 4; dC = RegClassOf((JType)ins.Flags); dRole = 1; return true; }
+            if (op == R_PUTFIELD) { aC = 4; bC = RegClassOf((JType)ins.Flags); return true; }
+            if (op == R_INVOKE) return true; // operands come from RegInvokeInfo, see InsnAccess
+            if (op >= R_IINC_IF_BASE && op < R_IINC_IF_BASE + 6) { dC = 0; dRole = 3; return true; }
+            if (op >= R_IINC_IF_REG_BASE && op < R_IINC_IF_REG_BASE + 6) { aC = 0; dC = 0; dRole = 3; return true; }
+            return false;
+        }
+
+        // Side-effect free and cannot throw: may be deleted when its result is dead.
+        private static bool IsPureOp(byte op)
+        {
+            if (op >= R_MOV_I && op <= R_CONST_O) return true;
+            if (op >= R_IADD && op <= R_IUSHR) return op != R_IDIV && op != R_IREM;
+            if (op >= R_IADDC && op <= R_IUSHRC) return true;
+            if (op == R_IINC) return true;
+            if (op >= R_LADD && op <= R_LUSHR) return op != R_LDIV && op != R_LREM;
+            if (op >= R_FADD && op <= R_DNEG) return true;
+            if (op >= R_I2L && op <= R_I2S) return true;
+            if (op >= R_LCMP && op <= R_DCMPG) return true;
+            return false;
+        }
+
+        private static bool IsCondBranchOp(byte op)
+        {
+            return IsBranchOp(op) && op != R_GOTO && op != R_IINC_GOTO;
+        }
+
+        // Dense register numbering: class c register i has id off[c] + i.
+        private static void InsnAccess(RegInsn ins, int[] off, List<int> reads, out int write)
+        {
+            write = -1;
+            reads.Clear();
+            if (ins.Op == R_INVOKE)
+            {
+                var info = (RegInvokeInfo)ins.Obj;
+                if (info.ByteOp != 184 && info.RecvReg >= 0) reads.Add(off[4] + info.RecvReg);
+                for (int a = 0; a < info.ArgRegs.Length; a++)
+                    reads.Add(off[RegClassOf(info.ArgTypes[a])] + info.ArgRegs[a]);
+                if (ins.D >= 0) write = off[RegClassOf(info.RetType)] + ins.D;
+                return;
+            }
+            int aC, bC, dC, dRole;
+            DescribeOperands(ins, out aC, out bC, out dC, out dRole);
+            if (aC >= 0 && ins.A >= 0) reads.Add(off[aC] + ins.A);
+            if (bC >= 0 && ins.B >= 0) reads.Add(off[bC] + ins.B);
+            if (dC >= 0 && ins.D >= 0)
+            {
+                if (dRole == 2 || dRole == 3) reads.Add(off[dC] + ins.D);
+                if (dRole == 1 || dRole == 3) write = off[dC] + ins.D;
+            }
+        }
+
+        private sealed class RegBlocks
+        {
+            public int Count;
+            public int[] Start;
+            public int[] End;
+            public int[] BlockOf;
+            public int[][] Succ;
+        }
+
+        private static int ResolveJumpTarget(RegInsn[] code, int t)
+        {
+            int hops = 0;
+            while ((uint)t < (uint)code.Length && code[t].Op == R_GOTO && hops < 8)
+            {
+                t = code[t].Imm;
+                hops++;
+            }
+            return t;
+        }
+
+        private static RegBlocks BuildRegBlocks(RegInsn[] code)
+        {
+            int n = code.Length;
+            var leader = new bool[n + 1];
+            leader[0] = true;
+            for (int i = 0; i < n; i++)
+            {
+                byte op = code[i].Op;
+                if (IsBranchOp(op))
+                {
+                    int t = code[i].Imm;
+                    if ((uint)t < (uint)n) leader[t] = true;
+                    leader[i + 1] = true;
+                }
+                else if (op == R_TABLESWITCH || op == R_LOOKUPSWITCH)
+                {
+                    var sw = (RegSwitchInfo)code[i].Obj;
+                    leader[sw.DefaultTarget] = true;
+                    for (int j = 0; j < sw.Targets.Length; j++) leader[sw.Targets[j]] = true;
+                    leader[i + 1] = true;
+                }
+                else if (op >= R_RET_I && op <= R_RET_V)
+                {
+                    leader[i + 1] = true;
+                }
+            }
+
+            var blockOf = new int[n];
+            var starts = new List<int>();
+            for (int i = 0; i < n; i++)
+            {
+                if (leader[i]) starts.Add(i);
+                blockOf[i] = starts.Count - 1;
+            }
+            int nb = starts.Count;
+            var rb = new RegBlocks { Count = nb, Start = starts.ToArray(), End = new int[nb], BlockOf = blockOf, Succ = new int[nb][] };
+            for (int b = 0; b < nb; b++)
+                rb.End[b] = b + 1 < nb ? starts[b + 1] : n;
+
+            for (int b = 0; b < nb; b++)
+            {
+                int last = rb.End[b] - 1;
+                byte op = code[last].Op;
+                var succ = new List<int>(2);
+                if (op == R_GOTO || op == R_IINC_GOTO)
+                {
+                    succ.Add(blockOf[code[last].Imm]);
+                }
+                else if (IsCondBranchOp(op))
+                {
+                    succ.Add(blockOf[code[last].Imm]);
+                    if (b + 1 < nb) succ.Add(b + 1);
+                }
+                else if (op == R_TABLESWITCH || op == R_LOOKUPSWITCH)
+                {
+                    var sw = (RegSwitchInfo)code[last].Obj;
+                    AddUniqueBlock(succ, blockOf[sw.DefaultTarget]);
+                    for (int j = 0; j < sw.Targets.Length; j++) AddUniqueBlock(succ, blockOf[sw.Targets[j]]);
+                }
+                else if (op >= R_RET_I && op <= R_RET_V)
+                {
+                    // no successors
+                }
+                else if (b + 1 < nb)
+                {
+                    succ.Add(b + 1);
+                }
+                rb.Succ[b] = succ.ToArray();
+            }
+            return rb;
+        }
+
+        private static void AddUniqueBlock(List<int> list, int b)
+        {
+            if (!list.Contains(b)) list.Add(b);
+        }
+
+        private static void CloneSwitchTables(RegInsn[] code)
+        {
+            for (int i = 0; i < code.Length; i++)
+            {
+                if (code[i].Op != R_TABLESWITCH && code[i].Op != R_LOOKUPSWITCH) continue;
+                var sw = (RegSwitchInfo)code[i].Obj;
+                code[i].Obj = new RegSwitchInfo
+                {
+                    Low = sw.Low,
+                    DefaultTarget = sw.DefaultTarget,
+                    Keys = sw.Keys,
+                    Targets = (int[])sw.Targets.Clone()
+                };
+            }
+        }
+
+        private static void ThreadJumps(RegInsn[] code)
+        {
+            for (int i = 0; i < code.Length; i++)
+            {
+                byte op = code[i].Op;
+                if (IsBranchOp(op))
+                {
+                    code[i].Imm = ResolveJumpTarget(code, code[i].Imm);
+                }
+                else if (op == R_TABLESWITCH || op == R_LOOKUPSWITCH)
+                {
+                    var sw = (RegSwitchInfo)code[i].Obj;
+                    sw.DefaultTarget = ResolveJumpTarget(code, sw.DefaultTarget);
+                    for (int j = 0; j < sw.Targets.Length; j++) sw.Targets[j] = ResolveJumpTarget(code, sw.Targets[j]);
+                }
+            }
+        }
+
+        private static bool IntCompare(int cmp, int a, int b)
+        {
+            switch (cmp)
+            {
+                case 0: return a == b;
+                case 1: return a != b;
+                case 2: return a < b;
+                case 3: return a >= b;
+                case 4: return a > b;
+                default: return a <= b;
+            }
+        }
+
+        // Mirror of a comparison with its operands swapped: a < b  <=>  b > a.
+        private static int SwapCompare(int cmp)
+        {
+            switch (cmp)
+            {
+                case 2: return 4;
+                case 3: return 5;
+                case 4: return 2;
+                case 5: return 3;
+                default: return cmp;
+            }
+        }
+
+        private static RegInsn ConstIntInsn(short d, int v)
+        {
+            return new RegInsn { Op = R_CONST_I, D = d, Imm = v };
+        }
+
+        private static RegInsn BranchFoldInsn(RegInsn ins, bool taken)
+        {
+            return taken ? new RegInsn { Op = R_GOTO, Imm = ins.Imm } : new RegInsn { Op = R_NOP };
+        }
+
+        // Folds one int instruction given which int operands are known constants.
+        // Returns the replacement (or the same instruction when nothing applies).
+        private static RegInsn FoldIntInsn(RegInsn ins, bool kA, int vA, bool kB, int vB)
+        {
+            int op = ins.Op;
+            switch (op)
+            {
+                case R_MOV_I:
+                    if (kA) return ConstIntInsn(ins.D, vA);
+                    break;
+                case R_IADD:
+                    if (kA && kB) return ConstIntInsn(ins.D, unchecked(vA + vB));
+                    if (kB) return new RegInsn { Op = R_IADDC, D = ins.D, A = ins.A, Imm = vB };
+                    if (kA) return new RegInsn { Op = R_IADDC, D = ins.D, A = ins.B, Imm = vA };
+                    break;
+                case R_ISUB:
+                    if (kA && kB) return ConstIntInsn(ins.D, unchecked(vA - vB));
+                    if (kB) return new RegInsn { Op = R_ISUBC, D = ins.D, A = ins.A, Imm = vB };
+                    break;
+                case R_IMUL:
+                    if (kA && kB) return ConstIntInsn(ins.D, unchecked(vA * vB));
+                    if (kB) return new RegInsn { Op = R_IMULC, D = ins.D, A = ins.A, Imm = vB };
+                    if (kA) return new RegInsn { Op = R_IMULC, D = ins.D, A = ins.B, Imm = vA };
+                    break;
+                case R_IDIV:
+                    if (kA && kB && vB != 0)
+                        return ConstIntInsn(ins.D, (vA == int.MinValue && vB == -1) ? int.MinValue : vA / vB);
+                    break;
+                case R_IREM:
+                    if (kA && kB && vB != 0)
+                        return ConstIntInsn(ins.D, (vA == int.MinValue && vB == -1) ? 0 : vA % vB);
+                    break;
+                case R_IAND:
+                    if (kA && kB) return ConstIntInsn(ins.D, vA & vB);
+                    if (kB) return new RegInsn { Op = R_IANDC, D = ins.D, A = ins.A, Imm = vB };
+                    if (kA) return new RegInsn { Op = R_IANDC, D = ins.D, A = ins.B, Imm = vA };
+                    break;
+                case R_IOR:
+                    if (kA && kB) return ConstIntInsn(ins.D, vA | vB);
+                    break;
+                case R_IXOR:
+                    if (kA && kB) return ConstIntInsn(ins.D, vA ^ vB);
+                    break;
+                case R_ISHL:
+                    if (kA && kB) return ConstIntInsn(ins.D, vA << (vB & 31));
+                    if (kB) return new RegInsn { Op = R_ISHLC, D = ins.D, A = ins.A, Imm = vB };
+                    break;
+                case R_ISHR:
+                    if (kA && kB) return ConstIntInsn(ins.D, vA >> (vB & 31));
+                    if (kB) return new RegInsn { Op = R_ISHRC, D = ins.D, A = ins.A, Imm = vB };
+                    break;
+                case R_IUSHR:
+                    if (kA && kB) return ConstIntInsn(ins.D, (int)((uint)vA >> (vB & 31)));
+                    if (kB) return new RegInsn { Op = R_IUSHRC, D = ins.D, A = ins.A, Imm = vB };
+                    break;
+                case R_IADDC:
+                    if (kA) return ConstIntInsn(ins.D, unchecked(vA + ins.Imm));
+                    break;
+                case R_ISUBC:
+                    if (kA) return ConstIntInsn(ins.D, unchecked(vA - ins.Imm));
+                    break;
+                case R_IMULC:
+                    if (kA) return ConstIntInsn(ins.D, unchecked(vA * ins.Imm));
+                    break;
+                case R_IANDC:
+                    if (kA) return ConstIntInsn(ins.D, vA & ins.Imm);
+                    break;
+                case R_ISHLC:
+                    if (kA) return ConstIntInsn(ins.D, vA << (ins.Imm & 31));
+                    break;
+                case R_ISHRC:
+                    if (kA) return ConstIntInsn(ins.D, vA >> (ins.Imm & 31));
+                    break;
+                case R_IUSHRC:
+                    if (kA) return ConstIntInsn(ins.D, (int)((uint)vA >> (ins.Imm & 31)));
+                    break;
+                case R_IINC:
+                    if (kA) return ConstIntInsn(ins.D, unchecked(vA + ins.Imm)); // kA holds the known value of D
+                    break;
+                case R_INEG:
+                    if (kA) return ConstIntInsn(ins.D, unchecked(-vA));
+                    break;
+                case R_I2B:
+                    if (kA) return ConstIntInsn(ins.D, unchecked((sbyte)vA));
+                    break;
+                case R_I2C:
+                    if (kA) return ConstIntInsn(ins.D, unchecked((char)vA));
+                    break;
+                case R_I2S:
+                    if (kA) return ConstIntInsn(ins.D, unchecked((short)vA));
+                    break;
+                case R_TABLESWITCH:
+                {
+                    if (!kA) break;
+                    var sw = (RegSwitchInfo)ins.Obj;
+                    int idx = vA - sw.Low;
+                    int tgt = ((uint)idx < (uint)sw.Targets.Length) ? sw.Targets[idx] : sw.DefaultTarget;
+                    return new RegInsn { Op = R_GOTO, Imm = tgt };
+                }
+                case R_LOOKUPSWITCH:
+                {
+                    if (!kA) break;
+                    var sw = (RegSwitchInfo)ins.Obj;
+                    int tgt = sw.DefaultTarget;
+                    for (int k = 0; k < sw.Keys.Length; k++)
+                        if (sw.Keys[k] == vA) { tgt = sw.Targets[k]; break; }
+                    return new RegInsn { Op = R_GOTO, Imm = tgt };
+                }
+                default:
+                    break;
+            }
+
+            if (op >= R_IFZ_BASE && op < R_IFZ_BASE + 6)
+            {
+                if (kA) return BranchFoldInsn(ins, IntCompare(op - R_IFZ_BASE, vA, 0));
+                return ins;
+            }
+            if (op >= R_IFICMP_BASE && op < R_IFICMP_BASE + 6)
+            {
+                int cmp = op - R_IFICMP_BASE;
+                if (kA && kB) return BranchFoldInsn(ins, IntCompare(cmp, vA, vB));
+                if (kB) return new RegInsn { Op = (byte)(R_IFICMPC_BASE + cmp), A = ins.A, Imm = ins.Imm, Imm2 = vB };
+                if (kA) return new RegInsn { Op = (byte)(R_IFICMPC_BASE + SwapCompare(cmp)), A = ins.B, Imm = ins.Imm, Imm2 = vA };
+                return ins;
+            }
+            if (op >= R_IFICMPC_BASE && op < R_IFICMPC_BASE + 6)
+            {
+                if (kA) return BranchFoldInsn(ins, IntCompare(op - R_IFICMPC_BASE, vA, ins.Imm2));
+                return ins;
+            }
+            return ins;
+        }
+
+        private static void KillIntReg(int d, bool[] kI, int[] cp, int nI)
+        {
+            kI[d] = false;
+            cp[d] = -1;
+            for (int x = 0; x < nI; x++)
+                if (cp[x] == d) cp[x] = -1;
+        }
+
+        // Block-local constant and copy propagation over int registers.
+        // Rewrites the code array in place. Returns false when an opcode is unknown.
+        private static bool PropagateIntConstCopy(RegInsn[] code, RegBlocks rb, int nI)
+        {
+            var kI = new bool[nI];
+            var vI = new int[nI];
+            var cp = new int[nI];
+            for (int b = 0; b < rb.Count; b++)
+            {
+                Array.Clear(kI, 0, nI);
+                for (int x = 0; x < nI; x++) cp[x] = -1;
+                for (int i = rb.Start[b]; i < rb.End[b]; i++)
+                {
+                    RegInsn ins = code[i];
+                    int aC, bC, dC, dRole;
+                    if (!DescribeOperands(ins, out aC, out bC, out dC, out dRole)) return false;
+
+                    // Copy propagation: read through the copy source while it is still valid.
+                    if (aC == 0 && ins.A >= 0 && cp[ins.A] >= 0) ins.A = (short)cp[ins.A];
+                    if (bC == 0 && ins.B >= 0 && cp[ins.B] >= 0) ins.B = (short)cp[ins.B];
+                    if (dRole == 2 && dC == 0 && ins.D >= 0 && cp[ins.D] >= 0) ins.D = (short)cp[ins.D];
+
+                    // Constant folding and strength reduction. IINC reads its own destination.
+                    bool kA, kB;
+                    int vA, vB;
+                    if (ins.Op == R_IINC)
+                    {
+                        kA = ins.D >= 0 && kI[ins.D];
+                        vA = kA ? vI[ins.D] : 0;
+                        kB = false; vB = 0;
+                    }
+                    else
+                    {
+                        kA = aC == 0 && ins.A >= 0 && kI[ins.A];
+                        vA = kA ? vI[ins.A] : 0;
+                        kB = bC == 0 && ins.B >= 0 && kI[ins.B];
+                        vB = kB ? vI[ins.B] : 0;
+                    }
+                    RegInsn folded = FoldIntInsn(ins, kA, vA, kB, vB);
+                    if (folded.Op == R_MOV_I && folded.A == folded.D) folded = new RegInsn { Op = R_NOP };
+                    ins = folded;
+                    code[i] = ins;
+
+                    // State update for the final instruction.
+                    if (ins.Op == R_INVOKE)
+                    {
+                        var info = (RegInvokeInfo)ins.Obj;
+                        if (ins.D >= 0 && RegClassOf(info.RetType) == 0) KillIntReg(ins.D, kI, cp, nI);
+                        continue;
+                    }
+                    if (!DescribeOperands(ins, out aC, out bC, out dC, out dRole)) return false;
+                    if (dC != 0 || (dRole != 1 && dRole != 3) || ins.D < 0) continue;
+                    int d = ins.D;
+                    if (ins.Op == R_CONST_I)
+                    {
+                        KillIntReg(d, kI, cp, nI);
+                        kI[d] = true;
+                        vI[d] = ins.Imm;
+                    }
+                    else if (ins.Op == R_MOV_I)
+                    {
+                        KillIntReg(d, kI, cp, nI);
+                        cp[d] = ins.A;
+                    }
+                    else
+                    {
+                        KillIntReg(d, kI, cp, nI);
+                    }
+                }
+            }
+            return true;
+        }
+
+        // Global liveness over the RegisterIR stream: pure instructions whose result is dead become NOPs,
+        // and blocks unreachable from the entry are cleared. Returns false when an opcode is unknown.
+        private static bool EliminateDeadCode(RegInsn[] code, int[] off, int totalRegs)
+        {
+            int n = code.Length;
+            RegBlocks rb = BuildRegBlocks(code);
+            int nb = rb.Count;
+            int words = (totalRegs + 63) >> 6;
+            var reads = new List<int>(8);
+            var insReads = new int[n][];
+            var insWrite = new int[n];
+            for (int i = 0; i < n; i++)
+            {
+                int w;
+                InsnAccess(code[i], off, reads, out w);
+                insReads[i] = reads.ToArray();
+                insWrite[i] = w;
+            }
+
+            var liveIn = new ulong[nb][];
+            var liveOut = new ulong[nb][];
+            for (int b = 0; b < nb; b++)
+            {
+                liveIn[b] = new ulong[words];
+                liveOut[b] = new ulong[words];
+            }
+            bool changed = true;
+            var live = new ulong[words];
+            while (changed)
+            {
+                changed = false;
+                for (int b = nb - 1; b >= 0; b--)
+                {
+                    var outSet = liveOut[b];
+                    for (int w = 0; w < words; w++) outSet[w] = 0;
+                    foreach (int s in rb.Succ[b])
+                        for (int w = 0; w < words; w++) outSet[w] |= liveIn[s][w];
+
+                    Array.Copy(outSet, live, words);
+                    for (int i = rb.End[b] - 1; i >= rb.Start[b]; i--)
+                    {
+                        int d = insWrite[i];
+                        if (d >= 0) live[d >> 6] &= ~(1UL << (d & 63));
+                        foreach (int u in insReads[i]) live[u >> 6] |= 1UL << (u & 63);
+                    }
+                    var inSet = liveIn[b];
+                    for (int w = 0; w < words; w++)
+                    {
+                        if (inSet[w] != live[w]) { inSet[w] = live[w]; changed = true; }
+                    }
+                }
+            }
+
+            // Reachability from the entry block.
+            var reachable = new bool[nb];
+            var stack = new Stack<int>();
+            if (nb > 0) { reachable[0] = true; stack.Push(0); }
+            while (stack.Count > 0)
+            {
+                int b = stack.Pop();
+                foreach (int s in rb.Succ[b])
+                    if (!reachable[s]) { reachable[s] = true; stack.Push(s); }
+            }
+
+            for (int b = 0; b < nb; b++)
+            {
+                if (!reachable[b])
+                {
+                    for (int i = rb.Start[b]; i < rb.End[b]; i++) code[i] = new RegInsn { Op = R_NOP };
+                    continue;
+                }
+                var l = new ulong[words];
+                Array.Copy(liveOut[b], l, words);
+                for (int i = rb.End[b] - 1; i >= rb.Start[b]; i--)
+                {
+                    int d = insWrite[i];
+                    if (d >= 0 && (l[d >> 6] & (1UL << (d & 63))) == 0 && IsPureOp(code[i].Op))
+                    {
+                        // Result is dead and the instruction has no other effect: delete it, and do not
+                        // count its operands as live (they may become dead as well).
+                        code[i] = new RegInsn { Op = R_NOP };
+                        continue;
+                    }
+                    if (d >= 0) l[d >> 6] &= ~(1UL << (d & 63));
+                    foreach (int u in insReads[i]) l[u >> 6] |= 1UL << (u & 63);
+                }
+            }
+            return true;
+        }
+
+        // Removes NOPs and gotos to the next instruction, then remaps branch and switch targets.
+        private static RegInsn[] CompactTier1(RegInsn[] code)
+        {
+            int n = code.Length;
+            for (int i = 0; i < n; i++)
+                if (code[i].Op == R_GOTO && code[i].Imm == i + 1) code[i] = new RegInsn { Op = R_NOP };
+
+            var remap = new int[n + 1];
+            int outLen = 0;
+            for (int i = 0; i < n; i++)
+            {
+                remap[i] = outLen;
+                if (code[i].Op != R_NOP) outLen++;
+            }
+            remap[n] = outLen;
+
+            var outCode = new RegInsn[outLen];
+            int w = 0;
+            for (int i = 0; i < n; i++)
+            {
+                if (code[i].Op == R_NOP) continue;
+                RegInsn insn = code[i];
+                if (IsBranchOp(insn.Op))
+                {
+                    insn.Imm = remap[insn.Imm];
+                }
+                else if (insn.Op == R_TABLESWITCH || insn.Op == R_LOOKUPSWITCH)
+                {
+                    var sw = (RegSwitchInfo)insn.Obj;
+                    var targets = new int[sw.Targets.Length];
+                    for (int j = 0; j < targets.Length; j++) targets[j] = remap[sw.Targets[j]];
+                    insn.Obj = new RegSwitchInfo
+                    {
+                        Low = sw.Low,
+                        DefaultTarget = remap[sw.DefaultTarget],
+                        Keys = sw.Keys,
+                        Targets = targets
+                    };
+                }
+                outCode[w++] = insn;
+            }
+            return outCode;
+        }
+
+        // Builds the tier-1 version of a RegisterIR method, or null when the method cannot be optimized.
+        internal static RegMethod OptimizeTier1(RegMethod src)
+        {
+            if (src == null || src.Code == null || src.Code.Length == 0) return null;
+            try
+            {
+                var code = (RegInsn[])src.Code.Clone();
+                int[] cnt = { src.IntCount, src.LongCount, src.FloatCount, src.DoubleCount, src.ObjCount };
+                var off = new int[5];
+                for (int c = 1; c < 5; c++) off[c] = off[c - 1] + cnt[c - 1];
+                int total = off[4] + cnt[4];
+
+                CloneSwitchTables(code);
+                for (int round = 0; round < 2; round++)
+                {
+                    ThreadJumps(code);
+                    RegBlocks rb = BuildRegBlocks(code);
+                    if (!PropagateIntConstCopy(code, rb, cnt[0])) return null;
+                    if (!EliminateDeadCode(code, off, total)) return null;
+                }
+                ThreadJumps(code);
+                code = CompactTier1(code);
+                if (code.Length == 0) return null;
+
+                return new RegMethod
+                {
+                    Method = src.Method,
+                    Code = code,
+                    IntCount = src.IntCount,
+                    LongCount = src.LongCount,
+                    FloatCount = src.FloatCount,
+                    DoubleCount = src.DoubleCount,
+                    ObjCount = src.ObjCount,
+                    ParamLocalIdx = src.ParamLocalIdx,
+                    ParamRegIdx = src.ParamRegIdx,
+                    ParamTypes = src.ParamTypes,
+                    LongConsts = src.LongConsts,
+                    FloatConsts = src.FloatConsts,
+                    DoubleConsts = src.DoubleConsts
+                };
+            }
+            catch (Exception)
+            {
+                return null;
             }
         }
 
