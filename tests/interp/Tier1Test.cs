@@ -62,6 +62,7 @@ public static class Tier1Test
             list.Add(new Case { Name = "whileIinc", Desc = "(I)I", Args = () => new object[] { Math.Abs(val % 60) } });
             list.Add(new Case { Name = "deadBranchDiv", Desc = "(I)I", Args = () => new object[] { val } });
             list.Add(new Case { Name = "chainJumps", Desc = "(I)I", Args = () => new object[] { val } });
+            list.Add(new Case { Name = "fusePatterns", Desc = "(I)I", Args = () => new object[] { Math.Abs(val % 300) } });
         }
         long[] longs = { 0L, 5L, -9L, long.MaxValue, long.MinValue, 123456789012L };
         foreach (long v in longs)

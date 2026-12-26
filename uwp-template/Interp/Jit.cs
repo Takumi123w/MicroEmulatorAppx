@@ -781,7 +781,8 @@ namespace MicroEmu.Interp
             R_INVOKE = 132,
             R_CHKSTOP = 133,
             R_IINC_IF_BASE = 134,     // 134..139: ir[D] += B; if (ir[D] <op> Imm2) ip = Imm
-            R_IINC_IF_REG_BASE = 140; // 140..145: ir[D] += B; if (ir[D] <op> ir[A]) ip = Imm
+            R_IINC_IF_REG_BASE = 140, // 140..145: ir[D] += B; if (ir[D] <op> ir[A]) ip = Imm
+            R_IMAC = 146, R_IMACK = 147, R_IMULKADD = 148, R_IMULKADDK = 149; // superinstructions (see FuseSuperinstructions)
 
         public struct RegInsn
         {
@@ -2250,6 +2251,10 @@ namespace MicroEmu.Interp
                             }
                             ip++; continue;
                         }
+                        case R_IMAC: ir[insn.D] = unchecked(ir[insn.A] * ir[insn.B] + ir[insn.Imm]); ip++; continue;
+                        case R_IMACK: ir[insn.D] = unchecked(ir[insn.A] * ir[insn.B] + insn.Imm); ip++; continue;
+                        case R_IMULKADD: ir[insn.D] = unchecked(ir[insn.A] * insn.Imm + ir[insn.B]); ip++; continue;
+                        case R_IMULKADDK: ir[insn.D] = unchecked(ir[insn.A] * insn.Imm + insn.Imm2); ip++; continue;
                         default:
                             ip++; continue;
                     }
@@ -2853,6 +2858,86 @@ namespace MicroEmu.Interp
             }
         }
 
+        // Superinstructions: fused pairs produced by FuseSuperinstructions. Run last in the tier-1 pipeline,
+        // so the liveness analysis never has to model their extra operand.
+        //   R_IMAC      D = A*B + Imm(reg)
+        //   R_IMACK     D = A*B + Imm
+        //   R_IMULKADD  D = A*Imm + B(reg)
+        //   R_IMULKADDK D = A*Imm + Imm2
+        // Fuses (producer, consumer) when the producer writes a register read only by the consumer, and no
+        // branch targets the consumer. Returns nothing; rewrites code in place.
+        private static void FuseSuperinstructions(RegInsn[] code, int[] off, int total)
+        {
+            int n = code.Length;
+            var isTarget = new bool[n + 1];
+            for (int i = 0; i < n; i++)
+            {
+                byte op = code[i].Op;
+                if (IsBranchOp(op) && (uint)code[i].Imm < (uint)n) isTarget[code[i].Imm] = true;
+                else if (op == R_TABLESWITCH || op == R_LOOKUPSWITCH)
+                {
+                    var sw = (RegSwitchInfo)code[i].Obj;
+                    isTarget[sw.DefaultTarget] = true;
+                    for (int j = 0; j < sw.Targets.Length; j++) isTarget[sw.Targets[j]] = true;
+                }
+            }
+
+            var readCount = new int[total];
+            var reads = new List<int>(8);
+            for (int i = 0; i < n; i++)
+            {
+                int w;
+                InsnAccess(code[i], off, reads, out w);
+                foreach (int r in reads) readCount[r]++;
+            }
+
+            for (int i = 0; i + 1 < n; i++)
+            {
+                if (isTarget[i + 1]) continue;
+                RegInsn p = code[i];
+                RegInsn c = code[i + 1];
+                if (p.Op == R_NOP || c.Op == R_NOP) continue;
+                int t = off[0] + p.D; // producer result (int register)
+                if (p.D < 0 || readCount[t] != 1) continue;
+
+                if (p.Op == R_IMUL && c.Op == R_IADD && (c.A == p.D || c.B == p.D) && c.D >= 0)
+                {
+                    short other = c.A == p.D ? c.B : c.A;
+                    if (c.A == p.D && c.B == p.D) continue;
+                    code[i] = new RegInsn { Op = R_NOP };
+                    code[i + 1] = new RegInsn { Op = R_IMAC, D = c.D, A = p.A, B = p.B, Imm = other };
+                    i++;
+                }
+                else if (p.Op == R_IMUL && c.Op == R_IADDC && c.A == p.D && c.D >= 0)
+                {
+                    code[i] = new RegInsn { Op = R_NOP };
+                    code[i + 1] = new RegInsn { Op = R_IMACK, D = c.D, A = p.A, B = p.B, Imm = c.Imm };
+                    i++;
+                }
+                else if (p.Op == R_IMULC && c.Op == R_IADD && (c.A == p.D || c.B == p.D) && c.D >= 0)
+                {
+                    short other = c.A == p.D ? c.B : c.A;
+                    if (c.A == p.D && c.B == p.D) continue;
+                    code[i] = new RegInsn { Op = R_NOP };
+                    code[i + 1] = new RegInsn { Op = R_IMULKADD, D = c.D, A = p.A, B = other, Imm = p.Imm };
+                    i++;
+                }
+                else if (p.Op == R_IMULC && c.Op == R_IADDC && c.A == p.D && c.D >= 0)
+                {
+                    code[i] = new RegInsn { Op = R_NOP };
+                    code[i + 1] = new RegInsn { Op = R_IMULKADDK, D = c.D, A = p.A, Imm = p.Imm, Imm2 = c.Imm };
+                    i++;
+                }
+                else if (p.Op == R_IADDC && c.Op == R_IADDC && c.A == p.D && c.D >= 0)
+                {
+                    // Constant reassociation: (a + k1) + k2 = a + (k1 + k2).
+                    code[i] = new RegInsn { Op = R_NOP };
+                    code[i + 1] = new RegInsn { Op = R_IADDC, D = c.D, A = p.A, Imm = unchecked(p.Imm + c.Imm) };
+                    i++;
+                }
+            }
+        }
+
         // Global liveness over the RegisterIR stream: pure instructions whose result is dead become NOPs,
         // and blocks unreachable from the entry are cleared. Returns false when an opcode is unknown.
         private static bool EliminateDeadCode(RegInsn[] code, int[] off, int totalRegs)
@@ -3009,6 +3094,7 @@ namespace MicroEmu.Interp
                     if (!EliminateDeadCode(code, off, total)) return null;
                 }
                 ThreadJumps(code);
+                FuseSuperinstructions(code, off, total);
                 code = CompactTier1(code);
                 if (code.Length == 0) return null;
 

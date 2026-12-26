@@ -160,4 +160,17 @@ public class Tier1Bench {
         }
         return acc;
     }
+
+    // Superinstruction patterns (multiply-add, constant reassociation) inside a loop.
+    public static int fusePatterns(int n) {
+        int s = 0;
+        for (int i = 0; i < n; i++) {
+            s = s + i * i + 7;
+            s = s + (i * 5 + s);
+            s = (s + 3) + 5;
+            s = s * 3 + i;
+            s = s + i * i * 2 - 9;
+        }
+        return s;
+    }
 }
