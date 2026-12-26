@@ -2779,6 +2779,80 @@ namespace MicroEmu.Interp
             return true;
         }
 
+        private static bool IsIntCondHead(byte op)
+        {
+            return (op >= R_IFZ_BASE && op < R_IFZ_BASE + 6)
+                || (op >= R_IFICMP_BASE && op < R_IFICMP_BASE + 6)
+                || (op >= R_IFICMPC_BASE && op < R_IFICMPC_BASE + 6);
+        }
+
+        // Negation of a comparison: eq<->ne, lt<->ge, gt<->le.
+        private static int NegateCompare(int c)
+        {
+            switch (c)
+            {
+                case 0: return 1;
+                case 1: return 0;
+                case 2: return 3;
+                case 3: return 2;
+                case 4: return 5;
+                default: return 4;
+            }
+        }
+
+        // Loop rotation. A backward goto (or iinc+goto) to a loop head whose only instruction is an int
+        // compare-and-branch to the loop exit is replaced by a copy of that test with the sense inverted,
+        // branching back into the body. The head itself stays, so the first test still runs before the body.
+        // An iinc+goto is fused with the test into one IINC_IF op when the test compares the incremented
+        // register, which removes one dispatch per iteration. Only applied when the loop exit directly
+        // follows the back edge, so no extra jump is needed.
+        private static void RotateLoops(RegInsn[] code)
+        {
+            int n = code.Length;
+            for (int i = 0; i < n - 1; i++)
+            {
+                byte op = code[i].Op;
+                if (op != R_GOTO && op != R_IINC_GOTO) continue;
+                int t = code[i].Imm;
+                if ((uint)t >= (uint)i) continue; // backward edges only
+                RegInsn h = code[t];
+                if (!IsIntCondHead(h.Op) || h.Imm != i + 1) continue;
+
+                int cmp; byte bas;
+                if (h.Op >= R_IFZ_BASE && h.Op < R_IFZ_BASE + 6) { bas = R_IFZ_BASE; cmp = h.Op - bas; }
+                else if (h.Op >= R_IFICMP_BASE && h.Op < R_IFICMP_BASE + 6) { bas = R_IFICMP_BASE; cmp = h.Op - bas; }
+                else { bas = R_IFICMPC_BASE; cmp = h.Op - bas; }
+                int neg = NegateCompare(cmp);
+
+                if (op == R_GOTO)
+                {
+                    code[i] = new RegInsn { Op = (byte)(bas + neg), A = h.A, B = h.B, Imm = t + 1, Imm2 = h.Imm2 };
+                    continue;
+                }
+
+                // IINC_GOTO: D += inc; goto head. Fuse with the head test when it compares D.
+                short d = code[i].D;
+                int inc = code[i].A;
+                if (inc < short.MinValue || inc > short.MaxValue) continue;
+                if (bas == R_IFZ_BASE && h.A == d)
+                {
+                    code[i] = new RegInsn { Op = (byte)(R_IINC_IF_BASE + neg), D = d, B = (short)inc, Imm = t + 1, Imm2 = 0 };
+                }
+                else if (bas == R_IFICMPC_BASE && h.A == d)
+                {
+                    code[i] = new RegInsn { Op = (byte)(R_IINC_IF_BASE + neg), D = d, B = (short)inc, Imm = t + 1, Imm2 = h.Imm2 };
+                }
+                else if (bas == R_IFICMP_BASE && h.A == d)
+                {
+                    code[i] = new RegInsn { Op = (byte)(R_IINC_IF_REG_BASE + neg), D = d, A = h.B, B = (short)inc, Imm = t + 1 };
+                }
+                else if (bas == R_IFICMP_BASE && h.B == d)
+                {
+                    code[i] = new RegInsn { Op = (byte)(R_IINC_IF_REG_BASE + SwapCompare(neg)), D = d, A = h.A, B = (short)inc, Imm = t + 1 };
+                }
+            }
+        }
+
         // Global liveness over the RegisterIR stream: pure instructions whose result is dead become NOPs,
         // and blocks unreachable from the entry are cleared. Returns false when an opcode is unknown.
         private static bool EliminateDeadCode(RegInsn[] code, int[] off, int totalRegs)
@@ -2931,6 +3005,7 @@ namespace MicroEmu.Interp
                     ThreadJumps(code);
                     RegBlocks rb = BuildRegBlocks(code);
                     if (!PropagateIntConstCopy(code, rb, cnt[0])) return null;
+                    RotateLoops(code);
                     if (!EliminateDeadCode(code, off, total)) return null;
                 }
                 ThreadJumps(code);
